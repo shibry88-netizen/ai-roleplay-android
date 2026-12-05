@@ -47,10 +47,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var banner by mutableStateOf<String?>(null)
         private set
+    var pendingInput by mutableStateOf<String?>(null)
+        private set
 
     private var genJob: Job? = null
 
     fun clearBanner() { banner = null }
+
+    fun queueInput(text: String) { pendingInput = text }
+
+    fun takePendingInput(): String? {
+        val v = pendingInput
+        pendingInput = null
+        return v
+    }
     fun say(msg: String) { banner = msg }
 
     // ---------------- 会话 ----------------

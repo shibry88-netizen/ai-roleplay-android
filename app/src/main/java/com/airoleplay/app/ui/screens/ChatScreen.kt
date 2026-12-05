@@ -1,5 +1,6 @@
 package com.airoleplay.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -85,7 +86,14 @@ fun ChatScreen(
     var input by remember(chatId) { mutableStateOf("") }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(chatId) { vm.openChat(chatId) }
+    LaunchedEffect(chatId) {
+        vm.openChat(chatId)
+        vm.takePendingInput()?.let { input = it }
+    }
+    BackHandler {
+        vm.stopGenerating()
+        onBack()
+    }
 
     val messages = chat?.messages.orEmpty()
     LaunchedEffect(messages.size, vm.streamingText) {

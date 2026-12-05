@@ -1,5 +1,6 @@
 package com.airoleplay.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -73,6 +74,8 @@ fun JingApp(vm: AppViewModel = viewModel()) {
     fun push(route: Route) { stack = stack + route }
     fun pop() { if (stack.size > 1) stack = stack.dropLast(1) }
     fun root(route: Route) { stack = listOf(route) }
+
+    BackHandler(enabled = stack.size > 1) { stack = stack.dropLast(1) }
 
     val isRoot = current is Route.Home || current is Route.Chats || current is Route.Worlds || current is Route.Settings
     val navKind = when (current) {

@@ -183,15 +183,22 @@ fun CharacterScreen(
                         Spacer(Modifier.height(10.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             character.quickReplies.forEach { q ->
-                                Box(
+                                Row(
                                     Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(Ink.Surface)
                                         .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
-                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .clickable {
+                                            val chatId = vm.startChat(character.id, character.name)
+                                            vm.queueInput(q)
+                                            onChat(chatId)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(q, style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim))
+                                    Text(q, style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim), modifier = Modifier.weight(1f))
+                                    Text("→", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint))
                                 }
                             }
                         }

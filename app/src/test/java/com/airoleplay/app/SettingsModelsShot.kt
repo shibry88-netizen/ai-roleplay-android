@@ -29,24 +29,39 @@ class SettingsModelsShot {
     @get:Rule
     val rule = createComposeRule()
 
+    private fun presetModels(model: AppViewModel, list: List<ModelOption>) {
+        val f = AppViewModel::class.java.getDeclaredField("modelCache\$delegate")
+        f.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        (f.get(model) as MutableState<List<ModelOption>>).value = list
+    }
+
+    private fun manyModels(): List<ModelOption> = buildList {
+        add(ModelOption("claude-sonnet-4-5", "claude-sonnet-4-5", "200K", false))
+        add(ModelOption("gpt-4o-mini", "gpt-4o-mini", "128K", false))
+        add(ModelOption("deepseek-v3", "deepseek-v3", "64K", false))
+        add(ModelOption("o3-mini", "o3-mini", "128K", true))
+        for (i in 1..76) {
+            add(ModelOption("vendor-provider/model-preview-$i", "x", if (i % 4 == 0) "32K" else "—", i % 9 == 0))
+        }
+    }
+
+    @Test
+    fun collapsedModelBar() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val model = AppViewModel(app)
+        presetModels(model, manyModels())
+
+        rule.setContent { JingTheme { SettingsScreen(model) } }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/11b-settings-models-collapsed.png")
+    }
+
     @Test
     fun expandedModelList() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val model = AppViewModel(app)
-
-        val many = buildList {
-            add(ModelOption("claude-sonnet-4-5", "claude-sonnet-4-5", "200K", false))
-            add(ModelOption("gpt-4o-mini", "gpt-4o-mini", "128K", false))
-            add(ModelOption("deepseek-v3", "deepseek-v3", "64K", false))
-            add(ModelOption("o3-mini", "o3-mini", "128K", true))
-            for (i in 1..76) {
-                add(ModelOption("vendor-provider/model-preview-$i", "x", if (i % 4 == 0) "32K" else "—", i % 9 == 0))
-            }
-        }
-        val f = AppViewModel::class.java.getDeclaredField("modelCache\$delegate")
-        f.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        (f.get(model) as MutableState<List<ModelOption>>).value = many
+        presetModels(model, manyModels())
 
         rule.setContent { JingTheme { SettingsScreen(model) } }
         rule.waitForIdle()

@@ -1,5 +1,6 @@
 package com.airoleplay.app.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,7 +37,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -202,10 +207,7 @@ fun SettingsScreen(vm: AppViewModel) {
                                     style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Gold)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text(
-                                    if (modelsExpanded) "▴" else "▾",
-                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold)
-                                )
+                                Chevron(up = modelsExpanded)
                             }
                         }
                     }
@@ -437,6 +439,24 @@ private fun StepButton(text: String, onClick: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         Text(text, style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.TextDim))
+    }
+}
+
+@Composable
+private fun Chevron(up: Boolean) {
+    Canvas(Modifier.size(11.dp)) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.12f, h * (if (up) 0.66f else 0.34f))
+            lineTo(w * 0.5f, h * (if (up) 0.32f else 0.68f))
+            lineTo(w * 0.88f, h * (if (up) 0.66f else 0.34f))
+        }
+        drawPath(
+            path,
+            color = Ink.Gold,
+            style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
     }
 }
 

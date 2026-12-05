@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -50,6 +52,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.ApiConfig
@@ -80,6 +84,11 @@ fun SettingsScreen(vm: AppViewModel) {
     var modelQuery by remember { mutableStateOf("") }
     var promptOpen by remember { mutableStateOf(false) }
 
+    var imageModels by remember { mutableStateOf(vm.imageModelCache) }
+    var imageLoading by remember { mutableStateOf(false) }
+    var imageError by remember { mutableStateOf<String?>(null) }
+    var imagePickerOpen by remember { mutableStateOf(false) }
+
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -96,6 +105,20 @@ fun SettingsScreen(vm: AppViewModel) {
     fun updateImage(new: ImageConfig) {
         imageCfg = new
         vm.saveImageConfig(new)
+    }
+
+    fun pullImageModels(openWhenReady: Boolean = false) {
+        imageLoading = true
+        imageError = null
+        vm.fetchImageModels { result ->
+            imageLoading = false
+            result.onSuccess { list ->
+                imageModels = list
+                if (list.isEmpty()) imageError = "上游返回的模型列表是空的"
+                else if (openWhenReady) imagePickerOpen = true
+            }
+            result.onFailure { imageError = it.message ?: "拉取失败" }
+        }
     }
 
     Backdrop {
@@ -470,6 +493,40 @@ fun SettingsScreen(vm: AppViewModel) {
                                 singleLine = true
                             )
                             Spacer(Modifier.height(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (imageLoading) Ink.SurfaceMax else Ink.SurfaceHi)
+                                        .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
+                                        .clickable(enabled = !imageLoading) {
+                                            if (imageModels.isNotEmpty()) {
+                                                imagePickerOpen = true
+                                            } else {
+                                                pullImageModels(openWhenReady = true)
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                                ) {
+                                    Text(
+                                        if (imageLoading) "拉取中…" else "拉取可用模型",
+                                        style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    vm.imageModelStat.ifBlank { "从上游接口读取，不用手敲模型名" },
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                )
+                            }
+                            imageError?.let {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    it,
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose, lineHeight = 17.sp)
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
                             // 模型名较长，分两行摆，比横向滚动更省事，也不会出现半个芯片被切掉
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 IMAGE_MODELS.chunked(3).forEach { row ->
@@ -606,6 +663,240 @@ fun SettingsScreen(vm: AppViewModel) {
                 )
                 Spacer(Modifier.height(34.dp))
             }
+        }
+
+        if (imagePickerOpen) {
+            ImageModelPicker(
+                models = imageModels,
+                current = imageCfg.model,
+                isImage = { vm.isImageModel(it) },
+                onPick = {
+                    updateImage(imageCfg.copy(model = it))
+                    imagePickerOpen = false
+                },
+                onReload = { pullImageModels() },
+                onDismiss = { imagePickerOpen = false }
+            )
+        }
+    }
+}
+
+/**
+ * 出图模型选择器。
+ *
+ * 上游的 /models 往往把 chat、embedding、rerank 和生图混在一张表里，几十上百条。
+ * 所以默认只显示「名字像生图模型」的那些，另一个页签留给全部，
+ * 免得网关给模型起了个认不出来的名字时，用户反而没法选。
+ */
+@Composable
+private fun ImageModelPicker(
+    models: List<String>,
+    current: String,
+    isImage: (String) -> Boolean,
+    onPick: (String) -> Unit,
+    onReload: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xC8000000))
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 18.dp, vertical = 60.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            ImageModelCard(
+                models = models,
+                current = current,
+                isImage = isImage,
+                onPick = onPick,
+                onReload = onReload,
+                onDismiss = onDismiss
+            )
+        }
+    }
+}
+
+/** 弹窗里的卡片本体，单独抽出来是为了能脱离 Dialog 直接截图。 */
+@Composable
+internal fun ImageModelCard(
+    models: List<String>,
+    current: String,
+    isImage: (String) -> Boolean,
+    onPick: (String) -> Unit,
+    onReload: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var q by remember { mutableStateOf("") }
+    val visual = remember(models) { models.filter { isImage(it) } }
+    var onlyImage by remember(models) { mutableStateOf(visual.isNotEmpty()) }
+
+    val pool = if (onlyImage) visual else models
+    val shown = remember(pool, q) {
+        val k = q.trim()
+        if (k.isEmpty()) pool else pool.filter { it.contains(k, ignoreCase = true) }
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.86f)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Ink.Surface)
+            .border(1.dp, Ink.Line, RoundedCornerShape(22.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { }
+            .padding(horizontal = 16.dp, vertical = 18.dp)
+            ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "选择出图模型",
+                style = TextStyle(fontFamily = Display, fontSize = 19.sp, color = Ink.Text)
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                "关闭",
+                style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "图像模型优先，共 ${models.size} 个",
+            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+        )
+        Spacer(Modifier.height(14.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MiniChip("图像 ${visual.size}", onlyImage) { onlyImage = true }
+            MiniChip("全部 ${models.size}", !onlyImage) { onlyImage = false }
+        }
+        if (visual.isEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "没识别出图像模型，已列出全部；也可以关掉弹窗直接手填。",
+                style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint, lineHeight = 14.sp)
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Ink.SurfaceHi)
+                .border(1.dp, Ink.LineSoft, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("／", style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f)) {
+                    if (q.isEmpty()) {
+                        Text(
+                            "搜索模型名，如 image / flux / sd",
+                            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint)
+                        )
+                    }
+                    BasicTextField(
+                        value = q,
+                        onValueChange = { q = it },
+                        textStyle = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text),
+                        cursorBrush = SolidColor(Ink.Gold),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (q.isNotEmpty()) {
+                    Text(
+                        "清除",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextDim),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { q = "" }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        if (shown.isEmpty()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (onlyImage && visual.isEmpty()) "上游没标出图像模型，切到「全部」找找" else "没有匹配的模型",
+                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
+                )
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f)) {
+                items(shown, key = { it }) { id ->
+                    val selected = id == current
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) Ink.SurfaceHi else Color.Transparent)
+                            .clickable { onPick(id) }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            id,
+                            style = TextStyle(
+                                fontFamily = Body,
+                                fontSize = 12.5.sp,
+                                color = if (selected) Ink.Gold else Ink.Text
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isImage(id)) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "图像",
+                                style = TextStyle(fontFamily = Body, fontSize = 8.5.sp, color = Ink.Gold.copy(alpha = 0.75f))
+                            )
+                        }
+                        if (selected) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "✓",
+                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "列表来自上游 /models，没列出来的可手填。",
+                style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint, lineHeight = 14.sp),
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "重新拉取",
+                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.Gold),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onReload)
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+            )
         }
     }
 }

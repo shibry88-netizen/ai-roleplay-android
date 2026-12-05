@@ -70,6 +70,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var modelCache by mutableStateOf<List<ModelOption>>(emptyList())
         private set
 
+    /** 生图模型的候选列表。只存 id —— 出图用不到上下文长度和思考档位。 */
+    var imageModelCache by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** 拉取结果的一句话统计：「图像模型 3 个 / 共 42 个」。 */
+    var imageModelStat by mutableStateOf("")
+        private set
+
     /** OpenRouter 公开模型库，作为上下文长度的兜底；null 表示还没查过。 */
     private var catalogCache: Map<String, ModelMeta>? = null
 
@@ -504,8 +512,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun toOption(raw: RawModel): ModelOption {
-        val builtin = ModelCatalog.lookup(raw.id)
+    /**
+     * 拉取出图模型。
+     *
+     * 出图和对话可能走两家网关，所以这里按「沿用对话密钥」开关拼一份配置再请求，
+     * 而不是永远拿对话那份。返回的是全部模型，图像模型排前面 —— 上游经常把
+     * dall-e / gpt-image 和几十个 chat 模型混在一张表里，也只标个 id，没法过滤太干净。
+     */
+    fun fetchImageModels(onDone: (Result<List<String>>) -> Unit) {
+        val chat = store.config.value
+        val img = store.imageConfig.value
+        val cfg = if (img.reuseChatApi) chat else ApiConfig(
+            base = img.base.ifBlank { chat.base },
+            key = img.key.ifBlank { chat.key },
+            model = img.model,
+            format = "openai"
+        )
+        viewModelScope.launch {
+            runCatching { llm.listModels(cfg) }
+                .onSuccess { raw ->
+                    val ids = raw.map { it.id }.distinct()
+                    val visual = ids.count { looksLikeImageModel(it) }
+                    val ordered = orderImageModels(ids)
+                    imageModelCache = ordered
+                    imageModelStat = if (visual == 0) {
+                        "上游没标出图像模型，共 ${ids.size} 个"
+                    } else {
+                        "图像模型 $visual 个 / 共 ${ids.size} 个"
+                    }
+                    onDone(Result.success(ordered))
+                }
+                .onFailure { onDone(Result.failure(it)) }
+        }
+    }
+
+    /**
+     * 这个名字像不像生图模型。
+     *
+     * 只按名字判断，宁可多列不可漏 —— 漏掉的用户就没法从列表里选到；
+     * 多列的代价只是多几行，而且列表里还有搜索框。
+     */
+    fun isImageModel(id: String): Boolean = looksLikeImageModel(id)
+
+    private fun toOption(raw: RawModel): ModelOption {        val builtin = ModelCatalog.lookup(raw.id)
         val tokens = raw.contextTokens ?: builtin.contextTokens
         val src = when {
             raw.contextTokens != null -> CtxSource.API
@@ -635,3 +684,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun chatsFor(ownerId: String): List<ChatSession> =
         store.data.value.chats.filter { it.ownerId == ownerId }.sortedByDescending { it.updatedAt }
 }
+
+/**
+ * 判断「这个名字像不像生图模型」的关键词。
+ *
+ * 上游的模型表没有统一的类型字段，绝大多数只给 id，所以只能看名字。
+ * 这里刻意不写 "vision"：那是看图理解，不是画图。
+ */
+internal fun looksLikeImageModel(id: String): Boolean {
+    val l = id.lowercase()
+    return IMAGE_HINTS.any { l.contains(it) }
+}
+
+/** 图像模型排前面，其余保持上游顺序。 */
+internal fun orderImageModels(ids: List<String>): List<String> {
+    val visual = ids.filter { looksLikeImageModel(it) }
+    return visual + ids.filterNot { it in visual }
+}
+
+private val IMAGE_HINTS = listOf(
+    "dall-e", "dalle", "gpt-image", "image", "imagen",
+    "flux", "stable-diffusion", "sdxl", "sd3", "sd-3",
+    "kolors", "seedream", "cogview", "qwen-image", "wanx",
+    "midjourney", "mj-", "ideogram", "recraft", "playground-v2",
+    "hidream", "janus", "luma", "photon"
+)

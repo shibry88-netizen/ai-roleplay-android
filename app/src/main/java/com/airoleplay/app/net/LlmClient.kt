@@ -134,8 +134,7 @@ class LlmClient {
         return null
     }
 
-    private fun pickEfforts(o: JsonObject): List<String> {
-        val reasoning = o["reasoning"] as? JsonObject
+    private fun pickEfforts(o: JsonObject): List<String> {        val reasoning = o["reasoning"] as? JsonObject
         if (reasoning != null) {
             val arr = reasoning["supported_efforts"]
             if (arr != null) {
@@ -159,7 +158,7 @@ class LlmClient {
         runCatching {
             val req = Request.Builder().url("https://openrouter.ai/api/v1/models").get().build()
             val call = client.newCall(req)
-            call.timeout().timeout(12, TimeUnit.SECONDS)
+            call.timeout().timeout(6, TimeUnit.SECONDS)
             val out = HashMap<String, ModelMeta>()
             call.execute().use { resp ->
                 if (!resp.isSuccessful) return@use

@@ -298,7 +298,9 @@ private fun MessageRow(vm: AppViewModel, m: ChatMessage, character: Character?, 
                     ) {
                         Column {
                             Text(
-                                formatMessage(m.text),
+                                // 错误信息原样显示：走 formatMessage 会把 pattern 里的 *
+                                // 当成斜体标记吃掉，用户看到的报错就失真了
+                                if (failed) AnnotatedString(m.text) else formatMessage(m.text),
                                 style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = if (failed) Ink.Rose else Ink.Text, lineHeight = 23.sp)
                             )
                             if (failed) {

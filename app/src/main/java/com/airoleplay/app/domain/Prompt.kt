@@ -47,6 +47,16 @@ object Prompt {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
+    // Android 的 java.util.regex 走 ICU 实现（Android 9+），未转义的 `}` 会被当成
+    // 孤立的量词边界，直接抛 "Syntax error in regexp pattern"。
+    // OpenJDK 对此宽容，所以 JVM 单测全绿、真机却崩。花括号必须成对转义。
+    private val stateRe = Regex(
+        "<state>\\s*(\\{[\\s\\S]*?\\})\\s*</state>",
+        RegexOption.IGNORE_CASE
+    )
+    private val looseRe = Regex("\\{\\s*\"m\"\\s*:[\\s\\S]*?\\}")
+    private val fenceRe = Regex("^\\s*```(json)?", RegexOption.IGNORE_CASE)
+
     fun build(
         name: String,
         desc: String,
@@ -121,25 +131,43 @@ object Prompt {
         appendLine("状态块之后换行，再输出角色台词。")
     }
 
-    /** 从模型输出里剥离状态块，返回 [纯文本, 增量]。 */
+    /** 从模型输出里剥离状态块，返回 [纯文本, 增量]。任何解析异常都不应中断这一轮对话。 */
     fun splitState(raw: String): Pair<String, StateDelta?> {
-        val regex = Regex("<state>\\s*(\\{.*?})\\s*</state>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-        val match = regex.find(raw)
         var delta: StateDelta? = null
-        if (match != null) {
-            delta = parseDelta(match.groupValues[1])
-        } else {
-            // 模型偶尔漏掉标签，直接给 JSON
-            val loose = Regex("\\{\\s*\"m\"\\s*:.*?}", RegexOption.DOT_MATCHES_ALL).find(raw)
-            if (loose != null && (raw.contains("\"shame\"") || raw.contains("\"d\""))) {
-                delta = parseDelta(loose.value)
+        var text = raw
+        try {
+            val block = stateRe.find(raw)
+            if (block != null) {
+                delta = parseDelta(block.groupValues[1])
+                text = raw.removeRange(block.range)
+            } else {
+                // 模型偶尔漏掉标签，直接给 JSON
+                val loose = looseRe.find(raw)
+                if (loose != null && (raw.contains("\"shame\"") || raw.contains("\"d\""))) {
+                    delta = parseDelta(loose.value)
+                    text = raw.removeRange(loose.range)
+                }
             }
+            // 标签在、但 JSON 不合法或没闭合时，不能把 <state> 残片留给用户
+            val open = text.indexOf("<state>", ignoreCase = true)
+            if (open >= 0) {
+                val endTag = text.indexOf("</state>", open, ignoreCase = true)
+                val close = text.indexOf('}', open)
+                if (delta == null && close > open) {
+                    delta = parseDelta(text.substring(open + 7, close + 1))
+                }
+                text = if (endTag > open) {
+                    text.removeRange(open, endTag + 8)
+                } else if (close > open) {
+                    text.removeRange(open, close + 1)
+                } else {
+                    text.substring(0, open)
+                }
+            }
+        } catch (t: Throwable) {
+            return raw to null
         }
-        var text = raw.replace(regex, "")
-        if (match == null && delta != null) {
-            text = text.replace(Regex("\\{\\s*\"m\"\\s*:.*?}", RegexOption.DOT_MATCHES_ALL), "")
-        }
-        text = text.replace(Regex("^\\s*```(json)?", RegexOption.IGNORE_CASE), "")
+        text = fenceRe.replace(text, "")
             .replace("```", "")
             .trim()
         return text to delta

@@ -397,7 +397,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 Spacer(Modifier.height(12.dp))
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        AboutRow("版本", "境 3.0.1 · 原生 Kotlin")
+                        AboutRow("版本", "境 3.0.2 · 原生 Kotlin")
                         AboutRow("对话数据", "仅保存在本机，不上传")
                         AboutRow("密钥", "应用私有存储，不做云端同步")
                         AboutRow("离线", "无网络时可浏览角色，不能生成")

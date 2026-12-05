@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -48,6 +51,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}
         run: gradle assembleRelease --no-daemon
 
       - name: Verify APK is signed
@@ -57,10 +61,23 @@ jobs:
           echo "APK: $APK"
           echo "apksigner: $SIGNER"
           "$SIGNER" verify --print-certs "$APK"
+          mkdir -p dist
+          cp "$APK" "dist/jing-2.0.0-${{ github.run_number }}.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: airoleplay-release
-          path: app/build/outputs/apk/release/*.apk
+          name: jing-2.0.0-${{ github.run_number }}
+          path: dist/*.apk
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v2.0.0-build${{ github.run_number }}"
+          gh release create "$TAG" dist/*.apk \
+            --title "境 2.0.0 (build ${{ github.run_number }})" \
+            --notes "状态引擎版：真实模型对话、[m]/[d]/[de]/[shame] 数值随对话变化、世界书、自定义世界、头像上传、会话持久化。" \
+            --latest || gh release upload "$TAG" dist/*.apk --clobber

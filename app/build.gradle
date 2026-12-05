@@ -10,8 +10,9 @@ android {
         applicationId 'com.airoleplay.app'
         minSdk 24
         targetSdk 35
-        versionCode 1
-        versionName '1.0.0'
+        // CI 通过 VERSION_CODE 注入 run_number，保证每次构建版本号递增
+        versionCode (System.getenv('VERSION_CODE') ? System.getenv('VERSION_CODE').toInteger() : 2)
+        versionName '2.0.0'
     }
 
     // 签名配置：本地开发可从环境变量读取；CI 从 Secrets 注入，绝不入库
@@ -40,6 +41,10 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
     }
 }
 

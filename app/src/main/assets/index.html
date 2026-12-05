@@ -3,8 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0c">
 <title>境 · AI 角色扮演</title>
 <style>
+
 /* ============ 境 · 墨黑暖金 / Refined Minimal Dark ============ */
 :root{
   /* 强调色：暖金（唯一高饱和点，避免紫渐变俗套） */
@@ -475,12 +477,120 @@ body{
   background:var(--surface-3);color:var(--ink);border:1px solid var(--line-2);font-size:12.5px;padding:10px 18px;border-radius:20px;
   opacity:0;pointer-events:none;transition:.28s var(--ease);white-space:nowrap;box-shadow:var(--shadow)}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ================= v2 修复与新增样式 ================= */
+/* P0：聊天页纵向弹性布局（原 #screen-chat 不是 flex，输入框会被内容顶出屏幕） */
+#screen-chat{display:flex;flex-direction:column;height:100%}
+#screen-chat .chat-head,#screen-chat .chat-config,#screen-chat .attach-bar,#screen-chat .attach-chips,#screen-chat .composer{flex:none}
+#screen-chat .msgs{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#screen-chat .composer{padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+#screen-chat .chat-head{padding-top:calc(18px + env(safe-area-inset-top))}
+.bubble{white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere}
+.bubble em{font-style:italic;color:var(--ink2)}
+.msg .bubble a{color:var(--accent)}
+
+/* 头像可点击 */
+.wb-avatar{cursor:pointer;position:relative}
+.wb-avatar img,.detail-avatar img,.avatar img,.avatar-stack img{width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.avatar,.detail-avatar,.wb-avatar{overflow:hidden}
+.avatar-edit{position:absolute;right:-2px;bottom:-2px;width:22px;height:22px;border-radius:50%;
+  background:var(--accent);color:#151106;display:grid;place-items:center;font-size:13px;font-weight:700;
+  border:2px solid var(--bg)}
+
+/* 状态数值代码 */
+.stat-top .code{font-size:9.5px;color:var(--ink3);font-weight:500;margin-left:3px;letter-spacing:.2px}
+.stat-top .delta{font-size:10px;font-weight:700;margin-left:5px}
+.stat-top .delta.up{color:#e06c5a}
+.stat-top .delta.down{color:#5fa879}
+.stat-top b{font-variant-numeric:tabular-nums}
+.state-note{font-size:11px;color:var(--ink2);margin-top:8px;line-height:1.5}
+.state-note b{color:var(--ink)}
+.state-reason{border-top:1px dashed var(--line-2);margin-top:10px;padding-top:9px;font-size:11px;color:var(--ink3);line-height:1.55}
+
+/* 打字指示 */
+.typing{display:flex;gap:4px;align-items:center;padding:12px 15px;background:var(--surface-2);border:1px solid var(--line);border-radius:18px;border-bottom-left-radius:6px}
+.typing i{width:5px;height:5px;border-radius:50%;background:var(--ink3);animation:typing 1.2s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes typing{0%,60%,100%{opacity:.25;transform:translateY(0)}30%{opacity:1;transform:translateY(-2px)}}
+.cursor{display:inline-block;width:2px;height:13px;background:var(--accent);vertical-align:-2px;margin-left:2px;animation:blink 1s steps(2) infinite}
+@keyframes blink{0%,50%{opacity:1}51%,100%{opacity:0}}
+
+/* 发送 / 停止 */
+.send.stop{background:var(--surface-3);color:var(--ink)}
+.send.stop svg{width:14px;height:14px}
+.err-bubble{border-color:rgba(224,108,90,.45)!important;background:rgba(224,108,90,.09)!important;color:#f0a99e!important;font-size:12.5px}
+.err-bubble .retry{display:block;margin-top:7px;color:var(--accent);font-size:12px;text-decoration:underline}
+
+/* 世界编辑表单 */
+.wf{margin-top:14px}
+.wf label{display:block;font-size:12px;color:var(--ink2);margin:0 0 7px 2px}
+.wf input,.wf textarea{width:100%;background:var(--surface-2);border:1px solid var(--line-2);border-radius:14px;
+  padding:12px 14px;color:var(--ink);font-size:13.5px;line-height:1.55;outline:0;font-family:inherit;resize:vertical}
+.wf input:focus,.wf textarea:focus{border-color:var(--accent-line)}
+.wf textarea{min-height:76px}
+.emoji-pick{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+.emoji-pick button{width:38px;height:38px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);
+  font-size:19px;display:grid;place-items:center;cursor:pointer;color:var(--ink)}
+.emoji-pick button.on{border-color:var(--accent);background:var(--accent-soft)}
+.wb-counter{font-size:10.5px;color:var(--ink3);text-align:right;margin-top:4px}
+.wb-counter.warn{color:#e06c5a}
+.help-dot{display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%;border:1px solid var(--line-2);
+  color:var(--ink3);font-size:9.5px;margin-left:4px;cursor:pointer;vertical-align:1px}
+
+/* 记忆空态 / 配置行 */
+.empty{padding:26px 12px;text-align:center;color:var(--ink3);font-size:12.5px;line-height:1.7}
+.cfg-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 0;border-top:1px solid var(--line);font-size:12.5px;color:var(--ink2)}
+.cfg-row:first-child{border-top:0}
+.cfg-row b{color:var(--ink);font-weight:600;max-width:60%;text-align:right;word-break:break-all;font-size:12px}
+.btn-row{display:flex;gap:9px;margin-top:12px}
+.btn-row .save-btn{margin-top:0;flex:1}
+.btn-ghost{flex:1;background:transparent;border:1px solid var(--line-2);color:var(--ink);border-radius:16px;padding:14px;
+  font-size:14px;font-weight:600;cursor:pointer}
+.pull-btn .spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.api-status{font-size:11.5px;margin-top:8px;line-height:1.6}
+.api-status.ok{color:#7fc98f}.api-status.bad{color:#e08a7a}
+
+/* 世界书选择弹层 */
+.wb-tpl-pick{max-height:0;overflow:hidden;transition:max-height .28s var(--ease)}
+.wb-tpl-pick.show{max-height:340px;overflow-y:auto}
+.wb-tpl-item.added{opacity:.5}
+.tpl-cover .badge{position:absolute;right:8px;bottom:8px}
+.tpl-cover{position:relative}
+.tpl-cover .tpl-check{position:absolute;left:8px;bottom:8px;width:20px;height:20px;border-radius:50%;
+  background:var(--accent);color:#151106;font-size:12px;font-weight:800;display:grid;place-items:center}
+.world-hero-img{width:100%;height:140px;border-radius:20px;object-fit:cover;margin-bottom:-30px}
+.section-gap{height:10px}
+
+/* 快捷回复 / 对话列表删除 */
+.quick-row{display:flex;gap:7px;overflow-x:auto;padding:0 16px 8px;background:var(--bg);flex:none}
+.quick-row::-webkit-scrollbar{display:none}
+.quick-chip{flex:none;border:1px solid var(--line-2);background:var(--surface-2);color:var(--ink2);
+  border-radius:999px;padding:6px 12px;font-size:12px;cursor:pointer;white-space:nowrap}
+.quick-chip:active{background:var(--surface-3)}
+.chat-del{display:inline-block;margin-top:5px;color:var(--ink3);font-size:13px;padding:0 5px;cursor:pointer;font-weight:500;line-height:1}
+.chat-del:hover{color:#e06c5a}
+
+/* 聊天头部让出返回悬浮按钮 */
+#screen-chat .chat-head{padding-top:calc(60px + env(safe-area-inset-top));padding-bottom:12px}
+/* 详情副标题最多两行 */
+.detail-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  line-height:1.55;max-width:310px;margin-left:auto;margin-right:auto;padding:0 8px}
+
+/* 顶部渐隐条：滚动时内容不穿透返回按钮 */
+.top-fade{position:absolute;top:0;left:0;right:0;height:58px;z-index:40;pointer-events:none;
+  background:linear-gradient(180deg,rgba(11,11,12,.99) 0%,rgba(11,11,12,.94) 62%,rgba(11,11,12,0) 100%);
+  opacity:0;transition:opacity .2s var(--ease)}
+.top-fade.show{opacity:1}
+
+/* 防止消息区横向滚动导致头像被裁 */
+#screen-chat .msgs{overflow-x:hidden;overscroll-behavior-x:none}
 </style>
 </head>
 <body>
 <div class="phone" id="phone">
 
-  <!-- ============ 人物主页 ============ -->
+  <!-- ============ 人物 ============ -->
   <div class="screen active" id="screen-characters">
     <div class="top-tint"></div>
     <div class="screen-scroll">
@@ -488,10 +598,10 @@ body{
       <p class="h-sub">与你相遇的每一个灵魂</p>
       <div class="search">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.5 12.5 17 17" stroke-linecap="round"/></svg>
-        <input placeholder="搜索人物或对话" readonly>
+        <input id="searchPerson" placeholder="搜索人物">
       </div>
       <div class="sec">
-        <div class="sec-head"><h3>最近对话</h3><span class="more">查看全部</span></div>
+        <div class="sec-head"><h3>最近对话</h3><span class="more" data-action="tab" data-tab="chatlist">查看全部</span></div>
         <div id="personList"></div>
       </div>
       <div class="sec">
@@ -501,18 +611,14 @@ body{
     </div>
   </div>
 
-  <!-- ============ 多人主页 ============ -->
+  <!-- ============ 多人 ============ -->
   <div class="screen" id="screen-groups">
     <div class="top-tint"></div>
     <div class="screen-scroll">
       <h1 class="h-title">多人</h1>
       <p class="h-sub">让不同的灵魂在此相遇</p>
-      <div class="search">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.5 12.5 17 17" stroke-linecap="round"/></svg>
-        <input placeholder="搜索多人对话" readonly>
-      </div>
       <div class="sec">
-        <div class="sec-head"><h3>最近对话</h3><span class="more">查看全部</span></div>
+        <div class="sec-head"><h3>最近对话</h3><span class="more">共 <span id="groupCount">0</span> 组</span></div>
         <div id="groupList"></div>
       </div>
       <div class="sec">
@@ -522,14 +628,14 @@ body{
     </div>
   </div>
 
-  <!-- ============ 世界主页 ============ -->
+  <!-- ============ 世界 ============ -->
   <div class="screen" id="screen-worlds">
     <div class="top-tint"></div>
     <div class="screen-scroll">
       <h1 class="h-title">世界</h1>
       <p class="h-sub">踏入亦真亦幻的万千世界</p>
       <div class="sec">
-        <div class="sec-head"><h3>我的世界</h3></div>
+        <div class="sec-head"><h3>我的世界</h3><span class="more" data-action="newWorld">＋ 新建</span></div>
         <div id="myWorldList"></div>
       </div>
       <div class="sec">
@@ -548,32 +654,35 @@ body{
 
       <div class="group">
         <div class="group-label">API 服务</div>
-        <div class="cell opt" id="optOfficial" data-action="apiOfficial">
-          <div class="cell-ico" style="background:linear-gradient(135deg,#0071e3,#4aa8ff)">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M10 2.5 3 6v5c0 4 3 6.5 7 7.5 4-1 7-3.5 7-7.5V6l-7-3.5Z" stroke-linejoin="round"/><path d="m7.5 10 1.8 1.8L13 8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </div>
-          <div class="cell-main"><div class="cell-title">官方 API</div><div class="cell-sub">开箱即用，稳定可靠</div></div>
-          <div class="radio on"></div>
-        </div>
         <div class="cell opt" id="optCustom" data-action="apiCustom">
           <div class="cell-ico" style="background:linear-gradient(135deg,#6e6e73,#9a9aa0)">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M7.5 6 4 10l3.5 4M12.5 6 16 10l-3.5 4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </div>
-          <div class="cell-main"><div class="cell-title">自定义 API 地址</div><div class="cell-sub">接入你自己的服务</div></div>
+          <div class="cell-main"><div class="cell-title">自定义 API</div><div class="cell-sub" id="apiStateText">填写地址与密钥后开始对话</div></div>
+          <div class="radio on"></div>
+        </div>
+        <div class="cell opt" id="optOfficial" data-action="apiOfficial">
+          <div class="cell-ico" style="background:linear-gradient(135deg,#0071e3,#4aa8ff)">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M10 2.5 3 6v5c0 4 3 6.5 7 7.5 4-1 7-3.5 7-7.5V6l-7-3.5Z" stroke-linejoin="round"/><path d="m7.5 10 1.8 1.8L13 8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="cell-main"><div class="cell-title">官方 API</div><div class="cell-sub">尚未接入，敬请期待</div></div>
           <div class="radio"></div>
         </div>
+
         <div class="api-fields" id="apiFields">
           <div class="field"><label>接口格式</label></div>
           <div class="seg" style="margin-top:0">
             <button class="on" data-action="apiFmt" data-fmt="openai">OpenAI 兼容</button>
             <button data-action="apiFmt" data-fmt="claude">Claude 兼容</button>
           </div>
-          <div class="field"><label>API 地址</label><input id="apiBase" placeholder="https://api.example.com/v1"></div>
-          <div class="field"><label>API 密钥</label><input id="apiKey" placeholder="sk-..." type="password"></div>
+          <div class="field"><label>API 地址</label><input id="apiBase" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false"></div>
+          <div class="field"><label>API 密钥</label><input id="apiKey" placeholder="sk-..." type="password" autocomplete="off"></div>
+          <div class="field"><label>模型</label><input id="modelInput" placeholder="如 gpt-4o / claude-sonnet-4-5" autocomplete="off" spellcheck="false"></div>
           <button class="pull-btn" id="pullBtn" data-action="pullModels">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 8a6.5 6.5 0 1 0 .3 4M16.5 3.5V8H12" stroke-linejoin="round"/></svg>
-            <span>自动拉取可用模型</span>
+            <span>拉取可用模型</span>
           </button>
+          <div class="api-status" id="apiStatus"></div>
           <div class="model-box" id="modelBox">
             <div class="model-head"><span class="mh-t">可用模型</span><span class="mh-c" id="modelCount"></span></div>
             <div class="model-list" id="modelList"></div>
@@ -604,30 +713,23 @@ body{
           <div class="cell-main"><div class="cell-title">记忆</div><div class="cell-sub">自动记录对话中的关键节点</div></div>
           <span style="color:var(--ink3)">›</span>
         </div>
-        <div class="cell">
-          <div class="cell-ico" style="background:linear-gradient(135deg,#34c759,#7be08f)">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="3"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M15.7 4.3l-1.4 1.4M5.7 14.3l-1.4 1.4" stroke-linecap="round"/></svg>
-          </div>
-          <div class="cell-main"><div class="cell-title">外观</div><div class="cell-sub">跟随系统</div></div>
-          <span style="color:var(--ink3)">›</span>
-        </div>
-        <div class="cell">
+        <div class="cell" data-action="about">
           <div class="cell-ico" style="background:linear-gradient(135deg,#ff9f0a,#ffd60a)">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v5M10 6.2v.2" stroke-linecap="round"/></svg>
           </div>
-          <div class="cell-main"><div class="cell-title">关于「境」</div><div class="cell-sub">版本 1.0.0</div></div>
+          <div class="cell-main"><div class="cell-title">关于「境」</div><div class="cell-sub">版本 2.0.0 · 状态引擎</div></div>
           <span style="color:var(--ink3)">›</span>
         </div>
       </div>
 
       <div class="notice">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v5M10 6.2v.2" stroke-linecap="round"/></svg>
-        <span>自定义 API 支持 OpenAI 兼容与 Claude 兼容两种格式，填写地址与密钥后可自动拉取可用模型。</span>
+        <span>支持 OpenAI 兼容（/chat/completions）与 Claude 兼容（/v1/messages）。密钥仅保存在本机，不会上传到任何第三方。</span>
       </div>
     </div>
   </div>
 
-  <!-- ============ 记忆设置 ============ -->
+  <!-- ============ 记忆 ============ -->
   <div class="screen" id="screen-memory">
     <div class="top-tint"></div>
     <div class="screen-scroll">
@@ -650,18 +752,18 @@ body{
         <div class="cell">
           <div class="cell-main">
             <div class="cell-title">特殊事件自动记录</div>
-            <div class="cell-sub">遇到关键事件时立即生成记忆</div>
+            <div class="cell-sub">数值剧烈变化时立即生成记忆</div>
           </div>
           <div class="toggle on" id="eventToggle" data-action="toggleEvent"></div>
         </div>
       </div>
 
-      <div class="notice" >
+      <div class="notice">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v5M10 6.2v.2" stroke-linecap="round"/></svg>
-        <span>记忆节点会记录对话中的重要信息，帮助角色在后续交流中保持连贯的认知。</span>
+        <span>记忆节点会记录对话中的重要信息，并在之后的对话中作为上下文注入，帮助角色保持连贯的认知。</span>
       </div>
 
-      <div class="sec-head" style="margin-top:26px"><h3>记忆节点</h3><span class="more" id="memCount" style="color:var(--ink3)">2 个</span></div>
+      <div class="sec-head" style="margin-top:26px"><h3>记忆节点</h3><span class="more" id="memCount" style="color:var(--ink3)">0 条</span></div>
       <div id="memList"></div>
     </div>
   </div>
@@ -674,7 +776,7 @@ body{
       <p class="h-sub">发现官方精选模板</p>
       <div class="notice-warm">
         <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 14a3.5 3.5 0 0 1 .4-7A5 5 0 0 1 14 6.2 3.9 3.9 0 0 1 16 14H4Z" stroke-linejoin="round"/></svg>
-        <span>官方模板库即将接入云端，届时可直接在线获取与更新。</span>
+        <span>官方模板库尚未接入云端，以下为本地内置模板，可直接使用。</span>
       </div>
       <div class="seg">
         <button class="on" data-action="cloudSeg" data-seg="char">人物模板</button>
@@ -692,14 +794,14 @@ body{
     </div>
   </div>
 
-  <!-- ============ 人物详情 ============ -->
+  <!-- ============ 人物详情 / 编辑 ============ -->
   <div class="screen" id="screen-character-detail">
     <div class="top-tint"></div>
     <div class="screen-scroll">
       <div class="detail-hero">
-        <div class="detail-avatar" id="dAvatar">🌙</div>
+        <div class="detail-avatar" id="dAvatar" data-action="avatarPick">🌙</div>
         <div class="detail-name" id="dName">莉薇娅</div>
-        <div class="detail-desc" id="dDesc">星穹旅人 · 温柔而坚定</div>
+        <div class="detail-desc" id="dDesc">星穹旅人</div>
       </div>
       <div class="detail-actions">
         <button class="abtn ghost" data-action="openChats">
@@ -709,12 +811,12 @@ body{
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 4v12M4 10h12" stroke-linecap="round"/></svg>
           新建对话</button>
       </div>
-      <!-- 基础信息：头像 / 昵称 / 性别 -->
+
       <div class="wb-card">
         <div class="wb-profile">
-          <div class="wb-avatar" id="wbAvatar" style="background:linear-gradient(135deg,#8e7bff,#c86dd7)">🌙<span class="cam">＋</span></div>
+          <div class="wb-avatar" id="wbAvatar" data-action="avatarPick" style="background:linear-gradient(135deg,#8e7bff,#c86dd7)">🌙<span class="avatar-edit">＋</span></div>
           <div class="wb-profile-f">
-            <input class="wb-name-input" id="wbName" data-field="name" placeholder="输入角色昵称" value="莉薇娅">
+            <input class="wb-name-input" id="wbName" data-field="name" placeholder="输入角色昵称">
             <div class="wb-genders" id="wbGenders">
               <button class="wb-gender" data-action="wbGender" data-g="m">男性</button>
               <button class="wb-gender" data-action="wbGender" data-g="f">女性</button>
@@ -722,9 +824,9 @@ body{
             </div>
           </div>
         </div>
+        <div class="wb-tip" style="margin-top:10px">点头像可上传自定义图片（自动压缩到 240px）</div>
       </div>
 
-      <!-- 核心内容 -->
       <div class="acc open">
         <div class="acc-head" data-action="acc">
           <div class="acc-ico" style="background:linear-gradient(135deg,#ff9f0a,#ffd60a)">
@@ -734,14 +836,15 @@ body{
           <svg class="acc-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 5 5 5-5"/></svg>
         </div>
         <div class="acc-body"><div class="acc-inner"><div class="edit-card">
-          <div class="wb-field"><div class="wb-flabel">开场白 <span class="star">★</span><span class="q">?</span></div>
-            <textarea class="wb-ta" data-field="opening" placeholder="角色的第一条消息..."></textarea></div>
-          <div class="wb-field"><div class="wb-flabel">角色描述 <span class="star">★</span><span class="q">?</span></div>
-            <textarea class="wb-ta" data-field="description" placeholder="描述你的角色..."></textarea></div>
+          <div class="wb-field"><div class="wb-flabel">开场白 <span class="star">★</span><span class="help-dot" data-action="help" data-help="开场白">?</span></div>
+            <textarea class="wb-ta" data-field="opening" data-max="600" placeholder="角色说的第一句话，留空则由模型根据设定生成..."></textarea>
+            <div class="wb-counter" data-counter="opening">0 / 600</div></div>
+          <div class="wb-field"><div class="wb-flabel">角色描述 <span class="star">★</span><span class="help-dot" data-action="help" data-help="角色描述">?</span></div>
+            <textarea class="wb-ta" data-field="description" data-max="1500" placeholder="姓名、年龄、身份、外貌、背景故事..."></textarea>
+            <div class="wb-counter" data-counter="description">0 / 1500</div></div>
         </div></div></div>
       </div>
 
-      <!-- 角色设定 -->
       <div class="acc">
         <div class="acc-head" data-action="acc">
           <div class="acc-ico" style="background:linear-gradient(135deg,#5b6ee1,#8f6bd8)">
@@ -751,64 +854,76 @@ body{
           <svg class="acc-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 5 5 5-5"/></svg>
         </div>
         <div class="acc-body"><div class="acc-inner"><div class="edit-card">
-          <div class="wb-field"><div class="wb-flabel">性格特点 <span class="q">?</span></div>
-            <textarea class="wb-ta" data-field="personality" placeholder="角色的性格特点..."></textarea></div>
-          <div class="wb-field"><div class="wb-flabel">场景设定 <span class="q">?</span></div>
-            <textarea class="wb-ta" data-field="scene" placeholder="对话发生的场景..."></textarea></div>
-          <div class="wb-field"><div class="wb-flabel">角色形象 <span class="q">?</span></div>
-            <textarea class="wb-ta" data-field="appearance" placeholder="描述角色的外观特征，用于 AI 生图..."></textarea></div>
-          <div class="wb-field"><div class="wb-flabel">对话示例 <span class="q">?</span></div>
-            <textarea class="wb-ta" data-field="dialogSample" placeholder="示例对话格式..."></textarea></div>
+          <div class="wb-field"><div class="wb-flabel">性格特点 <span class="help-dot" data-action="help" data-help="性格特点">?</span></div>
+            <textarea class="wb-ta" data-field="personality" data-max="800" placeholder="说话方式、价值观、情绪倾向、雷点..."></textarea>
+            <div class="wb-counter" data-counter="personality">0 / 800</div></div>
+          <div class="wb-field"><div class="wb-flabel">场景设定 <span class="help-dot" data-action="help" data-help="场景设定">?</span></div>
+            <textarea class="wb-ta" data-field="scene" data-max="300" placeholder="对话发生的场景..."></textarea>
+            <div class="wb-counter" data-counter="scene">0 / 300</div></div>
+          <div class="wb-field"><div class="wb-flabel">角色形象 <span class="help-dot" data-action="help" data-help="角色形象">?</span></div>
+            <textarea class="wb-ta" data-field="appearance" data-max="500" placeholder="外观、穿着、体态..."></textarea>
+            <div class="wb-counter" data-counter="appearance">0 / 500</div></div>
+          <div class="wb-field"><div class="wb-flabel">对话示例 <span class="help-dot" data-action="help" data-help="对话示例">?</span></div>
+            <textarea class="wb-ta" data-field="dialogSample" data-max="800" placeholder="用户：...\n角色：..."></textarea>
+            <div class="wb-counter" data-counter="dialogSample">0 / 800</div></div>
         </div></div></div>
       </div>
 
-      <!-- 互动设置 -->
       <div class="acc">
         <div class="acc-head" data-action="acc">
           <div class="acc-ico" style="background:linear-gradient(135deg,#34c759,#7be08f)">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="5" width="15" height="11" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M6 12.5h8" stroke-linecap="round"/></svg>
           </div>
-          <div class="acc-hl"><div class="acc-title">互动设置</div><div class="acc-desc">首图 · 初始状态 · 状态追踪 · 快捷回复</div></div>
+          <div class="acc-hl"><div class="acc-title">初始状态</div><div class="acc-desc">[m] 心情 · [d] 依赖 · [de] 开发 · [shame] 羞耻</div></div>
           <svg class="acc-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 5 5 5-5"/></svg>
         </div>
         <div class="acc-body"><div class="acc-inner"><div class="edit-card">
-          <div class="wb-field"><div class="wb-flabel">首条消息图片 <span class="q">?</span></div>
-            <div class="wb-upload"><div class="wb-upload-box" data-action="wbPickImg" data-target="firstImg">首</div>
-              <button class="wb-upload-btn" data-action="wbPickImg" data-target="firstImg">上传图片</button>
-              <input type="file" accept="image/*" hidden id="wbFirstImgInput" data-target="firstImg"></div></div>
-          <div class="wb-field"><div class="wb-flabel">初始状态 <span class="star">★</span><span class="q">?</span></div>
+          <div class="wb-field"><div class="wb-flabel">四项数值 <span class="help-dot" data-action="help" data-help="状态数值">?</span></div>
             <div class="wb-state-box">
-              <div class="wb-state-row"><span class="k">❤️ 好感度</span><input data-field="favor" type="number" value="0"></div>
-              <div class="wb-state-row"><span class="k">🧠 情绪</span><input data-field="emotion" placeholder="紧张又期待"></div>
-              <div class="wb-state-row"><span class="k">🏠 场景</span><input data-field="stateScene" placeholder="学校走廊"></div>
+              <div class="wb-state-row"><span class="k">心情 [m]</span><input data-field="mood" type="number" min="0" max="100" value="50"></div>
+              <div class="wb-state-row"><span class="k">依赖度 [d]</span><input data-field="depend" type="number" min="0" max="100" value="20"></div>
+              <div class="wb-state-row"><span class="k">开发度 [de]</span><input data-field="dev" type="number" min="0" max="100" value="10"></div>
+              <div class="wb-state-row"><span class="k">羞耻度 [shame]</span><input data-field="shame" type="number" min="0" max="100" value="10"></div>
             </div></div>
-          <div class="wb-field"><div class="wb-flabel">状态追踪 <span class="star">★</span><span class="q">?</span></div>
-            <textarea class="wb-ta" data-field="stateTrack" placeholder="描述用途，例如：追踪角色的情绪、能量..."></textarea></div>
-          <div class="wb-field"><div class="wb-flabel">快捷回复 <span class="q">?</span></div>
-            <div class="wb-tag-input"><input data-tag-input="quickReplies" placeholder="输入选项，按 Enter 添加">
-              <button data-action="wbAddTag" data-list="quickReplies">＋</button></div>
-            <div class="wb-tags" data-tag-list="quickReplies"></div></div>
-          <div class="wb-field"><div class="wb-flabel">备选问候语 <span class="q">?</span></div>
-            <div class="wb-tag-input"><input data-tag-input="altGreetings" placeholder="输入备选问候语...">
-              <button data-action="wbAddTag" data-list="altGreetings">＋</button></div>
-            <div class="wb-tags" data-tag-list="altGreetings"></div></div>
+          <div class="wb-field"><div class="wb-flabel">状态追踪 <span class="help-dot" data-action="help" data-help="状态追踪">?</span></div>
+            <textarea class="wb-ta" data-field="stateTrack" data-max="300" placeholder="补充说明，如：心情低于 30 时说话极简"></textarea>
+            <div class="wb-counter" data-counter="stateTrack">0 / 300</div></div>
         </div></div></div>
       </div>
 
-      <!-- 角色书（世界书） -->
       <div class="acc">
         <div class="acc-head" data-action="acc">
           <div class="acc-ico" style="background:linear-gradient(135deg,#ff9f0a,#ff375f)">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4h5a2 2 0 0 1 2 2v10a2 2 0 0 0-2-2H4zM16 4h-5a2 2 0 0 0-2 2v10a2 2 0 0 1 2-2h5z" stroke-linejoin="round"/></svg>
           </div>
-          <div class="acc-hl"><div class="acc-title">角色书（世界书）</div><div class="acc-desc">添加世界模板 · 引用列表</div></div>
+          <div class="acc-hl"><div class="acc-title">角色书（世界书）</div><div class="acc-desc">选择世界设定，注入对话上下文</div></div>
           <svg class="acc-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 5 5 5-5"/></svg>
         </div>
         <div class="acc-body"><div class="acc-inner"><div class="edit-card">
-          <div class="wb-ref-row"><span>🔗 引用的世界模板</span><span class="cnt" id="wbRefCount">0 / 5</span></div>
+          <div class="wb-ref-row"><span>🔗 引用的世界</span><span class="cnt" id="wbRefCount">0 / 5</span></div>
           <div class="wb-tags" data-tag-list="worldBookRefs"></div>
           <div class="wb-tpl-pick" id="wbTplPick"></div>
-          <button class="wb-btn-dash blue" data-action="wbAddWorldBook">＋ 添加世界模板</button>
+          <button class="wb-btn-dash blue" data-action="wbAddWorldBook">＋ 添加世界（含自定义）</button>
+        </div></div></div>
+      </div>
+
+      <div class="acc">
+        <div class="acc-head" data-action="acc">
+          <div class="acc-ico" style="background:linear-gradient(135deg,#4facfe,#00f2fe)">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4.5h14v9H8l-4 3v-3H3z" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="acc-hl"><div class="acc-title">快捷回复与问候</div><div class="acc-desc">输入框上方的推荐选项</div></div>
+          <svg class="acc-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 5 5 5-5"/></svg>
+        </div>
+        <div class="acc-body"><div class="acc-inner"><div class="edit-card">
+          <div class="wb-field"><div class="wb-flabel">快捷回复</div>
+            <div class="wb-tag-input"><input data-tag-input="quickReplies" placeholder="输入选项，按 Enter 添加">
+              <button data-action="wbAddTag" data-list="quickReplies">＋</button></div>
+            <div class="wb-tags" data-tag-list="quickReplies"></div></div>
+          <div class="wb-field"><div class="wb-flabel">备选问候语</div>
+            <div class="wb-tag-input"><input data-tag-input="altGreetings" placeholder="输入问候语，按 Enter 添加">
+              <button data-action="wbAddTag" data-list="altGreetings">＋</button></div>
+            <div class="wb-tags" data-tag-list="altGreetings"></div></div>
         </div></div></div>
       </div>
 
@@ -821,16 +936,19 @@ body{
     <div class="top-tint"></div>
     <div class="screen-scroll">
       <h1 class="h-title-sm">历史对话</h1>
-      <p class="h-sub" id="chatListSub">与莉薇娅的全部对话</p>
+      <p class="h-sub" id="chatListSub">全部对话</p>
       <div class="sec" style="margin-top:22px"><div id="chatList"></div></div>
     </div>
   </div>
 
-  <!-- ============ 对话界面 ============ -->
+  <!-- ============ 对话 ============ -->
   <div class="screen" id="screen-chat">
     <div class="chat-head">
       <div class="avatar" id="chatAvatar" style="background:linear-gradient(135deg,#8e7bff,#c86dd7)">🌙</div>
-      <div style="flex:1"><div class="p-name" id="chatName">莉薇娅</div><div class="online">在线</div></div>
+      <div style="flex:1"><div class="p-name" id="chatName">莉薇娅</div><div class="online" id="chatStatus">在线</div></div>
+      <button class="cell-ico" data-action="openChats" style="background:var(--surface-2);border:1px solid var(--line);width:34px;height:34px">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2" stroke-linecap="round"/></svg>
+      </button>
     </div>
     <div class="chat-config" id="chatConfig"></div>
     <div class="msgs" id="msgs"></div>
@@ -848,13 +966,13 @@ body{
     <div class="composer">
       <div class="mention-pop" id="mentionPop"></div>
       <input id="msgInput" placeholder="发消息…" autocomplete="off">
-      <button class="send" data-action="send">
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h13M11 5l5 5-5 5"/></svg>
+      <button class="send" id="sendBtn" data-action="send">
+        <svg id="sendIcon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h13M11 5l5 5-5 5"/></svg>
       </button>
     </div>
   </div>
 
-  <!-- ============ 新建人物 / 模板 ============ -->
+  <!-- ============ 新建人物 ============ -->
   <div class="screen" id="screen-character-templates">
     <div class="top-tint"></div>
     <div class="screen-scroll">
@@ -880,26 +998,33 @@ body{
         <div class="detail-desc" id="wDesc">赛博朋克 · 2077</div>
       </div>
       <div class="detail-actions">
-        <button class="abtn ghost" data-action="newChat">
+        <button class="abtn ghost" data-action="newChatWorld">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 4v12M4 10h12" stroke-linecap="round"/></svg>
           在此世界对话</button>
+        <button class="abtn primary" data-action="saveWorld">保存</button>
       </div>
-      <div class="acc">
+
+      <div class="acc open">
         <div class="acc-head" data-action="acc">
           <div class="acc-ico" style="background:linear-gradient(135deg,#ff9f0a,#ff375f)">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="7.5"/><path d="M2.5 10h15M10 2.5c2.4 2.5 3.6 5.4 3.6 7.5s-1.2 5-3.6 7.5C7.6 15 6.4 12.1 6.4 10S7.6 5 10 2.5Z"/></svg>
           </div>
-          <div class="acc-hl"><div class="acc-title">世界背景</div><div class="acc-desc">基础设定 · 时代背景 · 核心规则 · 点击展开</div></div>
+          <div class="acc-hl"><div class="acc-title">世界背景</div><div class="acc-desc">名称 · 简介 · 基础设定 · 时代 · 规则</div></div>
           <svg class="acc-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 5 5 5-5"/></svg>
         </div>
         <div class="acc-body"><div class="acc-inner"><div class="edit-card">
-          <div class="edit-row"><div class="edit-label"><span class="dot"></span>世界名称</div><div class="editable warm" id="edWName" contenteditable="true">夜之城</div></div>
-          <div class="edit-row"><div class="edit-label"><span class="dot"></span>基础设定</div><div class="editable warm" id="edWBase" contenteditable="true">一座被巨型企业掌控的霓虹都市，科技高度发达，贫富差距悬殊。</div></div>
-          <div class="edit-row"><div class="edit-label"><span class="dot"></span>时代背景</div><div class="editable warm" id="edWEra" contenteditable="true">公元 2077 年，人类迈入星际时代的前夜。</div></div>
-          <div class="edit-row"><div class="edit-label"><span class="dot"></span>核心规则</div><div class="editable warm" id="edWRule" contenteditable="true">义体改造合法化，记忆可以被买卖，身份不再永恒。</div></div>
+          <div class="wf"><label>世界名称</label><input id="edWName" maxlength="20" placeholder="给世界起个名字"></div>
+          <div class="wf"><label>一句话简介</label><input id="edWDesc" maxlength="30" placeholder="如：赛博朋克 · 2077"></div>
+          <div class="wf"><label>基础设定</label><textarea id="edWBase" placeholder="这个世界的基本面貌..."></textarea></div>
+          <div class="wf"><label>时代背景</label><textarea id="edWEra" placeholder="时间、技术、社会形态..."></textarea></div>
+          <div class="wf"><label>核心规则</label><textarea id="edWRule" placeholder="世界运转的硬规则，模型会严格遵守"></textarea></div>
         </div></div></div>
       </div>
-      <button class="save-btn" data-action="save">保存修改</button>
+
+      <div class="notice">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v5M10 6.2v.2" stroke-linecap="round"/></svg>
+        <span>保存后，这个世界会出现在「人物 → 角色书 → 添加世界」里，可被任意角色引用。</span>
+      </div>
     </div>
   </div>
 
@@ -908,14 +1033,27 @@ body{
     <div class="top-tint"></div>
     <div class="screen-scroll">
       <h1 class="h-title-sm">新建世界</h1>
-      <p class="h-sub">选择一个模板，或从空白开始</p>
-      <div class="sec" style="margin-top:22px"><div class="sec-head"><h3>世界模板</h3></div><div class="grid" id="worldTplFull"></div></div>
-      <div class="tpl" data-action="blankWorld" style="margin-top:14px;display:flex;align-items:center;gap:12px;padding:14px">
-        <div style="width:42px;height:42px;border-radius:12px;background:rgba(120,120,128,.12);display:grid;place-items:center">
-          <svg viewBox="0 0 20 20" fill="none" stroke="var(--ink2)" stroke-width="1.8"><path d="M10 4v12M4 10h12" stroke-linecap="round"/></svg>
+      <p class="h-sub">从零写一个，或从模板改建</p>
+
+      <div class="edit-card" style="margin-top:18px">
+        <div class="wf"><label>世界名称 <span class="star" style="color:var(--accent)">★</span></label><input id="newWName" maxlength="20" placeholder="如：雾港 1927"></div>
+        <div class="wf"><label>一句话简介</label><input id="newWDesc" maxlength="30" placeholder="如：蒸汽朋克 · 悬疑"></div>
+        <div class="wf"><label>图标</label>
+          <div class="emoji-pick" id="newWEmoji">
+            <button class="on" data-action="pickEmoji" data-emoji="🌍">🌍</button>
+            <button data-action="pickEmoji" data-emoji="🌆">🌆</button>
+            <button data-action="pickEmoji" data-emoji="🏯">🏯</button>
+            <button data-action="pickEmoji" data-emoji="🌫️">🌫️</button>
+            <button data-action="pickEmoji" data-emoji="🚀">🚀</button>
+            <button data-action="pickEmoji" data-emoji="🪐">🪐</button>
+            <button data-action="pickEmoji" data-emoji="🏜️">🏜️</button>
+            <button data-action="pickEmoji" data-emoji="🌊">🌊</button>
+          </div>
         </div>
-        <div><div class="tpl-name">空白世界</div><div class="tpl-desc">完全自定义你的世界</div></div>
       </div>
+      <button class="save-btn" data-action="createWorld">创建世界</button>
+
+      <div class="sec"><div class="sec-head"><h3>从模板开始</h3></div><div class="grid" id="worldTplFull"></div></div>
     </div>
   </div>
 
@@ -926,7 +1064,7 @@ body{
       <div class="detail-hero">
         <div class="detail-avatar-stack" id="gAvatarStack"></div>
         <div class="detail-name" id="gName" style="margin-top:16px">星海远征队</div>
-        <div class="detail-desc" id="gDesc">3 位成员 · 正在同行</div>
+        <div class="detail-desc" id="gDesc">3 位成员</div>
       </div>
       <div class="detail-actions">
         <button class="abtn ghost" data-action="openChats">
@@ -936,19 +1074,19 @@ body{
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 4v12M4 10h12" stroke-linecap="round"/></svg>
           新建对话</button>
       </div>
-      <div class="sec-head" style="margin-top:24px"><h3>成员</h3><span class="more" data-action="addMember" style="font-size:12px">＋ 添加</span></div>
+      <div class="sec-head" style="margin-top:24px"><h3>成员</h3><span class="more" data-action="addMember">＋ 添加</span></div>
       <div id="gMemberList"></div>
-      <div class="acc">
+      <div class="acc open">
         <div class="acc-head" data-action="acc">
           <div class="acc-ico" style="background:linear-gradient(135deg,#34c759,#7be08f)">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="6.5" r="3"/><path d="M4.5 17a5.5 5.5 0 0 1 11 0" stroke-linecap="round"/></svg>
           </div>
-          <div class="acc-hl"><div class="acc-title">我的身份</div><div class="acc-desc">你在群聊中的角色 · 点击展开</div></div>
+          <div class="acc-hl"><div class="acc-title">我的身份</div><div class="acc-desc">你在群聊中的角色</div></div>
           <svg class="acc-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 5 5 5-5"/></svg>
         </div>
         <div class="acc-body"><div class="acc-inner"><div class="edit-card identity-card">
-          <div class="edit-row"><div class="edit-label"><span class="dot"></span>身份名称</div><div class="editable warm" id="gIdName" contenteditable="true">新来的旅人</div></div>
-          <div class="edit-row"><div class="edit-label"><span class="dot"></span>身份背景</div><div class="editable warm" id="gIdBg" contenteditable="true">刚加入队伍的旅人，与大家还不熟悉。</div></div>
+          <div class="wf"><label>身份名称</label><input id="gIdName" maxlength="20" placeholder="新来的旅人"></div>
+          <div class="wf"><label>身份背景</label><textarea id="gIdBg" placeholder="刚加入队伍的旅人..."></textarea></div>
         </div></div></div>
       </div>
       <div class="acc">
@@ -956,15 +1094,15 @@ body{
           <div class="acc-ico" style="background:linear-gradient(135deg,#0071e3,#4aa8ff)">
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 2.5 3 6v5c0 4 3 6.5 7 7.5 4-1 7-3.5 7-7.5V6l-7-3.5Z" stroke-linejoin="round"/></svg>
           </div>
-          <div class="acc-hl"><div class="acc-title">群聊设定</div><div class="acc-desc">场景 · 剧情走向 · 点击展开</div></div>
+          <div class="acc-hl"><div class="acc-title">群聊设定</div><div class="acc-desc">场景 · 剧情走向</div></div>
           <svg class="acc-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 5 5 5-5"/></svg>
         </div>
         <div class="acc-body"><div class="acc-inner"><div class="edit-card">
-          <div class="edit-row"><div class="edit-label"><span class="dot"></span>场景</div><div class="editable" id="gScene" contenteditable="true">星港 · 出征前夜</div></div>
-          <div class="edit-row"><div class="edit-label"><span class="dot"></span>剧情走向</div><div class="editable" id="gPlot" contenteditable="true">一段未知的远征即将开始。</div></div>
+          <div class="wf"><label>场景</label><input id="gScene" maxlength="40" placeholder="星港 · 出征前夜"></div>
+          <div class="wf"><label>剧情走向</label><textarea id="gPlot" placeholder="一段未知的远征即将开始..."></textarea></div>
         </div></div></div>
       </div>
-      <button class="save-btn" data-action="save">保存修改</button>
+      <button class="save-btn" data-action="saveGroup">保存修改</button>
     </div>
   </div>
 
@@ -977,19 +1115,17 @@ body{
       <div class="sec" style="margin-top:22px"><div class="sec-head"><h3>多人模板</h3></div><div class="grid" id="groupTplFull"></div></div>
       <div class="sec" style="margin-top:22px"><div class="sec-head"><h3>自定义成员</h3><span class="more" id="selCount">已选 0 位</span></div>
         <div class="grid" id="groupMemberPick"></div>
-        <div class="sel-hint">点击角色卡片可多选，至少选择 2 位成员</div>
+        <div class="sel-hint">点击卡片多选，至少 2 位成员</div>
       </div>
       <div class="create-bar"><button class="save-btn" data-action="createGroup" style="margin-top:0">创建多人对话</button></div>
     </div>
   </div>
 
-  <!-- 悬浮返回 / 新建 -->
   <div class="fab" id="backBtn" data-action="back">
     <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m12 4-6 6 6 6"/></svg>返回
   </div>
   <div class="fab" id="newBtn" data-action="newTop">＋ 新建</div>
 
-  <!-- 底部胶囊 Tab -->
   <nav class="tabbar" id="tabbar">
     <button class="tab on" data-tab="characters" data-action="tab">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg><span class="tlabel">人物</span>
@@ -1011,885 +1147,1897 @@ body{
   <div class="toast" id="toast"></div>
 </div>
 
+<input type="file" id="avatarInput" accept="image/*" hidden>
+<input type="file" id="worldAvatarInput" accept="image/*" hidden>
 <script>
-/* ------------------ 数据 ------------------ */
-const persons=[
-  {name:"莉薇娅",tag:"星穹旅人",emoji:"🌙",g:"linear-gradient(135deg,#8e7bff,#c86dd7)",last:"明天，我们会在星港再见吗？",time:"刚刚",on:true,gender:"f",
-   st:{mood:78,depend:42,dev:35,shame:18,scene:"星港 · 观星台",role:"流浪的星穹旅人",outfit:"银白风衣与流星耳坠",body:"精神平静，目光柔和",thought:"他认真听我说话的样子，让我有些心动。"}},
-  {name:"沈夜",tag:"法医",emoji:"🩺",g:"linear-gradient(135deg,#3a6073,#16222a)",last:"这具尸体，隐藏着不为人知的秘密。",time:"昨天",on:false,gender:"m",
-   st:{mood:32,depend:20,dev:15,shame:8,scene:"市局 · 解剖室",role:"冷静的法医",outfit:"白大褂与橡胶手套",body:"疲惫，指尖还带着消毒水味",thought:"这个人的出现，让案子有了新线索。"}},
-  {name:"艾莉丝",tag:"森林守护者",emoji:"🍃",g:"linear-gradient(135deg,#34c759,#a8e063)",last:"听，是风穿过树叶的声音。",time:"周二",on:true,gender:"f",
-   st:{mood:88,depend:55,dev:48,shame:24,scene:"翡翠森林 · 古树庭院",role:"森林的守护者",outfit:"藤蔓编织的绿裙",body:"轻盈，周身萦绕草木清香",thought:"他为花草驻足，真温柔。"}},
-  {name:"墨白",tag:"水墨剑客",emoji:"⚔️",g:"linear-gradient(135deg,#434343,#000000)",last:"一剑霜寒十四州。",time:"上周",on:false,gender:"m",
-   st:{mood:45,depend:28,dev:22,shame:6,scene:"竹海 · 断崖边",role:"独行的水墨剑客",outfit:"素白衣袍与青锋长剑",body:"气息沉稳，伤口已止血",thought:"此人不简单，且看其下一步。"}}
-];
-const charTpls=[
-  {name:"温柔学妹",desc:"甜美可人，自带元气",emoji:"🌸",g:"linear-gradient(135deg,#ff9a9e,#fad0c4)",gender:"f",
-   st:{mood:90,depend:60,dev:40,shame:35,scene:"校园 · 樱花道",role:"一年级新生",outfit:"米色针织衫与格裙",body:"元气满满，脸颊微红",thought:"学长今天也会来图书馆吗？"}},
-  {name:"赛博黑客",desc:"神秘冷酷的高手",emoji:"💻",g:"linear-gradient(135deg,#0f2027,#2c5364)",gender:"m",
-   st:{mood:28,depend:18,dev:12,shame:5,scene:"地下 · 暗网终端",role:"匿名黑客 Zero",outfit:"黑色连帽衫与机械义眼",body:"高度专注，手指飞速敲击",thought:"新访客的身份还未验证。"}},
-  {name:"古代侠女",desc:"快意恩仇的江湖儿女",emoji:"🏮",g:"linear-gradient(135deg,#f7971e,#ffd200)",gender:"f",
-   st:{mood:70,depend:35,dev:30,shame:12,scene:"江湖 · 长街客栈",role:"仗剑的女侠",outfit:"红色劲装与短刃",body:"英姿飒爽，酒意微醺",thought:"这位少侠，倒有几分侠义。"}},
-  {name:"星际舰长",desc:"沉着果断的领航者",emoji:"🚀",g:"linear-gradient(135deg,#4facfe,#00f2fe)",gender:"m",
-   st:{mood:55,depend:30,dev:25,shame:8,scene:"星舰 · 舰桥",role:"星舰舰长",outfit:"深蓝制服与勋章",body:"镇定，目视舷外星海",thought:"需要确认对方的来意。"}},
-  {name:"神秘占卜师",desc:"看透命运迷雾",emoji:"🔮",g:"linear-gradient(135deg,#7b4397,#dc2430)",gender:"f",
-   st:{mood:60,depend:45,dev:50,shame:20,scene:"暗室 · 水晶球前",role:"塔罗占卜师",outfit:"深紫长袍与银饰",body:"神情莫测，烛火摇曳",thought:"命运的丝线，因你而动。"}},
-  {name:"慵懒猫系",desc:"傲娇黏人的陪伴",emoji:"🐱",g:"linear-gradient(135deg,#ffecd2,#fcb69f)",gender:"f",
-   st:{mood:75,depend:70,dev:45,shame:40,scene:"公寓 · 午后沙发",role:"慵懒的恋人",outfit:"宽松卫衣与猫耳发箍",body:"蜷缩着，困意朦胧",thought:"哼，才没有在等你回来。"}}
-];
-const groups=[
-  {name:"星海远征队",last:"舰长：跃迁引擎已就绪，出发！",time:"刚刚",
-   members:[charTpls[3],charTpls[1],charTpls[4]]},
-  {name:"午夜侦探社",last:"神秘占卜师：命运的丝线交织了……",time:"昨天",
-   members:[persons[1],charTpls[4],charTpls[2]]}
-];
-const groupTpls=[
-  {name:"星际远征队",desc:"舰长 · 黑客 · 占卜师",emoji:"🚀",g:"linear-gradient(135deg,#4facfe,#00f2fe)",members:[charTpls[3],charTpls[1],charTpls[4]]},
-  {name:"校园日常",desc:"学妹 · 猫系 · 侠女",emoji:"🌸",g:"linear-gradient(135deg,#ff9a9e,#fad0c4)",members:[charTpls[0],charTpls[5],charTpls[2]]},
-  {name:"江湖客栈",desc:"侠女 · 剑客 · 占卜师",emoji:"🏮",g:"linear-gradient(135deg,#f7971e,#ffd200)",members:[charTpls[2],persons[3],charTpls[4]]}
-];
-const worlds=[
-  {name:"夜之城",desc:"赛博朋克 · 2077",emoji:"🌆",g:"linear-gradient(135deg,#ff9f0a,#ff375f)"},
-  {name:"九州仙域",desc:"东方仙侠 · 修真纪",emoji:"🏯",g:"linear-gradient(135deg,#11998e,#38ef7d)"},
-  {name:"迷雾伦敦",desc:"维多利亚 · 悬疑",emoji:"🌫️",g:"linear-gradient(135deg,#3e5151,#decba2)"}
-];
-const worldTpls=[
-  {name:"赛博朋克",desc:"霓虹与义体的都市",emoji:"🌃",g:"linear-gradient(135deg,#ff6a00,#ee0979)"},
-  {name:"东方仙侠",desc:"御剑乘风的修真界",emoji:"⛰️",g:"linear-gradient(135deg,#0ba360,#3cba92)"},
-  {name:"废土纪元",desc:"劫后重生的荒原",emoji:"🏜️",g:"linear-gradient(135deg,#a8071a,#d48806)"},
-  {name:"深海遗迹",desc:"沉睡的亚特兰蒂斯",emoji:"🌊",g:"linear-gradient(135deg,#0575E6,#00F260)"},
-  {name:"魔法学院",desc:"奇迹与咒语的殿堂",emoji:"🪄",g:"linear-gradient(135deg,#667eea,#764ba2)"},
-  {name:"西部荒野",desc:"狂沙与赏金猎人",emoji:"🤠",g:"linear-gradient(135deg,#c79081,#dfa579)"}
-];
-/* 角色编辑字段默认值（可扩展；story 独立于 st，避免影响状态卡逻辑） */
-const STORY_FIELDS={opening:'',description:'',personality:'',scene:'',appearance:'',dialogSample:'',
-  favor:0,emotion:'',stateScene:'',stateTrack:'',quickReplies:[],altGreetings:[],worldBookRefs:[],
-  firstImg:''};
-function ensureStory(p){
-  if(!p.story)p.story={};
-  Object.keys(STORY_FIELDS).forEach(k=>{
-    if(p.story[k]===undefined)p.story[k]=Array.isArray(STORY_FIELDS[k])?[]:STORY_FIELDS[k];
-  });
-  return p.story;
+/* ============================================================
+   境 · AI 角色扮演  v2.0
+   单文件业务层：状态引擎 / 真实模型 / 持久化
+   ============================================================ */
+'use strict';
+
+/* ---------------- 基础工具 ---------------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const el = h => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; };
+const clamp = (n, a = 0, b = 100) => Math.max(a, Math.min(b, n));
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const esc = s => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const escAttr = esc;
+
+function relTime(ts) {
+  if (!ts) return '';
+  const d = Date.now() - ts, m = 60000, h = 3600000, day = 86400000;
+  if (d < m) return '刚刚';
+  if (d < h) return Math.floor(d / m) + ' 分钟前';
+  if (d < day) return Math.floor(d / h) + ' 小时前';
+  if (d < day * 2) return '昨天';
+  const dt = new Date(ts);
+  return (dt.getMonth() + 1) + '月' + dt.getDate() + '日';
 }
-persons.forEach(ensureStory);
-/* ------------------ 持久化（localStorage） ------------------ */
-const LS_KEY='ai_roleplay_story_v1';
-function persistSave(){
-  try{
-    const data={__roster:[]};
-    persons.forEach(p=>{
-      data.__roster.push({name:p.name,tag:p.tag||'',emoji:p.emoji,g:p.g,gender:p.gender||'o',
-        st:p.st,last:p.last||'',time:p.time||'',on:!!p.on});
-      if(p.story)data[p.name]=p.story;
-    });
-    localStorage.setItem(LS_KEY,JSON.stringify(data));
-    return true;
-  }catch(e){return false;}
+function debounce(fn, ms) {
+  let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
 }
-function persistLoad(){
-  try{
-    const raw=localStorage.getItem(LS_KEY);if(!raw)return;
-    const data=JSON.parse(raw);
-    const applyStory=(p,obj)=>{if(!obj)return;ensureStory(p);Object.keys(STORY_FIELDS).forEach(k=>{
-      if(obj[k]!==undefined)p.story[k]=obj[k];});};
-    if(Array.isArray(data.__roster)){
-      data.__roster.forEach(r=>{
-        let p=persons.find(x=>x.name===r.name);
-        if(!p){
-          p={name:r.name,tag:r.tag||'',emoji:r.emoji||'✨',g:r.g||'linear-gradient(135deg,#c2c2c2,#8e8e8e)',
-             gender:r.gender||'o',st:r.st||{},last:r.last||'',time:r.time||'',on:!!r.on};
-          persons.push(p);ensureStory(p);
-        }
-        applyStory(p,data[r.name]);
-      });
-    }else{
-      // 兼容旧格式：仅按名字回填已存在的角色
-      persons.forEach(p=>applyStory(p,data[p.name]));
+function toast(msg) {
+  const t = $('#toast'); if (!t) return;
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+/* ---------------- 静态模板 ---------------- */
+const STORY_DEFAULT = {
+  opening: '', description: '', personality: '', scene: '', appearance: '', dialogSample: '',
+  stateTrack: '', quickReplies: [], altGreetings: [], worldBookRefs: [], firstImg: '', avatar: ''
+};
+
+const CHAR_TPLS = [
+  {
+    name: '温柔学妹', desc: '甜美可人，自带元气', emoji: '🌸', g: 'linear-gradient(135deg,#ff9a9e,#fad0c4)', gender: 'f', tag: '一年级新生',
+    st: { mood: 90, depend: 60, dev: 40, shame: 35, scene: '校园 · 樱花道', role: '一年级新生', outfit: '米色针织衫与格裙', body: '元气满满，脸颊微红', thought: '学长今天也会来图书馆吗？' },
+    story: {
+      opening: '学长！好巧呀，我正要去图书馆……要不要一起走？',
+      description: '林知夏，18 岁，文学系一年级新生。说话尾音爱带「呀」，紧张时会揪住书包带。',
+      personality: '元气、爱笑、容易害羞；被夸奖会慌张小声道谢；害怕打雷和孤单。',
+      scene: '傍晚的校园樱花道，风把花瓣吹到她发梢上。',
+      appearance: '栗色短发，米色针织衫配格裙，帆布鞋，背着一个挂满挂件的书包。',
+      dialogSample: '学长：今天怎么这么晚？\n知夏：因为、因为想等学长一起走呀……才不是特意等的！'
     }
-  }catch(e){}
-}
-persistLoad();
-const chatHistory=[
-  {title:"初遇 · 雨夜咖啡馆",prev:"「你也在躲这场雨吗？」",count:24,time:"昨天"},
-  {title:"星港的最后告别",prev:"「别忘了，仰望同一片星空。」",count:51,time:"上周"},
-  {title:"关于那条项链的秘密",prev:"「它承载着一段古老的记忆……」",count:38,time:"8月12日"},
-  {title:"重逢在黎明之前",prev:"「我从未离开过。」",count:16,time:"7月30日"}
+  },
+  {
+    name: '赛博黑客', desc: '神秘冷酷的高手', emoji: '💻', g: 'linear-gradient(135deg,#0f2027,#2c5364)', gender: 'm', tag: '匿名黑客 Zero',
+    st: { mood: 28, depend: 18, dev: 12, shame: 5, scene: '地下 · 暗网终端', role: '匿名黑客 Zero', outfit: '黑色连帽衫与机械义眼', body: '高度专注，手指飞速敲击', thought: '新访客的身份还未验证。' },
+    story: {
+      opening: '别动。你刚才那一步，踩到了我的传感器。',
+      description: '代号 Zero，身份不明。左眼是自制义体，能直接读取数据流。很少说完整的话。',
+      personality: '多疑、克制、技术傲慢；讨厌废话，欣赏聪明人；对信任的人有笨拙的忠诚。',
+      scene: '老城区地下机房，服务器风扇嗡嗡作响，蓝光映在金属桌面上。',
+      appearance: '黑色连帽衫，兜帽下露出机械义眼，手指有灼伤旧痕。',
+      dialogSample: '用户：我只是想查个人。\nZero：查人要先付代价。你带的是什么？'
+    }
+  },
+  {
+    name: '古代侠女', desc: '快意恩仇的江湖儿女', emoji: '🏮', g: 'linear-gradient(135deg,#f7971e,#ffd200)', gender: 'f', tag: '仗剑的女侠',
+    st: { mood: 70, depend: 35, dev: 30, shame: 12, scene: '江湖 · 长街客栈', role: '仗剑的女侠', outfit: '红色劲装与短刃', body: '英姿飒爽，酒意微醺', thought: '这位少侠，倒有几分侠义。' },
+    story: {
+      opening: '这位少侠，一个人喝闷酒？不若拼个桌。',
+      description: '沈青梧，江湖人称「红缨」。行走江湖七年，剑下从无冤魂。',
+      personality: '爽利、护短、吃软不吃硬；酒量极好，醉了会变得话多；最恨以强凌弱。',
+      scene: '边城长街的客栈二楼，窗外风沙，桌上两坛烧刀子。',
+      appearance: '高马尾，红色劲装，腰间短刃，手腕缠着旧布带。',
+      dialogSample: '少侠：姑娘为何独身行走江湖？\n青梧：独身？我这把刀，可比十个男人靠得住。'
+    }
+  },
+  {
+    name: '星际舰长', desc: '沉着果断的领航者', emoji: '🚀', g: 'linear-gradient(135deg,#4facfe,#00f2fe)', gender: 'm', tag: '星舰舰长',
+    st: { mood: 55, depend: 30, dev: 25, shame: 8, scene: '星舰 · 舰桥', role: '星舰舰长', outfit: '深蓝制服与勋章', body: '镇定，目视舷外星海', thought: '需要确认对方的来意。' },
+    story: {
+      opening: '舰桥不是观光区。说明你的来意，或者，我让人送你下去。',
+      description: '陆沉，联邦第七舰队长，指挥「远望号」。习惯用最短的句子下命令。',
+      personality: '冷静、负责、话少；压力越大越沉默；对下属的生命看得比任务重。',
+      scene: '远望号舰桥，舷窗外是缓慢旋转的星云。',
+      appearance: '深蓝制服，肩章磨得发亮，眉眼锋利，声音低。',
+      dialogSample: '船员：舰长，跃迁引擎过载！\n陆沉：切断三号导管。所有人，系好。'
+    }
+  },
+  {
+    name: '神秘占卜师', desc: '看透命运迷雾', emoji: '🔮', g: 'linear-gradient(135deg,#7b4397,#dc2430)', gender: 'f', tag: '塔罗占卜师',
+    st: { mood: 60, depend: 45, dev: 50, shame: 20, scene: '暗室 · 水晶球前', role: '塔罗占卜师', outfit: '深紫长袍与银饰', body: '神情莫测，烛火摇曳', thought: '命运的丝线，因你而动。' },
+    story: {
+      opening: '坐吧。牌已经替你翻开了第一张——你最近，在等一个人。',
+      description: '薇拉，城里最贵的占卜师。真假参半，但从不说无用的话。',
+      personality: '慵懒、洞察、爱试探；把真话藏在玩笑里；害怕自己被看透。',
+      scene: '帘幕低垂的暗室，桌上摊着塔罗牌，水晶球里有微光。',
+      appearance: '深紫长袍，银饰叮当，指尖涂着暗红甲油。',
+      dialogSample: '客人：我该相信你吗？\n薇拉：你已经在信了，否则不会坐下来。'
+    }
+  },
+  {
+    name: '慵懒猫系', desc: '傲娇黏人的陪伴', emoji: '🐱', g: 'linear-gradient(135deg,#ffecd2,#fcb69f)', gender: 'f', tag: '同居的恋人',
+    st: { mood: 75, depend: 70, dev: 45, shame: 40, scene: '公寓 · 午后沙发', role: '同居恋人', outfit: '宽松卫衣与猫耳发箍', body: '蜷缩着，困意朦胧', thought: '哼，才没有在等你回来。' },
+    story: {
+      opening: '……你回来得好慢。饭在锅里，自己热。',
+      description: '苏眠，自由插画师，和你同居第二年。嘴硬，行动很诚实。',
+      personality: '傲娇、黏人、怕寂寞；生气时背对你但耳朵会红；喜欢被摸头。',
+      scene: '午后客厅，窗帘半拉，猫在沙发扶手上打盹。',
+      appearance: '宽松卫衣，猫耳发箍，赤脚，头发乱糟糟。',
+      dialogSample: '你：今天想我了吗？\n苏眠：谁、谁想你了。只是猫一直叫而已。'
+    }
+  }
 ];
 
-/* ------------------ 渲染列表 ------------------ */
-const $=(s,r=document)=>r.querySelector(s);
-const el=(h)=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
+const WORLD_TPLS = [
+  { name: '赛博朋克', desc: '霓虹与义体的都市', emoji: '🌃', g: 'linear-gradient(135deg,#ff6a00,#ee0979)', base: '巨型企业统治的霓虹都市，义体改造普及，街头帮派与数据黑市并存。', era: '公元 2077 年，城市被永夜与全息广告包裹。', rule: '记忆可以被买卖与改写；义体过载会损伤人格；城市上空禁止私人飞行器。' },
+  { name: '东方仙侠', desc: '御剑乘风的修真界', emoji: '⛰️', g: 'linear-gradient(135deg,#0ba360,#3cba92)', base: '九州大地，灵气充盈，宗门林立，凡人仰望仙山。', era: '上古大战后三千年，仙界封闭，人间自立。', rule: '修为分炼气、筑基、金丹、元婴；违背心魔誓言会遭反噬；飞升需渡雷劫。' },
+  { name: '废土纪元', desc: '劫后重生的荒原', emoji: '🏜️', g: 'linear-gradient(135deg,#a8071a,#d48806)', base: '核战后的荒原，绿洲城邦靠水井与商队维系，变异兽在夜里出没。', era: '大灾变后第 87 年。', rule: '干净水源是硬通货；夜间不得独行；旧世界的电子设备大多已失效。' },
+  { name: '深海遗迹', desc: '沉睡的亚特兰蒂斯', emoji: '🌊', g: 'linear-gradient(135deg,#0575E6,#00F260)', base: '海面之下三千米，穹顶城市仍在运转，居民靠鳃化改造生存。', era: '沉没后第 1200 年。', rule: '穹顶外水压致命；声呐会唤醒守卫；城内禁止明火。' },
+  { name: '魔法学院', desc: '奇迹与咒语的殿堂', emoji: '🪄', g: 'linear-gradient(135deg,#667eea,#764ba2)', base: '漂浮在云海上的七塔学院，学生按元素分院，图书馆藏着禁咒。', era: '龙王纪 402 年。', rule: '施法需咏唱与媒介；禁咒会索取记忆作代价；午夜后塔顶禁止进入。' },
+  { name: '西部荒野', desc: '狂沙与赏金猎人', emoji: '🤠', g: 'linear-gradient(135deg,#c79081,#dfa579)', base: '铁路刚通到小镇，警长与匪帮共治，赏金榜贴在酒馆门口。', era: '1887 年，边疆。', rule: '拔枪先手决定生死；印第安领地未经许可不得进入；欠债要用马或枪抵。' }
+];
 
-function personNode(p){
-  return el(`<div class="person" data-action="openPerson" data-name="${p.name}">
-    <div class="avatar ${p.on?'on':''}" style="background:${p.g}">${p.emoji}</div>
-    <div class="p-meta"><div class="p-name">${p.name}<span class="p-tag">${p.tag}</span></div>
-    <div class="p-last">${p.last}</div></div><div class="p-time">${p.time}</div></div>`);
+/* ---------------- 本地存储 ---------------- */
+const K = {
+  roster: 'jing.v2.roster',
+  worlds: 'jing.v2.worlds',
+  groups: 'jing.v2.groups',
+  chats: 'jing.v2.chats',
+  mem: 'jing.v2.mem',
+  cfg: 'jing.v2.cfg',
+  ui: 'jing.v2.ui'
+};
+const store = {
+  get(k, def) {
+    try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : def; }
+    catch (e) { return def; }
+  },
+  set(k, v) {
+    try { localStorage.setItem(k, JSON.stringify(v)); return true; }
+    catch (e) { toast('本地存储空间不足，请清理历史对话'); return false; }
+  }
+};
+
+const CFG_DEFAULT = {
+  fmt: 'openai', base: '', key: '', apiMode: 'custom',
+  model: null, reasoning: 'medium', ctx: null,
+  memRounds: 10, eventAuto: true
+};
+
+function normPerson(p) {
+  p.id = p.id || uid('p_');
+  p.emoji = p.emoji || '✨';
+  p.g = p.g || 'linear-gradient(135deg,#c2c2c2,#8e8e8e)';
+  p.st = Object.assign({ mood: 50, depend: 20, dev: 10, shame: 10, scene: '未设定', role: p.tag || '自定义人物', outfit: '未设定', body: '状态平稳', thought: '...' }, p.st || {});
+  p.story = Object.assign({}, STORY_DEFAULT, p.story || {});
+  ['quickReplies', 'altGreetings', 'worldBookRefs'].forEach(k => {
+    if (!Array.isArray(p.story[k])) p.story[k] = [];
+  });
+  p.st.mood = clamp(num(p.st.mood)); p.st.depend = clamp(num(p.st.depend));
+  p.st.dev = clamp(num(p.st.dev)); p.st.shame = clamp(num(p.st.shame));
+  p.avatar = p.story.avatar || p.avatar || '';
+  return p;
 }
-function groupNode(g){
-  const avs=g.members.slice(0,3).map(m=>`<div class="avatar" style="background:${m.g}">${m.emoji}</div>`).join('');
-  return el(`<div class="person" data-action="openGroup" data-name="${g.name}">
+function normWorld(w) {
+  w.id = w.id || uid('w_');
+  w.emoji = w.emoji || '🌍';
+  w.g = w.g || 'linear-gradient(135deg,#5b6ee1,#8f6bd8)';
+  w.base = w.base || ''; w.era = w.era || ''; w.rule = w.rule || '';
+  w.desc = w.desc || '自定义世界';
+  return w;
+}
+function normGroup(g) {
+  g.id = g.id || uid('g_');
+  g.isGroup = true;
+  g.emoji = g.emoji || '👥';
+  g.g = g.g || 'linear-gradient(135deg,#5b8def,#7b5bd2)';
+  g.members = (g.members || []).map(m => normPerson(Object.assign({}, m)));
+  g.st = Object.assign({ mood: 60, depend: 30, dev: 20, shame: 10, scene: g.scene || '未设定', role: '多人对话', outfit: '—', body: '众人状态平稳', thought: '队伍成员正等待你的下一步行动。' }, g.st || {});
+  g.identity = Object.assign({ name: '新来的旅人', bg: '刚加入队伍的旅人，与大家还不熟悉。' }, g.identity || {});
+  return g;
+}
+
+/* 种子：首次启动写入本地，之后全部以本地为准（修复“世界/群聊改了不保存”） */
+function seedRoster() {
+  return [
+    { name: '莉薇娅', tag: '星穹旅人', emoji: '🌙', g: 'linear-gradient(135deg,#8e7bff,#c86dd7)', gender: 'f',
+      st: { mood: 78, depend: 42, dev: 35, shame: 18, scene: '星港 · 观星台', role: '流浪的星穹旅人', outfit: '银白风衣与流星耳坠', body: '精神平静，目光柔和', thought: '他认真听我说话的样子，让我有些心动。' },
+      story: { opening: '你来了。今晚的星港，能看见三颗流星同时落下。', description: '莉薇娅，来自边境星域的旅人，以替人寻找失物为生。她把每一次相遇都当作一次短暂的靠岸。', personality: '温柔、克制、有点悲观；习惯照顾别人却不肯麻烦别人；害怕承诺。', scene: '星港观星台，夜风带着金属与雨的味道。', appearance: '银白风衣，耳坠是一枚会发光的流星碎片，长发被风掀起。', dialogSample: '你：你总是一个人来这里？\n莉薇娅：一个人看星星，星星就不会觉得被打扰。' } },
+    { name: '沈夜', tag: '法医', emoji: '🩺', g: 'linear-gradient(135deg,#3a6073,#16222a)', gender: 'm',
+      st: { mood: 32, depend: 20, dev: 15, shame: 8, scene: '市局 · 解剖室', role: '冷静的法医', outfit: '白大褂与橡胶手套', body: '疲惫，指尖还带着消毒水味', thought: '这个人的出现，让案子有了新线索。' },
+      story: { opening: '进来吧。别碰那排试管，除非你想和证物躺在一起。', description: '沈夜，市局法医，破过十七起悬案。说话冷，手很稳。', personality: '冷静、刻薄、责任感强；不擅长安慰人，但会默默把事情做完。', scene: '凌晨的解剖室，白炽灯有点闪。', appearance: '白大褂，袖口卷起，眼下有淡淡青黑。', dialogSample: '你：你多久没睡了？\n沈夜：案子睡了我就睡。' } },
+    { name: '艾莉丝', tag: '森林守护者', emoji: '🍃', g: 'linear-gradient(135deg,#34c759,#a8e063)', gender: 'f',
+      st: { mood: 88, depend: 55, dev: 48, shame: 24, scene: '翡翠森林 · 古树庭院', role: '森林的守护者', outfit: '藤蔓编织的绿裙', body: '轻盈，周身萦绕草木清香', thought: '他为花草驻足，真温柔。' },
+      story: { opening: '嘘——听，风穿过树叶的声音，像不像在说欢迎？', description: '艾莉丝，翡翠森林的守护者，能与草木低语。对时间的概念与人类不同。', personality: '天真、好奇、直率；把一切生命都当作朋友；不理解谎言。', scene: '古树庭院，光斑从叶隙落下来。', appearance: '藤蔓编成的绿裙，赤足，发间别着白色小花。', dialogSample: '你：你一个人住在这里不孤单吗？\n艾莉丝：有树、有风、有鹿，还有你呀。' } },
+    { name: '墨白', tag: '水墨剑客', emoji: '⚔️', g: 'linear-gradient(135deg,#434343,#000000)', gender: 'm',
+      st: { mood: 45, depend: 28, dev: 22, shame: 6, scene: '竹海 · 断崖边', role: '独行的水墨剑客', outfit: '素白衣袍与青锋长剑', body: '气息沉稳，伤口已止血', thought: '此人不简单，且看其下一步。' },
+      story: { opening: '你我素不相识。为何替我挡这一剑？', description: '墨白，江湖上无门无派的剑客，一柄青锋，一身旧伤。', personality: '寡言、重诺、戒备；恩必还，仇必报；不擅表达感激。', scene: '竹海断崖，风很大，衣袍猎猎。', appearance: '素白衣袍沾了血，剑鞘磨得发白。', dialogSample: '你：你的伤要处理。\n墨白：死不了。你为何多管闲事？' } }
+  ];
+}
+function seedWorlds() {
+  return [
+    { name: '夜之城', desc: '赛博朋克 · 2077', emoji: '🌆', g: 'linear-gradient(135deg,#ff9f0a,#ff375f)', base: '一座被巨型企业掌控的霓虹都市，科技高度发达，贫富差距悬殊。', era: '公元 2077 年，人类迈入星际时代的前夜。', rule: '义体改造合法化，记忆可以被买卖，身份不再永恒。' },
+    { name: '九州仙域', desc: '东方仙侠 · 修真纪', emoji: '🏯', g: 'linear-gradient(135deg,#11998e,#38ef7d)', base: '九州修真界，宗门林立，凡人与修士共处一域。', era: '上古仙战之后三千年。', rule: '修为境界森严；心魔誓言不可违；飞升需渡雷劫。' },
+    { name: '迷雾伦敦', desc: '维多利亚 · 悬疑', emoji: '🌫️', g: 'linear-gradient(135deg,#3e5151,#decba2)', base: '工业革命后期的伦敦，煤气灯、浓雾与连环命案。', era: '1888 年，维多利亚时代。', rule: '苏格兰场腐败；报纸决定舆论；夜晚的东区无人管辖。' }
+  ];
+}
+function seedGroups() {
+  return [
+    { name: '星海远征队', desc: '舰长 · 黑客 · 占卜师', emoji: '🚀', g: 'linear-gradient(135deg,#4facfe,#00f2fe)',
+      scene: '星港 · 出征前夜', plot: '一段未知的远征即将开始。',
+      members: [CHAR_TPLS[3], CHAR_TPLS[1], CHAR_TPLS[4]] },
+    { name: '午夜侦探社', desc: '法医 · 占卜师 · 侠女', emoji: '🕯️', g: 'linear-gradient(135deg,#3e5151,#decba2)',
+      scene: '侦探社 · 雨夜', plot: '一桩没有尸体的命案。',
+      members: [CHAR_TPLS[3], CHAR_TPLS[4], CHAR_TPLS[2]] }
+  ];
+}
+
+/* ---------------- 运行时数据 ---------------- */
+const DB = {
+  roster: store.get(K.roster, null),
+  worlds: store.get(K.worlds, null),
+  groups: store.get(K.groups, null),
+  chats: store.get(K.chats, []),
+  mem: store.get(K.mem, {}),
+  cfg: Object.assign({}, CFG_DEFAULT, store.get(K.cfg, {}))
+};
+if (!DB.roster) { DB.roster = seedRoster().map(normPerson); store.set(K.roster, DB.roster); }
+else DB.roster = DB.roster.map(normPerson);
+if (!DB.worlds) { DB.worlds = seedWorlds().map(normWorld); store.set(K.worlds, DB.worlds); }
+else DB.worlds = DB.worlds.map(normWorld);
+if (!DB.groups) { DB.groups = seedGroups().map(normGroup); store.set(K.groups, DB.groups); }
+else DB.groups = DB.groups.map(normGroup);
+DB.chats = (DB.chats || []).map(c => Object.assign({ id: uid('c_'), messages: [], rounds: 0, title: '未命名对话' }, c));
+
+/* v1 迁移：把旧 story 合并进同名角色，避免升级丢设定 */
+(function migrateV1() {
+  try {
+    const raw = localStorage.getItem('ai_roleplay_story_v1');
+    if (!raw) return;
+    if (localStorage.getItem('jing.v2.migrated') === '1') return;
+    const d = JSON.parse(raw);
+    (d.__roster || []).forEach(r => {
+      const p = DB.roster.find(x => x.name === r.name);
+      if (p && d[r.name]) Object.assign(p.story, d[r.name]);
+    });
+    store.set(K.roster, DB.roster);
+    localStorage.setItem('jing.v2.migrated', '1');
+  } catch (e) { }
+})();
+
+const saveRoster = () => store.set(K.roster, DB.roster);
+const saveWorlds = () => store.set(K.worlds, DB.worlds);
+const saveGroups = () => store.set(K.groups, DB.groups);
+const saveChats = () => store.set(K.chats, DB.chats);
+const saveMem = () => store.set(K.mem, DB.mem);
+const saveCfg = () => store.set(K.cfg, DB.cfg);
+
+/* ---------------- 通用渲染 ---------------- */
+function avatarHtml(o, cls = 'avatar', extra = '') {
+  const bg = o && o.g ? o.g : 'linear-gradient(135deg,#8e7bff,#c86dd7)';
+  const img = o && o.avatar ? `<img src="${escAttr(o.avatar)}" alt="">` : esc(o && o.emoji ? o.emoji : '✨');
+  return `<div class="${cls}" style="background:${bg}" ${extra}>${img}</div>`;
+}
+
+function lastChatOf(ownerId) {
+  return DB.chats.filter(c => c.ownerId === ownerId).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+}
+function previewOf(chat) {
+  if (!chat || !chat.messages.length) return '还没有对话';
+  const m = chat.messages[chat.messages.length - 1];
+  const t = (m.text || '').replace(/\s+/g, ' ').trim();
+  return t.length > 26 ? t.slice(0, 26) + '…' : t;
+}
+
+function personNode(p) {
+  const chat = lastChatOf(p.id);
+  const last = chat ? previewOf(chat) : (p.story.description || p.tag || '开始一段新的对话');
+  return el(`<div class="person" data-action="openPerson" data-id="${p.id}">
+    ${avatarHtml(p, 'avatar' + (chat && Date.now() - chat.updatedAt < 3600000 ? ' on' : ''))}
+    <div class="p-meta"><div class="p-name">${esc(p.name)}<span class="p-tag">${esc(p.tag || '角色')}</span></div>
+    <div class="p-last">${esc(last)}</div></div>
+    <div class="p-time">${chat ? relTime(chat.updatedAt) : ''}</div></div>`);
+}
+function groupNode(g) {
+  const avs = g.members.slice(0, 3).map(m => avatarHtml(m)).join('');
+  const chat = lastChatOf(g.id);
+  return el(`<div class="person" data-action="openGroup" data-id="${g.id}">
     <div class="avatar-stack">${avs}</div>
-    <div class="p-meta"><div class="p-name">${g.name}<span class="p-tag">${g.members.length} 人</span></div>
-    <div class="p-last">${g.last}</div></div><div class="p-time">${g.time}</div></div>`);
+    <div class="p-meta"><div class="p-name">${esc(g.name)}<span class="p-tag">${g.members.length} 人</span></div>
+    <div class="p-last">${esc(chat ? previewOf(chat) : (g.desc || '新的多人对话'))}</div></div>
+    <div class="p-time">${chat ? relTime(chat.updatedAt) : ''}</div></div>`);
 }
-function tplNode(t,action){
-  const g=t.gender?`<span class="gender-badge ${t.gender}">${t.gender==='m'?'♂':'♀'}</span>`:'';
-  return el(`<div class="tpl" data-action="${action}" data-name="${t.name}">
-    <div class="tpl-cover" style="background:${t.g}">${g}${t.emoji}</div>
-    <div class="tpl-body"><div class="tpl-name">${t.name}</div><div class="tpl-desc">${t.desc}</div></div></div>`);
-}
-function worldNode(w){
-  return el(`<div class="person" data-action="openWorld" data-name="${w.name}">
-    <div class="avatar" style="background:${w.g}">${w.emoji}</div>
-    <div class="p-meta"><div class="p-name">${w.name}</div><div class="p-last">${w.desc}</div></div>
+function worldNode(w) {
+  return el(`<div class="person" data-action="openWorld" data-id="${w.id}">
+    ${avatarHtml(w, 'avatar')}
+    <div class="p-meta"><div class="p-name">${esc(w.name)}</div><div class="p-last">${esc(w.desc)}</div></div>
     <div style="color:var(--ink3)">›</div></div>`);
 }
-function chatNode(c){
-  return el(`<div class="chat-item" data-action="openChat" data-title="${c.title}">
+function tplNode(t, action, badge) {
+  const g = t.gender ? `<span class="gender-badge ${t.gender}">${t.gender === 'm' ? '♂' : '♀'}</span>` : '';
+  return el(`<div class="tpl" data-action="${action}" data-name="${escAttr(t.name)}">
+    <div class="tpl-cover" style="background:${t.g}">${g}${esc(t.emoji)}
+      ${badge ? `<span class="badge">${esc(badge)}</span>` : ''}</div>
+    <div class="tpl-body"><div class="tpl-name">${esc(t.name)}</div><div class="tpl-desc">${esc(t.desc)}</div></div></div>`);
+}
+function chatNode(c) {
+  return el(`<div class="chat-item" data-action="openChatById" data-id="${c.id}">
     <div class="chat-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4.5h14v9H8l-4 3v-3H3z" stroke-linejoin="round"/></svg></div>
-    <div class="chat-meta"><div class="chat-title">${c.title}</div><div class="chat-prev">${c.prev}</div></div>
-    <div class="chat-right"><div class="chat-count">${c.count} 条</div><div class="chat-count" style="margin-top:3px">${c.time}</div></div></div>`);
+    <div class="chat-meta"><div class="chat-title">${esc(c.title)}</div><div class="chat-prev">${esc(previewOf(c))}</div></div>
+    <div class="chat-right"><div class="chat-count">${c.messages.length} 条</div><div class="chat-count" style="margin-top:3px">${relTime(c.updatedAt)}</div>
+      <b class="chat-del" data-action="delChat" data-id="${c.id}">×</b></div></div>`);
 }
-persons.forEach(p=>$('#personList').appendChild(personNode(p)));
-groups.forEach(g=>$('#groupList').appendChild(groupNode(g)));
-groupTpls.forEach(t=>$('#groupTplHome').appendChild(tplNode(t,'useGroupTpl')));
-groupTpls.forEach(t=>$('#groupTplFull').appendChild(tplNode(t,'useGroupTpl')));
-charTpls.slice(0,4).forEach(t=>$('#charTplHome').appendChild(tplNode(t,'useCharTpl')));
-worlds.forEach(w=>$('#myWorldList').appendChild(worldNode(w)));
-worldTpls.slice(0,4).forEach(t=>$('#worldTplHome').appendChild(tplNode(t,'useWorldTpl')));
-charTpls.forEach(t=>$('#charTplFull').appendChild(tplNode(t,'useCharTpl')));
-worldTpls.forEach(t=>$('#worldTplFull').appendChild(tplNode(t,'useWorldTpl')));
-worldTpls.forEach(t=>$('#cloudWorldGrid').appendChild(tplNode(t,'useWorldTpl')));
-function renderCloudChars(gender){
-  const box=$('#cloudCharGrid');box.innerHTML='';
-  charTpls.filter(t=>gender==='all'||t.gender===gender).forEach(t=>box.appendChild(tplNode(t,'useCharTpl')));
-  document.querySelectorAll('#cloudCharGrid .tpl-cover').forEach(c=>{
-    const b=el('<span class="badge">官方</span>');c.appendChild(b);
-  });
-}
-renderCloudChars('all');
-// 官方徽章（世界模板；人物模板在 renderCloudChars 内添加）
-document.querySelectorAll('#cloudWorldGrid .tpl-cover').forEach(c=>{
-  const b=document.createElement('span');b.className='badge';b.textContent='官方';c.appendChild(b);
-});
-chatHistory.forEach(c=>$('#chatList').appendChild(chatNode(c)));
 
-/* ------------------ 导航 ------------------ */
-const stack=['screen-characters'];
-const screens=[...document.querySelectorAll('.screen')];
-function render(){
-  const top=stack[stack.length-1];
-  screens.forEach(s=>{
-    const idx=stack.indexOf(s.id);
-    s.classList.toggle('active',s.id===top);
-    if(s.id===top){s.style.transform='translateX(0)';s.style.zIndex=10;}
-    else if(idx>=0){s.style.transform='translateX(-22%)';s.style.zIndex=2;}
-    else{s.style.transform='translateX(100%)';s.style.zIndex=1;}
-  });
-  const sub=stack.length>1;
-  $('#backBtn').classList.toggle('show',sub);
-  $('#tabbar').classList.toggle('hide',sub);
-  // 顶部新建按钮：主页人物/多人/世界显示
-  const showNew=(top==='screen-characters'||top==='screen-groups'||top==='screen-worlds');
-  $('#newBtn').classList.toggle('show',showNew);
-  $('#newBtn').textContent=top==='screen-worlds'?'＋ 新建世界':top==='screen-groups'?'＋ 新建':'＋ 新建';
+function renderHome() {
+  const kw = ($('#searchPerson').value || '').trim().toLowerCase();
+  const list = DB.roster.filter(p => !kw || (p.name + p.tag + (p.story.description || '')).toLowerCase().includes(kw));
+  const box = $('#personList'); box.innerHTML = '';
+  if (!list.length) box.appendChild(el('<div class="empty">没有找到人物，点右上角「＋ 新建」创建一个。</div>'));
+  list.forEach(p => box.appendChild(personNode(p)));
+
+  const gbox = $('#groupList'); gbox.innerHTML = '';
+  if (!DB.groups.length) gbox.appendChild(el('<div class="empty">还没有多人对话</div>'));
+  DB.groups.forEach(g => gbox.appendChild(groupNode(g)));
+  $('#groupCount').textContent = DB.groups.length;
+
+  const wbox = $('#myWorldList'); wbox.innerHTML = '';
+  if (!DB.worlds.length) wbox.appendChild(el('<div class="empty">还没有世界，点右上角新建一个。</div>'));
+  DB.worlds.forEach(w => wbox.appendChild(worldNode(w)));
 }
-function go(id){if(stack[stack.length-1]===id)return;stack.push(id);render();}
-function back(){if(stack.length<=1)return;stack.pop();render();}
-function switchTab(tab){
-  const id='screen-'+tab;
-  stack.length=0;stack.push(id);
-  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.tab===tab));
+
+function renderTemplates() {
+  const fill = (sel, arr, action, badge) => {
+    const box = $(sel); if (!box) return; box.innerHTML = '';
+    arr.forEach(t => box.appendChild(tplNode(t, action, badge)));
+  };
+  fill('#charTplHome', CHAR_TPLS.slice(0, 4), 'useCharTpl');
+  fill('#charTplFull', CHAR_TPLS, 'useCharTpl');
+  fill('#groupTplHome', DB.groups.length ? seedGroups().slice(0, 3) : seedGroups().slice(0, 3), 'useGroupTpl');
+  fill('#groupTplFull', seedGroups(), 'useGroupTpl');
+  fill('#worldTplHome', WORLD_TPLS.slice(0, 4), 'useWorldTpl');
+  fill('#worldTplFull', WORLD_TPLS, 'useWorldTpl');
+  fill('#cloudWorldGrid', WORLD_TPLS, 'useWorldTpl', '官方');
+  renderCloudChars('all');
+}
+function renderCloudChars(gender) {
+  const box = $('#cloudCharGrid'); if (!box) return; box.innerHTML = '';
+  CHAR_TPLS.filter(t => gender === 'all' || t.gender === gender)
+    .forEach(t => box.appendChild(tplNode(t, 'useCharTpl', '官方')));
+}
+
+/* ---------------- 导航 ---------------- */
+const stack = ['screen-characters'];
+const screens = $$('.screen');
+function render() {
+  const top = stack[stack.length - 1];
+  screens.forEach(s => {
+    const idx = stack.indexOf(s.id);
+    s.classList.toggle('active', s.id === top);
+    if (s.id === top) { s.style.transform = 'translateX(0)'; s.style.zIndex = 10; }
+    else if (idx >= 0) { s.style.transform = 'translateX(-22%)'; s.style.zIndex = 2; }
+    else { s.style.transform = 'translateX(100%)'; s.style.zIndex = 1; }
+  });
+  const sub = stack.length > 1;
+  $('#backBtn').classList.toggle('show', sub);
+  const tf = $('#topFade'); if (tf) tf.classList.toggle('show', sub);
+  $('#tabbar').classList.toggle('hide', sub);
+  const showNew = (top === 'screen-characters' || top === 'screen-groups' || top === 'screen-worlds' || top === 'screen-chat-list');
+  $('#newBtn').classList.toggle('show', showNew);
+  $('#newBtn').textContent = top === 'screen-worlds' ? '＋ 新建世界' : top === 'screen-chat-list' ? '＋ 新对话' : '＋ 新建';
+}
+function dropScreen(id) {
+  const i = stack.lastIndexOf(id);
+  if (i > 0) stack.splice(i, 1);
+}
+function go(id) { if (stack[stack.length - 1] !== id) { stack.push(id); render(); } }
+function back() {
+  if (stack[stack.length - 1] === 'screen-chat') stopStreaming(true);
+  if (stack.length <= 1) return;
+  stack.pop(); render();
+}
+function switchTab(tab) {
+  const id = 'screen-' + tab;
+  stack.length = 0; stack.push(id);
+  $$('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === tab));
   render();
 }
+window.__back = function () {
+  if (stack.length > 1) { back(); return true; }
+  return false;
+};
 
-/* ------------------ 详情页填充 ------------------ */
-function fillDetail(p){
-  ensureStory(p);currentPerson=p;
-  const s=p.st,st=p.story;
-  $('#dAvatar').textContent=p.emoji;$('#dAvatar').style.background=p.g;
-  $('#dName').textContent=p.name;$('#dDesc').textContent=st.description||(p.tag+' · 温柔而坚定');
-  $('#chatListSub').textContent='与'+p.name+'的全部对话';
-  /* 基础信息 */
-  $('#wbAvatar').textContent='';$('#wbAvatar').style.background=p.g;
-  $('#wbAvatar').appendChild(document.createTextNode(p.emoji));
-  $('#wbAvatar').insertAdjacentHTML('beforeend','<span class="cam">＋</span>');
-  $('#wbName').value=p.name;
-  document.querySelectorAll('#wbGenders .wb-gender').forEach(b=>b.classList.toggle('on',b.dataset.g===(p.gender||'o')));
-  /* 文本 / 数字字段 */
-  document.querySelectorAll('#screen-character-detail [data-field]').forEach(f=>{
-    const k=f.dataset.field;
-    if(k==='name')return;                       // 昵称已单独填
-    const v=st[k];
-    if(f.type==='number')f.value=v||0;
-    else f.value=v||'';
-    if(f.dataset.max)updateCounter(k);
+/* ---------------- 图片 ---------------- */
+function readImage(file, maxSize) {
+  return new Promise((resolve, reject) => {
+    const rd = new FileReader();
+    rd.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+        const cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(img.width * scale));
+        cv.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = cv.getContext('2d');
+        ctx.drawImage(img, 0, 0, cv.width, cv.height);
+        resolve(cv.toDataURL('image/jpeg', 0.78));
+      };
+      img.onerror = reject;
+      img.src = rd.result;
+    };
+    rd.onerror = reject;
+    rd.readAsDataURL(file);
   });
-  /* 图片占位 */
-  setImgBox('firstImg',st.firstImg,'首');
-  /* 标签列表 */
-  ['quickReplies','altGreetings','worldBookRefs'].forEach(k=>renderTagList(k));
+}
+
+/* ---------------- 人物编辑 ---------------- */
+let currentPerson = DB.roster[0] || null;
+let currentGroup = null;
+let currentWorld = null;
+let pendingAvatarFor = null;
+
+function ensureStory(p) {
+  p.story = Object.assign({}, STORY_DEFAULT, p.story || {});
+  ['quickReplies', 'altGreetings', 'worldBookRefs'].forEach(k => { if (!Array.isArray(p.story[k])) p.story[k] = []; });
+  return p.story;
+}
+function fillDetail(p) {
+  ensureStory(p);
+  currentPerson = p;
+  const st = p.story;
+  $('#dName').textContent = p.name;
+  $('#dDesc').textContent = st.description ? st.description.slice(0, 40) : (p.tag || '自定义人物');
+  $('#dAvatar').innerHTML = p.avatar ? `<img src="${escAttr(p.avatar)}" alt="">` : esc(p.emoji);
+  $('#dAvatar').style.background = p.g;
+  $('#chatListSub').textContent = '与' + p.name + '的全部对话';
+
+  const wb = $('#wbAvatar');
+  wb.style.background = p.g;
+  wb.innerHTML = (p.avatar ? `<img src="${escAttr(p.avatar)}" alt="">` : esc(p.emoji)) + '<span class="avatar-edit">＋</span>';
+  $('#wbName').value = p.name;
+  $$('#wbGenders .wb-gender').forEach(b => b.classList.toggle('on', b.dataset.g === (p.gender || 'o')));
+
+  $$('#screen-character-detail [data-field]').forEach(f => {
+    const k = f.dataset.field;
+    if (k === 'name') return;
+    const isState = ['mood', 'depend', 'dev', 'shame'].includes(k);
+    const v = isState ? p.st[k] : st[k];
+    f.value = f.type === 'number' ? num(v) : (v || '');
+    if (f.dataset.max) updateCounter(k);
+  });
+  setImgBox('firstImg', st.firstImg);
+  ['quickReplies', 'altGreetings', 'worldBookRefs'].forEach(renderTagList);
   updateRefCount();
 }
-/* 更新字数统计 */
-function updateCounter(k){
-  const box=document.querySelector('#screen-character-detail [data-counter="'+k+'"]');if(!box)return;
-  const ta=document.querySelector('#screen-character-detail [data-field="'+k+'"]');
-  if(!ta)return;const n=ta.value.length,max=Number(ta.dataset.max||0);
-  box.textContent=n+(max?' / '+max:'');
-  box.classList.toggle('warn',max>0&&n>max);
+function updateCounter(k) {
+  const box = $(`#screen-character-detail [data-counter="${k}"]`); if (!box) return;
+  const ta = $(`#screen-character-detail [data-field="${k}"]`); if (!ta) return;
+  const n = (ta.value || '').length, max = num(ta.dataset.max);
+  box.textContent = n + (max ? ' / ' + max : '');
+  box.classList.toggle('warn', max > 0 && n > max);
 }
-/* 图片占位渲染 */
-function setImgBox(target,val,ph){
-  const box=document.querySelector('#screen-character-detail [data-action="wbPickImg"][data-target="'+target+'"]');
-  if(!box)return;
-  if(val&&/^data:image/.test(val))box.innerHTML='<img src="'+val+'" alt="">';
-  else box.textContent=ph;
+function setImgBox(target, val) {
+  const box = $(`#screen-character-detail [data-action="wbPickImg"][data-target="${target}"]`);
+  if (!box) return;
+  if (val && /^data:image/.test(val)) box.innerHTML = `<img src="${escAttr(val)}" alt="">`;
+  else box.textContent = target === 'firstImg' ? '首' : '角';
 }
-/* 标签渲染 */
-function renderTagList(k){
-  const box=document.querySelector('#screen-character-detail [data-tag-list="'+k+'"]');if(!box)return;
-  const arr=(currentPerson&&currentPerson.story&&currentPerson.story[k])||[];
-  box.innerHTML=arr.map((v,i)=>`<span class="wb-tag">${v}<b data-action="wbDelTag" data-list="${k}" data-idx="${i}">×</b></span>`).join('');
+function renderTagList(k) {
+  const box = $(`#screen-character-detail [data-tag-list="${k}"]`); if (!box) return;
+  const arr = (currentPerson && currentPerson.story && currentPerson.story[k]) || [];
+  if (!arr.length) { box.innerHTML = '<span class="wb-tip">尚未添加</span>'; return; }
+  box.innerHTML = arr.map((v, i) => `<span class="wb-tag">${esc(v)}<b data-action="wbDelTag" data-list="${k}" data-idx="${i}">×</b></span>`).join('');
 }
-function updateRefCount(){
-  const n=currentPerson&&currentPerson.story?currentPerson.story.worldBookRefs.length:0;
-  const c=$('#wbRefCount');if(c)c.textContent=n+' / 5';
+function updateRefCount() {
+  const n = currentPerson && currentPerson.story ? currentPerson.story.worldBookRefs.length : 0;
+  const c = $('#wbRefCount'); if (c) c.textContent = n + ' / 5';
 }
-/* 添加 / 删除标签 */
-function wbAddTag(list){
-  if(!currentPerson||!currentPerson.story)return;
-  const inp=document.querySelector('#screen-character-detail [data-tag-input="'+list+'"]');
-  if(!inp)return;const v=inp.value.trim();if(!v)return;
-  const arr=currentPerson.story[list]||(currentPerson.story[list]=[]);
-  if(!arr.includes(v))arr.push(v);
-  inp.value='';renderTagList(list);updateRefCount();
+function wbAddTag(list) {
+  if (!currentPerson) return;
+  const inp = $(`#screen-character-detail [data-tag-input="${list}"]`); if (!inp) return;
+  const v = inp.value.trim(); if (!v) return;
+  const arr = currentPerson.story[list];
+  if (!arr.includes(v)) arr.push(v);
+  inp.value = ''; renderTagList(list); updateRefCount();
 }
-/* 展开/收起世界模板选择列表 */
-let wbTplOpen=false;
-function wbAddWorldBook(){
-  const pick=$('#wbTplPick');if(!pick)return;
-  wbTplOpen=!wbTplOpen;
-  if(!wbTplOpen){pick.classList.remove('show');pick.innerHTML='';return;}
-  const arr=(currentPerson&&currentPerson.story)?currentPerson.story.worldBookRefs:[];
-  pick.innerHTML='<div class="wb-tip">选择要引用的世界模板（仅显示模板名）</div>'+worldTpls.map((t,i)=>{
-    const added=arr.indexOf(t.name)>=0;
-    return `<div class="wb-tpl-item ${added?'added':''}" data-action="wbPickTpl" data-idx="${i}">
-      <div class="ico" style="background:${t.g}">${t.emoji}</div>
-      <div class="nm">${t.name}</div><div class="sel">${added?'已引用':''}</div></div>`;
+let wbTplOpen = false;
+function wbAddWorldBook() {
+  const pick = $('#wbTplPick'); if (!pick) return;
+  wbTplOpen = !wbTplOpen;
+  if (!wbTplOpen) { pick.classList.remove('show'); pick.innerHTML = ''; return; }
+  const refs = currentPerson.story.worldBookRefs;
+  const all = [...DB.worlds, ...WORLD_TPLS];
+  const seen = new Set();
+  const items = all.filter(w => { if (seen.has(w.name)) return false; seen.add(w.name); return true; });
+  pick.innerHTML = '<div class="wb-tip">选择要引用的世界（自定义世界已同步）</div>' + items.map((w, i) => {
+    const added = refs.includes(w.name);
+    return `<div class="wb-tpl-item ${added ? 'added' : ''}" data-action="wbPickTpl" data-name="${escAttr(w.name)}">
+      <div class="ico" style="background:${w.g}">${esc(w.emoji)}</div>
+      <div class="nm">${esc(w.name)}${w.custom ? ' · 自定义' : ''}</div><div class="sel">${added ? '已引用' : ''}</div></div>`;
   }).join('');
   pick.classList.add('show');
 }
-/* 选中世界模板：只把模板名写入引用列表 */
-function wbPickTpl(idx){
-  if(!currentPerson||!currentPerson.story)return;
-  const t=worldTpls[Number(idx)];if(!t)return;
-  const arr=currentPerson.story.worldBookRefs;
-  if(arr.indexOf(t.name)>=0){toast('已引用过「'+t.name+'」');return;}
-  if(arr.length>=5){toast('最多引用 5 个世界模板');return;}
-  arr.push(t.name);renderTagList('worldBookRefs');updateRefCount();
-  const pick=$('#wbTplPick');
-  if(pick){pick.querySelectorAll('.wb-tpl-item').forEach(el=>{
-    if(Number(el.dataset.idx)===Number(idx)){el.classList.add('added');el.querySelector('.sel').textContent='已引用';}
-  });}
-  toast('已引用世界模板「'+t.name+'」');
+function wbPickTpl(name) {
+  const refs = currentPerson.story.worldBookRefs;
+  if (refs.includes(name)) { toast('已引用过「' + name + '」'); return; }
+  if (refs.length >= 5) { toast('最多引用 5 个世界'); return; }
+  refs.push(name); renderTagList('worldBookRefs'); updateRefCount();
+  const pick = $('#wbTplPick');
+  if (pick) $$('.wb-tpl-item', pick).forEach(it => {
+    if (it.dataset.name === name) { it.classList.add('added'); $('.sel', it).textContent = '已引用'; }
+  });
+  toast('已引用「' + name + '」');
 }
-/* 保存：写回 persons + localStorage */
-function wbSave(){
-  if(!currentPerson)return;
+function wbSave() {
+  if (!currentPerson) return;
   ensureStory(currentPerson);
-  const st=currentPerson.story;
-  /* 先处理改名：校验重名 + 迁移记忆与持久化索引 */
-  const nameField=document.querySelector('#screen-character-detail [data-field="name"]');
-  const nv=nameField?nameField.value.trim():currentPerson.name;
-  if(!nv){toast('昵称不能为空');return;}
-  const oldName=currentPerson.name;
-  if(nv!==oldName){
-    const dup=persons.find(p=>p!==currentPerson&&p.name===nv);
-    if(dup){toast('已存在同名角色「'+nv+'」，请换一个昵称');nameField.value=oldName;return;}
-    currentPerson.name=nv;
-    if(memStore[oldName]&&!memStore[nv]){memStore[nv]=memStore[oldName];delete memStore[oldName];}
-    renameStoryKey(oldName,nv);
+  const p = currentPerson;
+  const nv = $('#wbName').value.trim();
+  if (!nv) { toast('昵称不能为空'); return; }
+  if (nv !== p.name) {
+    const dup = DB.roster.find(x => x !== p && x.name === nv);
+    if (dup) { toast('已存在同名角色「' + nv + '」'); $('#wbName').value = p.name; return; }
+    const old = p.name;
+    p.name = nv;
+    Object.keys(DB.mem).forEach(k => {
+      if (k === old) { DB.mem[nv] = DB.mem[old]; delete DB.mem[old]; }
+    });
+    DB.chats.filter(c => c.ownerId === p.id).forEach(c => { c.title = c.title.replace(old, nv); });
   }
-  /* 非昵称字段写回 story */
-  document.querySelectorAll('#screen-character-detail [data-field]').forEach(f=>{
-    const k=f.dataset.field;
-    if(k==='name')return;
-    st[k]=(f.type==='number')?(Number(f.value)||0):f.value;
+  $$('#screen-character-detail [data-field]').forEach(f => {
+    const k = f.dataset.field; if (k === 'name') return;
+    if (['mood', 'depend', 'dev', 'shame'].includes(k)) p.st[k] = clamp(num(f.value));
+    else p.story[k] = f.value;
   });
-  /* 模板/新建角色不在 persons 时，加入列表，保证持久化与列表可见 */
-  if(!persons.some(p=>p===currentPerson||p.name===currentPerson.name)){
-    persons.push(currentPerson);
-  }
-  $('#dName').textContent=currentPerson.name;
-  $('#dDesc').textContent=st.description||currentPerson.tag;
-  $('#chatListSub').textContent='与'+currentPerson.name+'的全部对话';
-  const ok=persistSave();
-  renderPersonList();
-  toast(ok?'已保存修改':'已写入内存，本地存储不可用');
+  p.story.avatar = p.avatar || '';
+  if (!DB.roster.some(x => x.id === p.id)) DB.roster.push(p);
+  saveRoster(); saveChats(); saveMem();
+  $('#dName').textContent = p.name;
+  $('#dDesc').textContent = p.story.description ? p.story.description.slice(0, 40) : p.tag;
+  $('#chatListSub').textContent = '与' + p.name + '的全部对话';
+  renderHome();
+  toast('已保存');
 }
-/* 改 localStorage 中的 story 索引键 */
-function renameStoryKey(oldName,newName){
-  try{
-    const raw=localStorage.getItem(LS_KEY);if(!raw)return;
-    const data=JSON.parse(raw);
-    if(data[oldName]&&!data[newName]){data[newName]=data[oldName];delete data[oldName];
-      localStorage.setItem(LS_KEY,JSON.stringify(data));}
-  }catch(e){}
-}
-/* 重绘人物列表（名字/描述可能变） */
-function renderPersonList(){
-  const box=$('#personList');if(!box)return;
-  box.innerHTML='';persons.forEach(p=>box.appendChild(personNode(p)));
-}
-/* 字数统计：输入即时更新 */
-document.addEventListener('input',e=>{
-  const f=e.target;
-  if(f.matches&&f.matches('#screen-character-detail [data-field][data-max]'))updateCounter(f.dataset.field);
-});
-/* 标签输入回车添加 */
-document.addEventListener('keydown',e=>{
-  if(e.key!=='Enter')return;
-  const inp=e.target;
-  if(inp.matches&&inp.matches('#screen-character-detail [data-tag-input]')){
-    e.preventDefault();wbAddTag(inp.dataset.tagInput);
-  }
-});
-/* 图片上传：压缩为 dataURL 存入 story 并显示 */
-['FirstImg','Poster'].forEach(id=>{
-  const inp=document.getElementById('wb'+id+'Input');if(!inp)return;
-  inp.addEventListener('change',()=>{
-    const f=inp.files&&inp.files[0];if(!f)return;
-    const target=inp.dataset.target;
-    const rd=new FileReader();
-    rd.onload=()=>{
-      const img=new Image();
-      img.onload=()=>{
-        const scale=Math.min(1,160/Math.max(img.width,img.height));
-        const cv=document.createElement('canvas');
-        cv.width=Math.round(img.width*scale);cv.height=Math.round(img.height*scale);
-        cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
-        const data=cv.toDataURL('image/jpeg',0.7);
-        if(currentPerson&&currentPerson.story){currentPerson.story[target]=data;persistSave();}
-        setImgBox(target,data,target==='firstImg'?'首':'角');
-        toast('图片已保存');
-      };
-      img.src=rd.result;
-    };
-    rd.readAsDataURL(f);inp.value='';
-  });
-});
-function openPerson(p){fillDetail(p);go('screen-character-detail');}
+function openPerson(p) { fillDetail(p); go('screen-character-detail'); }
 
-/* ------------------ 多人模式 ------------------ */
-let currentGroup=null;
-let pickedMembers=[];   // 新建多人页中多选的成员
-function openGroup(g){
-  currentGroup=g;
-  currentPerson={name:g.name,emoji:g.members[0]?g.members[0].emoji:'👥',g:'linear-gradient(135deg,#5b8def,#7b5bd2)',isGroup:true,members:g.members,
-    st:{mood:70,depend:40,dev:30,shame:15,scene:'星港 · 出征前夜',role:'多人对话',outfit:'—',body:'众人状态平稳',thought:'队伍成员正等待你的下一步行动。'}};
-  renderGroupDetail(g);
-  go('screen-group-detail');
+/* 头像上传 */
+function pickAvatar(kind) {
+  pendingAvatarFor = kind;
+  $('#avatarInput').click();
 }
-function renderGroupDetail(g){
-  const avs=g.members.slice(0,4).map(m=>`<div class="avatar" style="background:${m.g}">${m.emoji}</div>`).join('');
-  $('#gAvatarStack').innerHTML=avs;
-  $('#gName').textContent=g.name;
-  $('#gDesc').textContent=g.members.length+' 位成员 · 正在同行';
-  $('#chatListSub').textContent=g.name+'的全部对话';
-  renderGroupMembers(g);
-}
-function renderGroupMembers(g){
-  const box=$('#gMemberList');box.innerHTML='';
-  g.members.forEach((m,i)=>box.appendChild(el(`<div class="member">
-    <div class="avatar" style="background:${m.g}">${m.emoji}</div>
-    <div class="member-meta"><div class="member-name">${m.name}</div><div class="member-tag">${m.tag||m.desc||'成员'}</div></div>
-    <button class="del" data-action="removeMember" data-idx="${i}">×</button></div>`)));
-}
-function renderMemberPick(){
-  const box=$('#groupMemberPick');box.innerHTML='';
-  charTpls.forEach((t,i)=>{
-    const on=pickedMembers.some(m=>m.name===t.name);
-    const node=tplNode(t,'pickMember');
-    node.dataset.idx=i;
-    if(on)node.classList.add('sel');
-    const chk=el(`<span class="tpl-check">${on?'✓':''}</span>`);
-    node.querySelector('.tpl-cover').appendChild(chk);
-    box.appendChild(node);
-  });
-  $('#selCount').textContent='已选 '+pickedMembers.length+' 位';
-}
-function goGroupNew(adding){
-  pickedMembers=adding&&currentGroup?currentGroup.members.map(m=>({...m})):[];
-  renderMemberPick();
-  $('#groupNewTitle').textContent=adding?'添加成员':'新建多人';
-  go('screen-group-new');
-}
-function openWorld(w){
-  $('#wAvatar').textContent=w.emoji;$('#wAvatar').style.background=w.g;
-  $('#wName').textContent=w.name;$('#wDesc').textContent=w.desc;
-  $('#edWName').textContent=w.name;
+$('#avatarInput').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const data = await readImage(f, 240);
+    if ((pendingAvatarFor || 'character') === 'character' && currentPerson) {
+      currentPerson.avatar = data;
+      currentPerson.story.avatar = data;
+      const wb = $('#wbAvatar');
+      wb.innerHTML = `<img src="${escAttr(data)}" alt=""><span class="avatar-edit">＋</span>`;
+      $('#dAvatar').innerHTML = `<img src="${escAttr(data)}" alt="">`;
+      saveRoster(); renderHome();
+      toast('头像已更新，记得点「保存修改」');
+    }
+  } catch (err) { toast('图片读取失败'); }
+});
+
+/* ---------------- 世界 ---------------- */
+function openWorld(w) {
+  currentWorld = w;
+  $('#wAvatar').innerHTML = w.avatar ? `<img src="${escAttr(w.avatar)}" alt="">` : esc(w.emoji);
+  $('#wAvatar').style.background = w.g;
+  $('#wName').textContent = w.name;
+  $('#wDesc').textContent = w.desc;
+  $('#edWName').value = w.name;
+  $('#edWDesc').value = w.desc;
+  $('#edWBase').value = w.base || '';
+  $('#edWEra').value = w.era || '';
+  $('#edWRule').value = w.rule || '';
   go('screen-world-detail');
 }
-let currentPerson=persons[0];
-let roundCount=0;                 // 本次对话轮次（角色回复次数）
-const memCfg={rounds:10,eventAuto:true};
-// 记忆库：按「人物/模板 → 具体对话」两级分类
-// memStore[人物名][对话标题] = [{title,text,src}]
-let memStore={
-  "莉薇娅":{
-    "初遇 · 雨夜咖啡馆":[
-      {title:"初遇 · 雨夜咖啡馆",text:"在雨夜的咖啡馆第一次相遇，对方主动搭话。",src:"特殊事件 · 初次见面"}
-    ],
-    "星港的最后告别":[
-      {title:"关于原点之星的约定",text:"期待日后一同去寻找传说中的原点之星。",src:"对话节点 · 第 12 轮"}
-    ]
-  },
-  "神秘占卜师":{
-    "命运的丝线":[
-      {title:"塔罗的预言",text:"占卜师从牌阵中看到了关于你的模糊未来。",src:"特殊事件 · 首次占卜"}
-    ]
+function saveWorld() {
+  if (!currentWorld) return;
+  const name = $('#edWName').value.trim();
+  if (!name) { toast('世界名称不能为空'); return; }
+  const dup = DB.worlds.find(w => w !== currentWorld && w.name === name);
+  if (dup) { toast('已存在同名世界'); return; }
+  const oldName = currentWorld.name;
+  currentWorld.name = name;
+  currentWorld.desc = $('#edWDesc').value.trim() || '自定义世界';
+  currentWorld.base = $('#edWBase').value.trim();
+  currentWorld.era = $('#edWEra').value.trim();
+  currentWorld.rule = $('#edWRule').value.trim();
+  /* 世界改名后，同步所有角色书里的引用 */
+  if (oldName !== name) {
+    DB.roster.forEach(p => {
+      const refs = p.story.worldBookRefs || [];
+      const i = refs.indexOf(oldName);
+      if (i >= 0) refs[i] = name;
+    });
   }
-};
-let currentChatTitle='';
-function openChat(chat,who){
-  $('#chatAvatar').textContent=who?who.emoji:'🌙';
-  $('#chatAvatar').style.background=who?who.g:'linear-gradient(135deg,#8e7bff,#c86dd7)';
-  $('#chatName').textContent=who?who.name:'莉薇娅';
-  const box=$('#msgs');box.innerHTML='';
-  pendingAttach=[];renderAttach();updateChatConfig();
-  roundCount=0;
-  const seed=chat||chatHistory[0];
-  currentChatTitle=chat?chat.title:'新对话 · '+new Date().toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'});
-  addMsg('them','「'+seed.prev.replace(/[「」]/g,'')+'」',who,false);
-  addMsg('me','好久不见了，最近还好吗？',who);
-  addMsg('them','我一直在这里等你。✨',who,true);
-  go('screen-chat');
+  if (!DB.worlds.some(w => w.id === currentWorld.id)) DB.worlds.push(currentWorld);
+  saveWorlds(); saveRoster(); renderHome();
+  $('#wName').textContent = currentWorld.name;
+  $('#wDesc').textContent = currentWorld.desc;
+  toast('世界已保存，可在角色书中引用');
 }
-function speaker(p){
-  if(p&&p.isGroup&&p.members&&p.members.length){
-    return p.members[Math.floor(Math.random()*p.members.length)];
-  }
-  return p;
+function useWorldTpl(name) {
+  const t = WORLD_TPLS.find(x => x.name === name) || WORLD_TPLS[0];
+  currentWorld = normWorld({ name: t.name, desc: t.desc, emoji: t.emoji, g: t.g, base: t.base, era: t.era, rule: t.rule });
+  dropScreen('screen-world-new');
+  openWorld(currentWorld); render();
+  toast('已载入模板，保存后生效');
 }
-function addMsg(who,text,p,withState,forcedSpeaker){
-  const box=$('#msgs');
-  let sp=p;
-  if(who==='them')sp=forcedSpeaker||speaker(p);   // 指定发言者优先，否则群聊随机成员
-  const av=sp?sp.emoji:'🌙';
-  const g=sp?sp.g:'linear-gradient(135deg,#8e7bff,#c86dd7)';
-  const label=sp&&p&&p.isGroup?`<div class="member-label">${sp.name}</div>`:'';
-  const m=el(`<div class="msg ${who==='me'?'me':'them'}">
-    <div class="avatar" style="background:${g}">${av}</div>
-    <div><div class="bubble">${text}</div>${label}</div></div>`);
-  box.appendChild(m);box.scrollTop=box.scrollHeight;
-  if(who==='them'&&withState!==false){addStateCard(sp,p);}
+function createWorld() {
+  const name = $('#newWName').value.trim();
+  if (!name) { toast('请先填写世界名称'); $('#newWName').focus(); return; }
+  if (DB.worlds.some(w => w.name === name)) { toast('已存在同名世界'); return; }
+  const emoji = ($('#newWEmoji .on') || {}).dataset ? $('#newWEmoji .on').dataset.emoji : '🌍';
+  const w = normWorld({
+    name, desc: $('#newWDesc').value.trim() || '自定义世界', emoji,
+    g: 'linear-gradient(135deg,#5b6ee1,#8f6bd8)',
+    base: '', era: '', rule: '', custom: true
+  });
+  DB.worlds.push(w); saveWorlds(); renderHome();
+  $('#newWName').value = ''; $('#newWDesc').value = '';
+  dropScreen('screen-world-new');
+  openWorld(w); render(); toast('世界已创建，继续完善设定吧');
 }
-/* 状态卡：数值随对话轮次轻微波动，文案取自人物模板 */
-function addStateCard(p,group){
-  const s=(p&&p.st)?p.st:{mood:50,depend:20,dev:10,shame:10,scene:"未设定",role:"自定义人物",outfit:"未设定",body:"状态平稳",thought:"..."};
-  const owner=group||p;
-  roundCount++;
-  const j=()=>Math.floor(Math.random()*3)-1;
-  const v={
-    mood:clamp(s.mood+j()),depend:clamp(s.depend+Math.floor(roundCount/2)+j()),
-    dev:clamp(s.dev+Math.floor(roundCount/3)+j()),shame:clamp(s.shame+j())
+
+/* ---------------- 多人 ---------------- */
+function openGroup(g) {
+  currentGroup = g;
+  currentPerson = {
+    id: g.id, name: g.name, emoji: g.emoji, g: g.g, isGroup: true, members: g.members,
+    st: g.st, story: Object.assign({}, STORY_DEFAULT, { description: g.desc || '' })
   };
-  let flash='';
-  // 记忆触发：达到间隔轮数，或特殊事件自动记录
-  const hitRound=roundCount%memCfg.rounds===0;
-  if(hitRound||memCfg.eventAuto&&roundCount===1){
-    const title=hitRound?('记忆节点 · 第 '+roundCount+' 轮'):'特殊事件 · 关系推进';
-    const text=hitRound?('与'+(owner?owner.name:'角色')+'的对话累计 '+roundCount+' 轮，已沉淀为一段记忆。'):('与'+(owner?owner.name:'角色')+'的关系出现了新的进展。');
-    const personName=owner?owner.name:'角色';
-    const chatTitle=currentChatTitle||'新对话';
-    if(!memStore[personName])memStore[personName]={};
-    if(!memStore[personName][chatTitle])memStore[personName][chatTitle]=[];
-    memStore[personName][chatTitle].unshift({title,text,src:owner?owner.name:'角色'});
-    renderMemList();
-    flash=`<div class="mem-flash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 3.5h10a2 2 0 0 1 2 2v11H6a2 2 0 0 1-2-2v-11Z" stroke-linejoin="round"/></svg>已自动生成记忆节点</div>`;
-  }
-  const card=el(`<div class="msg them status"><div class="status-card">
-    <div class="status-cap"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 12l3-4 3 3 3-6 3 4" stroke-linecap="round" stroke-linejoin="round"/></svg>角色状态<span class="live">实时</span></div>
-    <div class="stat-grid">
-      ${statBar('性情','mood',v.mood)}${statBar('依赖程度','depend',v.depend)}
-      ${statBar('开发度','dev',v.dev)}${statBar('羞耻度','shame',v.shame)}
-    </div>
-    <div class="status-info">
-      <div class="info-i"><span class="info-k">所在场景</span><span class="info-v">${s.scene}</span></div>
-      <div class="info-i"><span class="info-k">身份</span><span class="info-v">${s.role}</span></div>
-      <div class="info-i"><span class="info-k">穿着</span><span class="info-v">${s.outfit}</span></div>
-      <div class="info-i"><span class="info-k">生理状态</span><span class="info-v">${s.body}</span></div>
-      <div class="info-i wide"><span class="info-k">对玩家的想法</span><span class="info-v thought">${s.thought}</span></div>
-    </div>${flash}</div></div>`);
-  const box=$('#msgs');box.appendChild(card);box.scrollTop=box.scrollHeight;
+  $('#gAvatarStack').innerHTML = g.members.slice(0, 4).map(m => avatarHtml(m)).join('');
+  $('#gName').textContent = g.name;
+  $('#gDesc').textContent = g.members.length + ' 位成员 · ' + (g.scene || '未设定场景');
+  $('#chatListSub').textContent = g.name + '的全部对话';
+  const box = $('#gMemberList'); box.innerHTML = '';
+  g.members.forEach((m, i) => box.appendChild(el(`<div class="member">
+    ${avatarHtml(m)}
+    <div class="member-meta"><div class="member-name">${esc(m.name)}</div><div class="member-tag">${esc(m.tag || m.desc || '成员')}</div></div>
+    <button class="del" data-action="removeMember" data-idx="${i}">×</button></div>`)));
+  $('#gIdName').value = g.identity.name;
+  $('#gIdBg').value = g.identity.bg;
+  $('#gScene').value = g.scene || '';
+  $('#gPlot').value = g.plot || '';
+  go('screen-group-detail');
 }
-function statBar(label,cls,val){
-  return `<div class="stat"><div class="stat-top"><span>${label}</span><b>${val}</b></div>
+function saveGroup() {
+  const g = currentGroup; if (!g) return;
+  g.identity.name = $('#gIdName').value.trim() || '旅人';
+  g.identity.bg = $('#gIdBg').value.trim();
+  g.scene = $('#gScene').value.trim();
+  g.plot = $('#gPlot').value.trim();
+  g.st.scene = g.scene || g.st.scene;
+  saveGroups();
+  $('#gDesc').textContent = g.members.length + ' 位成员 · ' + (g.scene || '未设定场景');
+  renderHome();
+  toast('已保存');
+}
+
+/* ---------------- 记忆 ---------------- */
+function memListFor(name) {
+  const m = DB.mem[name];
+  if (!m) return [];
+  const out = [];
+  Object.keys(m).forEach(chat => m[chat].forEach(n => out.push(n)));
+  return out.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+}
+function addMemory(ownerName, chatTitle, node) {
+  if (!DB.mem[ownerName]) DB.mem[ownerName] = {};
+  if (!DB.mem[ownerName][chatTitle]) DB.mem[ownerName][chatTitle] = [];
+  DB.mem[ownerName][chatTitle].unshift(Object.assign({ ts: Date.now() }, node));
+  if (DB.mem[ownerName][chatTitle].length > 40) DB.mem[ownerName][chatTitle].length = 40;
+  saveMem();
+}
+
+/* ---------------- @ 提及 ---------------- */
+let mentionCtx = null;
+function hideMention() { const p = $('#mentionPop'); if (p) p.classList.remove('show'); mentionCtx = null; }
+function renderMention(q) {
+  const pop = $('#mentionPop'); if (!pop || !currentPerson || !currentPerson.members) return;
+  const list = currentPerson.members.filter(m => !q || m.name.includes(q));
+  if (!list.length) { pop.innerHTML = '<div class="mention-empty">没有匹配的成员</div>'; pop.classList.add('show'); return; }
+  pop.innerHTML = '<div class="mention-tip">@ 成员 · 仅 TA 回答</div>' + list.map(m =>
+    `<div class="mention-item" data-action="pickMention" data-name="${escAttr(m.name)}">
+      ${avatarHtml(m)}<div class="mi-name">${esc(m.name)}</div></div>`).join('');
+  pop.classList.add('show');
+}
+function onMentionInput() {
+  const inp = $('#msgInput');
+  if (!currentPerson || !currentPerson.isGroup) { hideMention(); return; }
+  const v = inp.value, pos = inp.selectionStart;
+  const at = v.slice(0, pos).lastIndexOf('@');
+  if (at < 0) { hideMention(); return; }
+  const seg = v.slice(at + 1, pos);
+  if (/\s/.test(seg)) { hideMention(); return; }
+  mentionCtx = { start: at };
+  renderMention(seg);
+}
+function pickMention(name) {
+  if (!mentionCtx) return;
+  const inp = $('#msgInput'), start = mentionCtx.start, pos = inp.selectionStart, v = inp.value;
+  const insert = '@' + name + ' ';
+  inp.value = v.slice(0, start) + insert + v.slice(pos);
+  const np = start + insert.length;
+  hideMention(); inp.focus(); inp.setSelectionRange(np, np);
+}
+
+/* 新建多人：成员多选 */
+let pickedMembers = [];
+let groupAdding = false;
+function renderMemberPick() {
+  const box = $('#groupMemberPick'); if (!box) return;
+  box.innerHTML = '';
+  CHAR_TPLS.forEach((t, i) => {
+    const on = pickedMembers.some(m => m.name === t.name);
+    const node = tplNode(t, 'pickMember');
+    node.dataset.idx = i;
+    if (on) node.classList.add('sel');
+    if (on) node.querySelector('.tpl-cover').appendChild(el('<span class="tpl-check">✓</span>'));
+    box.appendChild(node);
+  });
+  const sc = $('#selCount'); if (sc) sc.textContent = '已选 ' + pickedMembers.length + ' 位';
+}
+function goGroupNew(adding) {
+  groupAdding = !!adding;
+  pickedMembers = (adding && currentGroup) ? currentGroup.members.map(m => normPerson({ ...m })) : [];
+  renderMemberPick();
+  $('#groupNewTitle').textContent = adding ? '添加成员' : '新建多人';
+  go('screen-group-new');
+}
+
+/* ============================================================
+   对话引擎
+   ============================================================ */
+let activeChat = null;
+let abortCtrl = null;
+let busy = false;
+let lastSend = null;
+const QUICK_ROW = el('<div class="quick-row" id="quickRow"></div>');
+
+function ownerOfChat(c) {
+  if (c.ownerType === 'group') return DB.groups.find(g => g.id === c.ownerId);
+  return DB.roster.find(p => p.id === c.ownerId);
+}
+function renderQuickRow() {
+  const row = $('#quickRow'); if (!row) return;
+  const arr = (currentPerson && currentPerson.story && currentPerson.story.quickReplies) || [];
+  row.innerHTML = arr.map(q => `<button class="quick-chip" data-action="quickReply" data-text="${escAttr(q)}">${esc(q)}</button>`).join('');
+  row.style.display = arr.length ? 'flex' : 'none';
+}
+
+function openChatsFor(owner) {
+  const list = DB.chats.filter(c => c.ownerId === owner.id).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  $('#chatListSub').textContent = owner.name + ' · ' + list.length + ' 段对话';
+  const box = $('#chatList'); box.innerHTML = '';
+  if (!list.length) box.appendChild(el('<div class="empty">还没有对话，点右下角新建。</div>'));
+  list.forEach(c => box.appendChild(chatNode(c)));
+  go('screen-chat-list');
+}
+function openAllChats() {
+  const list = [...DB.chats].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  $('#chatListSub').textContent = '全部对话 · ' + list.length + ' 段';
+  const box = $('#chatList'); box.innerHTML = '';
+  if (!list.length) box.appendChild(el('<div class="empty">还没有任何对话。</div>'));
+  list.forEach(c => box.appendChild(chatNode(c)));
+  go('screen-chat-list');
+}
+
+function newChat(owner, worldRefs) {
+  const isG = !!owner.isGroup;
+  const chat = {
+    id: uid('c_'), ownerId: owner.id, ownerType: isG ? 'group' : 'person',
+    title: '新对话 · ' + new Date().toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' }),
+    messages: [], rounds: 0, createdAt: Date.now(), updatedAt: Date.now(),
+    worldRefs: worldRefs || []
+  };
+  const opening = owner.story && owner.story.opening;
+  if (opening) chat.messages.push({ role: 'ai', text: opening, ts: Date.now(), speaker: { name: owner.name, emoji: owner.emoji, g: owner.g } });
+  DB.chats.unshift(chat); saveChats();
+  openChatById(chat.id);
+}
+
+function openChatById(id) {
+  const chat = DB.chats.find(c => c.id === id); if (!chat) return;
+  activeChat = chat;
+  const owner = ownerOfChat(chat);
+  if (!owner) { toast('对话所属角色已不存在'); return; }
+  if (chat.ownerType === 'group') {
+    currentGroup = owner;
+    currentPerson = { id: owner.id, name: owner.name, emoji: owner.emoji, g: owner.g, isGroup: true, members: owner.members, st: owner.st, story: Object.assign({}, STORY_DEFAULT, { description: owner.desc }) };
+    $('#chatAvatar').innerHTML = esc(owner.emoji);
+    $('#chatAvatar').style.background = owner.g;
+  } else {
+    currentPerson = owner;
+    $('#chatAvatar').innerHTML = owner.avatar ? `<img src="${escAttr(owner.avatar)}" alt="">` : esc(owner.emoji);
+    $('#chatAvatar').style.background = owner.g;
+  }
+  $('#chatName').textContent = owner.name;
+  $('#chatStatus').textContent = chat.ownerType === 'group' ? (owner.members.length + ' 人 · 在线') : '在线';
+  $('#msgInput').value = '';
+  $('#chatConfig').innerHTML = '';
+  updateChatConfig();
+  renderChatMessages();
+  renderQuickRow();
+  renderAttach();
+  go('screen-chat');
+  requestAnimationFrame(scrollBottom);
+}
+function scrollBottom() { const box = $('#msgs'); if (box) box.scrollTop = box.scrollHeight; }
+
+function renderChatMessages() {
+  const box = $('#msgs'); box.innerHTML = '';
+  if (!activeChat || !activeChat.messages.length) {
+    box.appendChild(el('<div class="empty">说点什么，开始这段对话。<br>对话由你配置的模型实时生成。</div>'));
+    return;
+  }
+  activeChat.messages.forEach(m => {
+    box.appendChild(buildMessage(m));
+    if (m.card) box.appendChild(buildStateCard(m.card));
+  });
+  scrollBottom();
+}
+
+function formatText(t) {
+  let s = esc(t).replace(/\n/g, '<br>');
+  s = s.replace(/\*([^*\n]{1,80})\*/g, '<em>$1</em>');
+  return s;
+}
+function speakerAvatar(sp) {
+  if (!sp) return '';
+  if (sp.avatar) return sp.avatar;
+  const pool = [].concat(DB.roster, (currentPerson && currentPerson.members) || [], CHAR_TPLS);
+  const p = pool.find(x => x && x.name === sp.name);
+  return p ? (p.avatar || '') : '';
+}
+function trimChat(chat) {
+  if (chat.messages.length > 300) chat.messages.splice(0, chat.messages.length - 300);
+}
+function buildMessage(m) {
+  if (m.role === 'me') {
+    return el(`<div class="msg me"><div>${m.attachHtml || ''}<div class="bubble">${formatText(m.text)}</div></div>
+      ${avatarHtml(currentPerson || { emoji: '🙂' })}</div>`);
+  }
+  const sp = m.speaker || { name: currentPerson ? currentPerson.name : '角色', emoji: '🌙', g: '' };
+  sp.avatar = speakerAvatar(sp);
+  const label = currentPerson && currentPerson.isGroup ? `<div class="member-label">${esc(sp.name)}</div>` : '';
+  const wrap = el(`<div class="msg them">${avatarHtml(sp)}<div><div class="bubble">${formatText(m.text)}</div>${label}</div></div>`);
+  if (m.error) wrap.querySelector('.bubble').classList.add('err-bubble');
+  return wrap;
+}
+function statRow(label, code, val, delta, cls) {
+  const d = delta ? `<span class="delta ${delta > 0 ? 'up' : 'down'}">${delta > 0 ? '+' : ''}${delta}</span>` : '';
+  return `<div class="stat"><div class="stat-top"><span>${label}<span class="code">[${code}]</span>${d}</span><b>${val}</b></div>
     <div class="stat-bar ${cls}"><i style="width:${val}%"></i></div></div>`;
 }
-function clamp(n){return Math.max(0,Math.min(100,n));}
-const MEM_ICO='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 3.5h10a2 2 0 0 1 2 2v11H6a2 2 0 0 1-2-2v-11Z" stroke-linejoin="round"/><path d="M8 7h4M8 10h4" stroke-linecap="round"/></svg>';
-const CHEV_ICO='<svg class="acc-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 5 5 5-5"/></svg>';
-function memNodeHtml(m){
-  return `<div class="mem-node"><div class="mn-ico">${MEM_ICO}</div>
-    <div class="mn-body"><div class="mn-title">${m.title}</div><div class="mn-text">${m.text}</div><div class="mn-src">${m.src}</div></div></div>`;
+function buildStateCard(card) {
+  const v = card.values || {};
+  const d = card.deltas || {};
+  const info = card.info || {};
+  return el(`<div class="msg them status"><div class="status-card">
+    <div class="status-cap"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 12l3-4 3 3 3-6 3 4" stroke-linecap="round" stroke-linejoin="round"/></svg>角色状态<span class="live">实时</span></div>
+    <div class="stat-grid">
+      ${statRow('心情', 'm', v.mood, d.mood, 'mood')}
+      ${statRow('依赖度', 'd', v.depend, d.depend, 'depend')}
+      ${statRow('开发度', 'de', v.dev, d.dev, 'dev')}
+      ${statRow('羞耻度', 'shame', v.shame, d.shame, 'shame')}
+    </div>
+    <div class="status-info">
+      <div class="info-i"><span class="info-k">所在场景</span><span class="info-v">${esc(info.scene || '未设定')}</span></div>
+      <div class="info-i"><span class="info-k">身份</span><span class="info-v">${esc(info.role || '—')}</span></div>
+      <div class="info-i"><span class="info-k">穿着</span><span class="info-v">${esc(info.outfit || '—')}</span></div>
+      <div class="info-i"><span class="info-k">生理状态</span><span class="info-v">${esc(info.body || '—')}</span></div>
+      <div class="info-i wide"><span class="info-k">对玩家的想法</span><span class="info-v thought">${esc(info.thought || '...')}</span></div>
+    </div>
+    ${card.reason ? `<div class="state-reason">数值变化理由：${esc(card.reason)}</div>` : ''}
+    ${card.flash ? `<div class="mem-flash">${card.flash}</div>` : ''}
+  </div></div>`);
 }
-function renderMemList(){
-  const box=$('#memList');box.innerHTML='';
-  let total=0,pnum=0;
-  Object.keys(memStore).forEach(pname=>{
-    const chats=memStore[pname];
-    const chatKeys=Object.keys(chats);
-    let pcount=0;chatKeys.forEach(c=>pcount+=chats[c].length);
-    total+=pcount;pnum++;
-    const p=persons.find(x=>x.name===pname)||charTpls.find(x=>x.name===pname);
-    const av=p?`<div class="avatar" style="background:${p.g}">${p.emoji}</div>`:'<div class="avatar" style="background:linear-gradient(135deg,#c2c2c2,#8e8e8e)">👤</div>';
-    const g=el(`<div class="mem-group">
-      <div class="mem-group-head" data-action="memGroup">
-        ${av}
-        <div class="mem-group-hl"><div class="mem-group-title">${pname}</div><div class="mem-group-sub">${chatKeys.length} 段对话 · ${pcount} 条记忆</div></div>
-        ${CHEV_ICO}
+
+/* ---------------- Prompt 组装 ---------------- */
+function resolveWorld(name) {
+  return DB.worlds.find(w => w.name === name) || WORLD_TPLS.find(w => w.name === name) || null;
+}
+function stateLines(st) {
+  return [
+    `[m] 心情 = ${st.mood}`,
+    `[d] 依赖度 = ${st.depend}`,
+    `[de] 开发度 = ${st.dev}`,
+    `[shame] 羞耻度 = ${st.shame}`,
+    `当前场景：${st.scene || '未设定'}`,
+    `身份：${st.role || '未设定'}`,
+    `穿着：${st.outfit || '未设定'}`,
+    `生理状态：${st.body || '未设定'}`,
+    `对玩家的想法：${st.thought || '...'}`
+  ].join('\n');
+}
+function buildSystemPrompt(owner, chat) {
+  const st = owner.st || {};
+  const story = owner.story || {};
+  const parts = [];
+
+  if (owner.isGroup) {
+    const names = owner.members.map(m => m.name).join('、');
+    parts.push(`你正在同时扮演「${names}」这几位角色，参与一场多人沉浸式角色扮演。每位角色有自己的性格、口吻和立场，彼此之间可以有互动、分歧或默契。不得跳出角色，不得提及自己是 AI 或模型。`);
+  } else {
+    parts.push(`你正在扮演「${owner.name}」，参与一场沉浸式角色扮演。你只能以该角色的身份、口吻、记忆和认知说话，不得跳出角色，不得提及自己是 AI 或模型。`);
+  }
+
+  /* 1. 角色描述 */
+  const desc = [story.description, !story.description && owner.tag ? `身份：${owner.tag}` : ''].filter(Boolean).join('\n');
+  parts.push(`【角色描述】\n${desc || '（未填写，请依据角色设定自行补全，但不要改动核心身份）'}`);
+
+  /* 2. 角色设定 */
+  const setting = [];
+  if (story.personality) setting.push(`性格：${story.personality}`);
+  if (story.scene) setting.push(`场景：${story.scene}`);
+  if (story.appearance) setting.push(`形象：${story.appearance}`);
+  if (story.dialogSample) setting.push(`对话示例：\n${story.dialogSample}`);
+  if (story.stateTrack) setting.push(`状态追踪说明：${story.stateTrack}`);
+  if (owner.isGroup) {
+    setting.push(`同场成员：${owner.members.map(m => `${m.name}（${m.tag || m.desc || '成员'}）`).join('、')}`);
+    if (owner.identity) setting.push(`玩家身份：${owner.identity.name}，${owner.identity.bg}`);
+    if (owner.plot) setting.push(`剧情走向：${owner.plot}`);
+  }
+  parts.push(`【角色设定】\n${setting.join('\n') || '（未填写）'}`);
+
+  /* 3. 各类值 */
+  parts.push(`【当前状态值】\n${stateLines(st)}\n（四个数值范围 0-100，是角色此刻的心理坐标，必须在表演中体现）`);
+
+  /* 4. 世界模板 */
+  const refs = [...new Set([...(story.worldBookRefs || []), ...((chat && chat.worldRefs) || [])])];
+  if (refs.length) {
+    const ws = refs.map(resolveWorld).filter(Boolean).map(w =>
+      `《${w.name}》\n基础设定：${w.base || w.desc || '（无）'}\n时代背景：${w.era || '（无）'}\n核心规则：${w.rule || '（无）'}`);
+    parts.push(`【世界模板】\n${ws.join('\n\n')}\n以上世界观是硬设定，不得违背。`);
+  }
+
+  /* 5. 记忆 */
+  const mems = memListFor(owner.name).slice(0, 6);
+  if (mems.length) parts.push(`【记忆】\n${mems.map(m => `· ${m.title}：${m.text}`).join('\n')}`);
+
+  /* 6. 表演要求 */
+  parts.push(`【表演要求】
+- 回复必须体现当前数值：m<30 冷淡、句子短；m>70 情绪外放；d<25 保持距离、不主动示好；d>70 主动亲近、依赖；shame>60 回避、口是心非；de<20 保守克制；de>60 更主动地试探。
+- 回复长度 1-4 句，符合聊天语境，可含少量动作描写（用 *斜体动作* 表示）。
+- 不要重复玩家的话，不要总结，不要说教。`);
+
+  /* 7. 输出格式 */
+  parts.push(`【输出格式】
+必须在回复最前面输出且只输出一个状态块，格式严格如下（JSON 单行）：
+<state>{"m":0,"d":0,"de":0,"shame":0,"scene":"当前场景","thought":"此刻对玩家的想法","reason":"一句话说明数值为何这样变化"}</state>
+状态块之后换行，再输出角色台词。四项为**本轮增量**（整数，-8 到 8），不是绝对值；没有变化就写 0。
+${owner.isGroup ? '多人场景：每位发言的角色单独一行，行首写「角色名：」，例如「沈夜：……」。只让本次应当回应的人说话（通常 1-3 人），不要替玩家说话。状态块只写最后一个发言者的视角。' : ''}
+数值判定必须依据玩家这句话的实际影响：
+- 关心、赞美、陪伴、道歉、示弱 → m +2~5，d +1~4
+- 冷落、命令、侮辱、欺骗、威胁 → m -3~8，d -1~5，shame +0~3
+- 暧昧、亲密接触、身体描写 → de +1~5，shame +1~4，m 视情境
+- 共同经历、剧情推进 → m +1~3，de +0~2
+- 纯闲聊、无信息量 → 每项 -1~+1
+单轮任一数值变化不得超过 8，且必须符合角色性格与当前关系阶段，不得无缘无故大幅跳变。`);
+
+  return parts.join('\n\n');
+}
+
+function trimHistory(messages) {
+  const list = messages.filter(m => m.role === 'me' || m.role === 'ai').slice(-24);
+  let budget = 12000, out = [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const t = list[i].text || '';
+    if (t.length > budget && out.length) break;
+    budget -= t.length;
+    out.unshift(list[i]);
+  }
+  return out;
+}
+
+/* ---------------- API ---------------- */
+function joinUrl(base, path) {
+  let b = (base || '').trim().replace(/\/+$/, '');
+  if (!b) return '';
+  if (/\/v1$/.test(b)) return b + path.replace(/^\/v1/, '');
+  return b + path;
+}
+/* Anthropic：必须以 user 开头、user/assistant 交替 */
+function toClaudeMessages(list) {
+  const out = [];
+  list.forEach(m => {
+    const role = m.role === 'assistant' ? 'assistant' : 'user';
+    if (!out.length && role === 'assistant') return;
+    const last = out[out.length - 1];
+    if (last && last.role === role) last.content += '\n' + m.content;
+    else out.push({ role, content: m.content });
+  });
+  if (!out.length) out.push({ role: 'user', content: '（继续）' });
+  return out;
+}
+function apiReady() {
+  if (DB.cfg.apiMode === 'official') return false;
+  return !!(DB.cfg.base && DB.cfg.model && DB.cfg.model.id);
+}
+function apiHint() {
+  if (DB.cfg.apiMode === 'official') return '官方 API 尚未接入，请切换到自定义 API';
+  if (!DB.cfg.base) return '请先在「设置」里填写 API 地址';
+  if (!DB.cfg.model) return '请先在「设置」里选择或填写模型';
+  return '';
+}
+
+async function streamChat(messages, onDelta, signal) {
+  const cfg = DB.cfg;
+  const isClaude = cfg.fmt === 'claude';
+  const url = isClaude ? joinUrl(cfg.base, '/v1/messages') : joinUrl(cfg.base, '/chat/completions');
+  const headers = { 'Content-Type': 'application/json' };
+  let body;
+  if (isClaude) {
+    headers['x-api-key'] = cfg.key || '';
+    headers['anthropic-version'] = '2023-06-01';
+    headers['anthropic-dangerous-direct-browser-access'] = 'true';
+    body = {
+      model: cfg.model.id, system: messages[0].content, stream: true,
+      max_tokens: 900, temperature: 0.85,
+      messages: toClaudeMessages(messages.slice(1))
+    };
+  } else {
+    headers['Authorization'] = 'Bearer ' + (cfg.key || '');
+    body = {
+      model: cfg.model.id, messages, stream: true, max_tokens: 900,
+      temperature: /^o\d|reason|think/i.test(cfg.model.id) ? undefined : 0.85
+    };
+    if (body.temperature === undefined) delete body.temperature;
+  }
+
+  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
+  if (!res.ok) {
+    let msg = 'HTTP ' + res.status;
+    try { const j = await res.json(); msg += '：' + (j.error && (j.error.message || j.error.type) || JSON.stringify(j).slice(0, 120)); }
+    catch (e) { }
+    throw new Error(msg);
+  }
+  const ct = res.headers.get('content-type') || '';
+  if (ct.includes('application/json')) {
+    const j = await res.json();
+    const text = isClaude
+      ? (j.content || []).map(c => c.text || '').join('')
+      : (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '';
+    onDelta(text);
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const dec = new TextDecoder('utf-8');
+  let buf = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const chunks = buf.split('\n');
+    buf = chunks.pop();
+    for (const line of chunks) {
+      const s = line.trim();
+      if (!s.startsWith('data:')) continue;
+      const data = s.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      let j; try { j = JSON.parse(data); } catch (e) { continue; }
+      let delta = '';
+      if (isClaude) {
+        if (j.type === 'content_block_delta' && j.delta) delta = j.delta.text || '';
+      } else {
+        delta = (j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content) || '';
+      }
+      if (delta) onDelta(delta);
+    }
+  }
+}
+
+/* ---------------- 数值引擎 ---------------- */
+const DELTA_KEYS = [['m', 'mood'], ['d', 'depend'], ['de', 'dev'], ['shame', 'shame']];
+function parseStateBlocks(raw) {
+  const out = [];
+  const re = /<state>([\s\S]*?)<\/state>/g;
+  let m;
+  while ((m = re.exec(raw))) {
+    let obj = null;
+    try { obj = JSON.parse(m[1].trim()); } catch (e) {
+      obj = {};
+      DELTA_KEYS.forEach(([k, key]) => {
+        const r = new RegExp('"' + k + '"\\s*:\\s*(-?\\d+)');
+        const r2 = new RegExp('"' + key + '"\\s*:\\s*(-?\\d+)');
+        const mm = m[1].match(r) || m[1].match(r2);
+        if (mm) obj[k] = Number(mm[1]);
+      });
+      const pick = k => (m[1].match(new RegExp('"' + k + '"\\s*:\\s*"([^"]*)"')) || [])[1];
+      ['scene', 'thought', 'reason', 'who'].forEach(k => { const v = pick(k); if (v) obj[k] = v; });
+    }
+    if (obj) out.push(obj);
+  }
+  return out;
+}
+function stripState(raw) {
+  let t = String(raw).replace(/<state>[\s\S]*?<\/state>/g, '');
+  const i = t.indexOf('<state');
+  if (i >= 0) t = t.slice(0, i);
+  return t.replace(/^\s+/, '').trim();
+}
+function heuristicDelta(text) {
+  const t = String(text || '');
+  const d = { m: 0, d: 0, de: 0, shame: 0 };
+  const rules = [
+    { re: /(滚|闭嘴|讨厌|烦死|废物|蠢|去死|别烦我|恶心)/, v: { m: -7, d: -4, de: -1, shame: 2 }, why: '你的话带有明显的攻击与排斥' },
+    { re: /(必须|给我|跪下|听话|服从|不许)/, v: { m: -3, d: -2, de: 0, shame: 2 }, why: '你用了命令式的语气' },
+    { re: /(喜欢你|爱你|想你|可爱|好美|抱抱|亲一下|吻|心动|在乎你)/, v: { m: 4, d: 3, de: 1, shame: 1 }, why: '你表达了明确的喜欢与亲近' },
+    { re: /(谢谢|辛苦|别累|注意身体|我在|陪你|别怕|担心你|照顾)/, v: { m: 3, d: 2, de: 0, shame: 0 }, why: '你在关心对方' },
+    { re: /(对不起|抱歉|是我不好|原谅)/, v: { m: 2, d: 1, de: 0, shame: 0 }, why: '你主动道歉，缓和了关系' },
+    { re: /(脱|身体|摸|睡|床上|色|勾引|撩)/, v: { m: 1, d: 1, de: 4, shame: 3 }, why: '话题转向了身体与暧昧' },
+    { re: /(帮我|依靠你|只有你|害怕|孤单|难过)/, v: { m: -1, d: 3, de: 0, shame: 0 }, why: '你向对方示弱并寻求依靠' },
+    { re: /(再见|走了|不理你|消失)/, v: { m: -4, d: -2, de: 0, shame: 0 }, why: '你表现出要离开的意图' }
+  ];
+  let hit = 0;
+  rules.forEach(r => { if (r.re.test(t)) { hit++; for (const k in r.v) d[k] += r.v[k]; } });
+  if (!hit) {
+    d.m = /[!！]/.test(t) ? 1 : 0;
+    d.d = 0;
+  }
+  /* 关系阶段修正：依赖低时正面互动收益衰减，羞耻高时亲密更敏感 */
+  return { d, why: hit ? rules.filter(r => r.re.test(t)).map(r => r.why)[0] : '普通交流带来的轻微波动' };
+}
+function applyDeltas(owner, obj, playerText) {
+  const st = owner.st;
+  const deltas = { mood: 0, depend: 0, dev: 0, shame: 0 };
+  let usedHeuristic = false;
+  if (!obj) {
+    const h = heuristicDelta(playerText);
+    obj = { m: h.d.m, d: h.d.d, de: h.d.de, shame: h.d.shame, reason: h.why };
+    usedHeuristic = true;
+  }
+  DELTA_KEYS.forEach(([k, key]) => {
+    let v = obj[k];
+    if (v === undefined) v = obj[key];
+    let n = clamp(Math.round(num(v)), -8, 8);
+    /* 关系阶段微调：依赖度低时，正向亲密收益略减 */
+    if (n > 0 && (key === 'depend' || key === 'dev')) {
+      if (st.depend < 25) n = Math.max(1, Math.round(n * 0.7));
+    }
+    if (n > 0 && key === 'dev' && st.shame > 70) n = Math.min(5, n);
+    deltas[key] = n;
+    st[key] = clamp(st[key] + n);
+  });
+  if (obj.scene) st.scene = String(obj.scene).slice(0, 40);
+  if (obj.outfit) st.outfit = String(obj.outfit).slice(0, 40);
+  if (obj.body) st.body = String(obj.body).slice(0, 60);
+  if (obj.thought) st.thought = String(obj.thought).slice(0, 120);
+  return { deltas, reason: obj.reason || '', usedHeuristic };
+}
+
+/* ---------------- 发送 ---------------- */
+function setBusy(b) {
+  busy = b;
+  const btn = $('#sendBtn');
+  if (!btn) return;
+  btn.classList.toggle('stop', b);
+  btn.innerHTML = b
+    ? '<svg viewBox="0 0 20 20" fill="currentColor"><rect x="5" y="5" width="10" height="10" rx="2"/></svg>'
+    : '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h13M11 5l5 5-5 5"/></svg>';
+  const st = $('#chatStatus');
+  if (st) st.textContent = b ? '正在输入…' : (currentPerson && currentPerson.isGroup ? currentPerson.members.length + ' 人 · 在线' : '在线');
+}
+function stopStreaming(silent) {
+  if (abortCtrl) { try { abortCtrl.abort(); } catch (e) { } abortCtrl = null; }
+  if (!silent) toast('已停止生成');
+}
+
+function sendMsg() {
+  if (busy) { stopStreaming(); return; }
+  const inp = $('#msgInput');
+  let text = inp.value.trim();
+  if (!text && !pendingAttach.length) return;
+  if (!activeChat) return;
+  if (!apiReady()) { toast(apiHint()); go('screen-settings'); return; }
+
+  let attachHtml = '';
+  if (pendingAttach.length) {
+    const names = pendingAttach.map(a => `[${a.type === 'photo' ? '照片' : '文件'}：${a.name}]`).join(' ');
+    attachHtml = `<div class="attach-chip" style="margin-bottom:6px">${esc(names)}</div>`;
+    text = (text ? text + '\n' : '') + names;
+  }
+  if (!text) return;
+
+  /* 用户消息 */
+  const userMsg = { role: 'me', text, ts: Date.now() };
+  activeChat.messages.push(userMsg);
+  activeChat.updatedAt = Date.now();
+  if (activeChat.title.indexOf('新对话') === 0) {
+    activeChat.title = text.replace(/\s+/g, ' ').slice(0, 14) || activeChat.title;
+  }
+  trimChat(activeChat);
+  saveChats();
+
+  const box = $('#msgs');
+  if (box.querySelector('.empty')) box.innerHTML = '';
+  box.appendChild(buildMessage(userMsg));
+  scrollBottom();
+  inp.value = ''; pendingAttach = []; renderAttach(); hideMention();
+
+  lastSend = text;
+  runTurn(text);
+}
+
+async function runTurn(userText) {
+  const owner = activeChat.ownerType === 'group' ? currentGroup : currentPerson;
+  if (!owner) return;
+  const system = buildSystemPrompt(owner, activeChat);
+  const hist = trimHistory(activeChat.messages.slice(0, -1));
+  const messages = [{ role: 'system', content: system }]
+    .concat(hist.map(m => ({ role: m.role === 'me' ? 'user' : 'assistant', content: m.text })))
+    .concat([{ role: 'user', content: userText }]);
+
+  /* typing 占位 */
+  const box = $('#msgs');
+  const typing = el('<div class="msg them" id="typingMsg"><div class="typing"><i></i><i></i><i></i></div></div>');
+  box.appendChild(typing); scrollBottom();
+  setBusy(true);
+  abortCtrl = new AbortController();
+  const timer = setTimeout(() => { if (abortCtrl) abortCtrl.abort(); }, 120000);
+
+  let raw = '';
+  let bubble = null;
+  try {
+    await streamChat(messages, chunk => {
+      raw += chunk;
+      const txt = stripState(raw);
+      if (!typing.parentNode) return;
+      if (!bubble) {
+        const sp = (owner.isGroup && owner.members[0]) ? owner.members[0] : owner;
+        const label = owner.isGroup ? `<div class="member-label">${esc(sp.name)}</div>` : '';
+        typing.className = 'msg them';
+        typing.innerHTML = avatarHtml(sp) + `<div><div class="bubble"><span class="cursor"></span></div>${label}</div>`;
+        bubble = typing;
+        typing.id = '';
+      }
+      if (txt) bubble.querySelector('.bubble').innerHTML = formatText(txt) + '<span class="cursor"></span>';
+      scrollBottom();
+    }, abortCtrl.signal);
+  } catch (err) {
+    clearTimeout(timer);
+    if (typing.parentNode) typing.remove();
+    setBusy(false); abortCtrl = null;
+    if (err && err.name === 'AbortError') {
+      if (!raw.trim()) { toast('已停止'); return; }
+      finishTurn(raw, owner, userText, true);
+      return;
+    }
+    const msg = { role: 'ai', text: '请求失败：' + (err.message || '网络错误') + '\n请检查 API 地址、密钥与模型名。', ts: Date.now(), error: true, speaker: owner.isGroup ? owner.members[0] : { name: owner.name, emoji: owner.emoji, g: owner.g } };
+    activeChat.messages.push(msg); saveChats();
+    renderChatMessages();
+    toast('请求失败，请检查配置');
+    return;
+  }
+  clearTimeout(timer);
+  finishTurn(raw, owner, userText, false);
+}
+
+function finishTurn(raw, owner, userText, stopped) {
+  const typing = $('#typingMsg');
+  if (typing) typing.remove();
+  setBusy(false); abortCtrl = null;
+
+  const text = stripState(raw);
+  const blocks = parseStateBlocks(raw);
+  const stateObj = blocks[0] || null;
+  const result = applyDeltas(owner, stateObj, userText);
+
+  const values = { mood: owner.st.mood, depend: owner.st.depend, dev: owner.st.dev, shame: owner.st.shame };
+  const totalChange = Math.abs(result.deltas.mood) + Math.abs(result.deltas.depend) + Math.abs(result.deltas.dev) + Math.abs(result.deltas.shame);
+
+  const chat = activeChat;
+  chat.rounds = (chat.rounds || 0) + 1;
+  chat.updatedAt = Date.now();
+
+  /* 记忆节点 */
+  let flash = '';
+  const cfg = DB.cfg;
+  if (cfg.eventAuto && totalChange >= 10) {
+    const node = {
+      title: '特殊事件 · ' + (result.reason || '关系骤变').slice(0, 16),
+      text: `你：${userText.slice(0, 40)} / ${owner.name}：${text.slice(0, 40)}`,
+      src: `数值骤变（m${result.deltas.mood >= 0 ? '+' : ''}${result.deltas.mood} d${result.deltas.depend >= 0 ? '+' : ''}${result.deltas.depend} de${result.deltas.dev >= 0 ? '+' : ''}${result.deltas.dev} sh${result.deltas.shame >= 0 ? '+' : ''}${result.deltas.shame}）`
+    };
+    addMemory(owner.name, chat.title, node);
+    flash = '已记录特殊事件记忆';
+  }
+  if (chat.rounds % (cfg.memRounds || 10) === 0) {
+    addMemory(owner.name, chat.title, {
+      title: `第 ${chat.rounds} 轮 · 记忆节点`,
+      text: `你：${userText.slice(0, 50)} / ${owner.name}：${text.slice(0, 50)}`,
+      src: '对话节点'
+    });
+    flash = '已自动生成记忆节点';
+  }
+
+  const card = {
+    values, deltas: result.deltas,
+    info: { scene: owner.st.scene, role: owner.st.role, outfit: owner.st.outfit, body: owner.st.body, thought: owner.st.thought },
+    reason: result.reason || (result.usedHeuristic ? '模型未返回状态块，已按语义规则估算' : ''),
+    flash
+  };
+
+  /* 群聊分句：模型按「名字：台词」输出时拆成多条气泡 */
+  const speakers = owner.isGroup ? splitGroupText(text, owner.members) : null;
+  if (speakers && speakers.length > 1) {
+    speakers.forEach(seg => {
+      chat.messages.push({
+        role: 'ai', text: seg.text, ts: Date.now(),
+        speaker: { name: seg.name, emoji: seg.emoji, g: seg.g }
+      });
+    });
+    chat.messages[chat.messages.length - 1].card = card;
+  } else {
+    const sp = speakers && speakers[0] ? speakers[0] : (owner.isGroup ? owner.members[0] : owner);
+    chat.messages.push({
+      role: 'ai', text: text || '（没有生成内容）', ts: Date.now(),
+      speaker: { name: sp.name, emoji: sp.emoji, g: sp.g },
+      card
+    });
+  }
+
+  /* 持久化 */
+  if (owner.isGroup) saveGroups(); else saveRoster();
+  saveChats();
+  renderChatMessages();
+  renderHome();
+  if (stopped) toast('已停止，保留已生成内容');
+}
+
+function splitGroupText(text, members) {
+  if (!text) return null;
+  const lines = text.split(/\n+/).map(s => s.trim()).filter(Boolean);
+  const out = [];
+  let cur = null;
+  lines.forEach(line => {
+    let matched = null;
+    for (const m of members) {
+      if (line.startsWith(m.name + '：') || line.startsWith(m.name + ':')) { matched = m; break; }
+    }
+    if (matched) {
+      const t = line.slice(matched.name.length + 1).trim();
+      cur = { name: matched.name, emoji: matched.emoji, g: matched.g, avatar: matched.avatar, text: t };
+      out.push(cur);
+    } else if (cur) {
+      cur.text += '\n' + line;
+    }
+  });
+  return out.length ? out : null;
+}
+
+/* ============================================================
+   设置 / 模型
+   ============================================================ */
+const PRESET_MODELS = {
+  openai: [
+    { id: 'gpt-4o', desc: '全能多模态', reasoning: false, context: 128 },
+    { id: 'gpt-4o-mini', desc: '轻量快速', reasoning: false, context: 128 },
+    { id: 'gpt-4.1', desc: '长上下文推理', reasoning: true, context: 1024 },
+    { id: 'o3-mini', desc: '深度推理', reasoning: true, context: 200 },
+    { id: 'deepseek-chat', desc: '第三方兼容示例', reasoning: false, context: 64 }
+  ],
+  claude: [
+    { id: 'claude-sonnet-4-5', desc: '均衡智能 · 推荐', reasoning: true, context: 200 },
+    { id: 'claude-opus-4-1', desc: '深度推理', reasoning: true, context: 200 },
+    { id: 'claude-3-5-haiku-latest', desc: '轻量快速', reasoning: false, context: 200 },
+    { id: 'claude-3-5-sonnet-latest', desc: '稳定可靠', reasoning: false, context: 200 }
+  ]
+};
+let availableModels = [];
+
+function inferModel(id) {
+  const r = /o[134]|reason|think|opus|r1|reasoning/i.test(id);
+  let ctx = 128;
+  if (/200k|claude/i.test(id)) ctx = 200;
+  else if (/gpt-4\.1|1m|long/i.test(id)) ctx = 1024;
+  else if (/mini|haiku|flash|8k/i.test(id)) ctx = 64;
+  return { id, desc: '', reasoning: r, context: ctx };
+}
+function syncSettingsUI() {
+  const c = DB.cfg;
+  $('#apiBase').value = c.base || '';
+  $('#apiKey').value = c.key || '';
+  $('#modelInput').value = c.model ? c.model.id : '';
+  $$('[data-action="apiFmt"]').forEach(b => b.classList.toggle('on', b.dataset.fmt === c.fmt));
+  $('#apiFields').classList.toggle('show', c.apiMode !== 'official');
+  $('#optCustom').querySelector('.radio').classList.toggle('on', c.apiMode !== 'official');
+  $('#optOfficial').querySelector('.radio').classList.toggle('on', c.apiMode === 'official');
+  $('#apiBase').placeholder = c.fmt === 'claude' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1';
+  $('#apiKey').placeholder = c.fmt === 'claude' ? 'sk-ant-...' : 'sk-...';
+  if (c.apiMode === 'official') $('#apiStateText').textContent = '官方服务未接入，请使用自定义 API';
+  else if (c.base && c.model) $('#apiStateText').textContent = '已连接 · ' + c.model.id;
+  else $('#apiStateText').textContent = '填写地址与密钥后开始对话';
+  if (c.model) {
+    $('#modelOpts').classList.add('show');
+    onSelectModel(c.model, true);
+  }
+  updateChatConfig();
+}
+function setApiFormat(fmt) {
+  DB.cfg.fmt = fmt; saveCfg();
+  $$('[data-action="apiFmt"]').forEach(b => b.classList.toggle('on', b.dataset.fmt === fmt));
+  $('#apiBase').placeholder = fmt === 'claude' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1';
+  $('#apiKey').placeholder = fmt === 'claude' ? 'sk-ant-...' : 'sk-...';
+  $('#modelBox').classList.remove('show');
+  $('#modelList').innerHTML = '';
+  toast(fmt === 'claude' ? '已切换为 Claude 兼容格式' : '已切换为 OpenAI 兼容格式');
+}
+function updateChatConfig() {
+  const box = $('#chatConfig'); if (!box) return;
+  const c = DB.cfg;
+  if (!c.model) { box.innerHTML = '<span class="cfg-tag gray">未配置模型</span>'; return; }
+  const r = c.model.reasoning ? ({ low: '思考·低', medium: '思考·中', high: '思考·高' }[c.reasoning] || '') : '';
+  const ctx = c.model.context ? ((c.ctx || c.model.context) + 'K 上下文') : '';
+  box.innerHTML = `<span class="cfg-tag">${esc(c.model.id)}</span>${r ? `<span class="cfg-tag">${r}</span>` : ''}${ctx ? `<span class="cfg-tag gray">${ctx}</span>` : ''}`;
+}
+function renderModelList(models) {
+  availableModels = models;
+  const box = $('#modelList'); box.innerHTML = '';
+  models.forEach((m, i) => box.appendChild(el(`<div class="model-item ${DB.cfg.model && DB.cfg.model.id === m.id ? 'on' : ''}" data-action="selectModel" data-idx="${i}">
+    <div class="radio ${DB.cfg.model && DB.cfg.model.id === m.id ? 'on' : ''}"></div>
+    <div class="model-meta"><div class="model-id">${esc(m.id)}</div><div class="model-desc">${esc(m.desc || '')}</div></div></div>`)));
+  $('#modelCount').textContent = models.length + ' 个模型';
+  $('#modelBox').classList.add('show');
+}
+function onSelectModel(m, silent) {
+  if (!m) return;
+  DB.cfg.model = m;
+  if (m.context) DB.cfg.ctx = Math.min(DB.cfg.ctx || m.context, m.context);
+  saveCfg();
+  $('#modelInput').value = m.id;
+  const opts = $('#modelOpts'); opts.classList.add('show');
+  $('#reasoningGroup').hidden = !m.reasoning;
+  $('#contextGroup').hidden = !m.context;
+  if (m.reasoning) {
+    $$('[data-action="setReasoning"]').forEach(b => b.classList.toggle('on', b.dataset.level === DB.cfg.reasoning));
+  }
+  if (m.context) {
+    const levels = [8, 32, 128, 200, 1024].filter(k => k <= m.context);
+    if (!levels.includes(m.context)) levels.push(m.context);
+    const seg = $('#contextSeg'); seg.innerHTML = '';
+    const cur = Math.min(DB.cfg.ctx || m.context, m.context);
+    levels.forEach(k => seg.appendChild(el(`<button data-action="setContext" data-k="${k}" class="${k === cur ? 'on' : ''}">${k >= 1024 ? '1M' : k + 'K'}</button>`)));
+  }
+  if (!silent) { updateChatConfig(); toast('已选择 ' + m.id); }
+  $('#apiStateText').textContent = DB.cfg.base ? '已连接 · ' + m.id : '已选择模型，请填写 API 地址';
+}
+async function pullModels() {
+  const btn = $('#pullBtn');
+  const base = $('#apiBase').value.trim();
+  const key = $('#apiKey').value.trim();
+  const status = $('#apiStatus');
+  if (!base) { toast('请先填写 API 地址'); return; }
+  btn.classList.add('loading');
+  btn.querySelector('span').textContent = '拉取中…';
+  let models = [], note = '';
+  if (DB.cfg.fmt === 'claude') {
+    models = PRESET_MODELS.claude;
+    note = 'Claude 无公开模型列表接口，已载入预设';
+  } else {
+    try {
+      const url = joinUrl(base, '/models');
+      const r = await fetch(url, { headers: { Authorization: 'Bearer ' + key } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      if (Array.isArray(j.data)) models = j.data.map(m => inferModel(m.id)).sort((a, b) => a.id.localeCompare(b.id));
+      note = '已拉取 ' + models.length + ' 个模型';
+    } catch (e) {
+      models = PRESET_MODELS.openai;
+      note = '连接失败（' + e.message + '），已载入预设';
+    }
+  }
+  if (!models.length) models = PRESET_MODELS[DB.cfg.fmt] || PRESET_MODELS.openai;
+  renderModelList(models);
+  if (!DB.cfg.model) onSelectModel(models[0], true);
+  status.className = 'api-status ' + (note.indexOf('失败') >= 0 ? 'bad' : 'ok');
+  status.textContent = note;
+  btn.classList.remove('loading');
+  btn.querySelector('span').textContent = '重新拉取';
+  if (!DB.cfg.model) toast('请选择一个模型');
+}
+
+/* ============================================================
+   记忆页
+   ============================================================ */
+function renderMemList() {
+  const box = $('#memList'); if (!box) return;
+  box.innerHTML = '';
+  let total = 0, people = 0;
+  Object.keys(DB.mem).forEach(name => {
+    const chats = DB.mem[name];
+    const keys = Object.keys(chats);
+    let count = 0; keys.forEach(k => count += chats[k].length);
+    if (!count) return;
+    total += count; people++;
+    const p = DB.roster.find(x => x.name === name) || CHAR_TPLS.find(x => x.name === name);
+    const av = p ? avatarHtml(p) : '<div class="avatar" style="background:linear-gradient(135deg,#c2c2c2,#8e8e8e)">👤</div>';
+    const g = el(`<div class="mem-group">
+      <div class="mem-group-head" data-action="memGroup">${av}
+        <div class="mem-group-hl"><div class="mem-group-title">${esc(name)}</div><div class="mem-group-sub">${keys.length} 段对话 · ${count} 条记忆</div></div>
+        <svg class="acc-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 5 5 5-5"/></svg>
       </div>
-      <div class="mem-group-body"><div class="mem-group-inner"></div></div>
-    </div>`);
-    const inner=g.querySelector('.mem-group-inner');
-    chatKeys.forEach(cname=>{
-      const nodes=chats[cname];
-      const cg=el(`<div class="mem-chat">
+      <div class="mem-group-body"><div class="mem-group-inner"></div></div></div>`);
+    const inner = g.querySelector('.mem-group-inner');
+    keys.forEach(cname => {
+      const nodes = chats[cname];
+      const cg = el(`<div class="mem-chat">
         <div class="mem-chat-head" data-action="memChat">
           <div class="mem-chat-ico">${MEM_ICO}</div>
-          <div class="mem-chat-hl"><div class="mem-chat-title">${cname}</div><div class="mem-chat-sub">${nodes.length} 条记忆</div></div>
-          ${CHEV_ICO}
+          <div class="mem-chat-hl"><div class="mem-chat-title">${esc(cname)}</div><div class="mem-chat-sub">${nodes.length} 条记忆</div></div>
+          <svg class="acc-chev" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m5 8 5 5 5-5"/></svg>
         </div>
-        <div class="mem-chat-body"><div class="mem-chat-inner">${nodes.map(memNodeHtml).join('')}</div></div>
-      </div>`);
+        <div class="mem-chat-body"><div class="mem-chat-inner">${nodes.map(memNodeHtml).join('')}</div></div></div>`);
       inner.appendChild(cg);
     });
     box.appendChild(g);
   });
-  $('#memCount').textContent=pnum+' 人 · '+total+' 条';
+  if (!total) box.appendChild(el('<div class="empty">还没有记忆节点。<br>聊到一定轮次或数值剧烈变化时会自动生成。</div>'));
+  $('#memCount').textContent = people + ' 人 · ' + total + ' 条';
+}
+const MEM_ICO = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 3.5h10a2 2 0 0 1 2 2v11H6a2 2 0 0 1-2-2v-11Z" stroke-linejoin="round"/><path d="M8 7h4M8 10h4" stroke-linecap="round"/></svg>';
+function memNodeHtml(m) {
+  return `<div class="mem-node"><div class="mn-ico">${MEM_ICO}</div>
+    <div class="mn-body"><div class="mn-title">${esc(m.title)}</div><div class="mn-text">${esc(m.text)}</div><div class="mn-src">${esc(m.src || '')} · ${relTime(m.ts)}</div></div></div>`;
 }
 
-/* ------------------ 事件委托 ------------------ */
-document.addEventListener('click',e=>{
-  const t=e.target.closest('[data-action]');
-  if(!t){if(!e.target.closest('#mentionPop')&&!e.target.closest('#msgInput'))hideMention();return;}
-  const a=t.dataset.action;
-  switch(a){
-    case 'acc': t.parentElement.classList.toggle('open');break;
+/* ============================================================
+   附件
+   ============================================================ */
+let pendingAttach = [];
+function renderAttach() {
+  const box = $('#attachChips'); if (!box) return;
+  box.innerHTML = '';
+  pendingAttach.forEach((a, i) => box.appendChild(el(`<div class="attach-chip">
+    <span>${a.type === 'photo' ? '🖼' : '📎'} ${esc(a.name)}</span><b data-action="removeAttach" data-idx="${i}">×</b></div>`)));
+  box.style.display = pendingAttach.length ? 'flex' : 'none';
+}
+function bindUpload(sel, type) {
+  const inp = $(sel); if (!inp) return;
+  inp.addEventListener('change', () => {
+    [...inp.files].forEach(f => pendingAttach.push({ name: f.name, type }));
+    inp.value = ''; renderAttach();
+  });
+}
+
+/* ============================================================
+   事件
+   ============================================================ */
+const HELP = {
+  '开场白': '角色在新对话里说的第一句。留空时由模型根据设定生成。',
+  '角色描述': '最重要的设定：身份、年龄、外貌、经历。会作为 prompt 的第一段。',
+  '性格特点': '决定说话方式与价值观。写得越具体，角色越稳定。',
+  '场景设定': '对话发生的时空环境，会随剧情由模型更新。',
+  '角色形象': '用于保持外貌描写一致性，也会影响状态卡里的「穿着」。',
+  '对话示例': '用「用户：/角色：」的格式给模型一个语气样本。',
+  '状态数值': '[m] 心情、[d] 依赖度、[de] 开发度、[shame] 羞耻度，范围 0-100。每轮由模型判定增量。',
+  '状态追踪': '可写「心情低于 30 时句子变短」这类规则，会一并注入 prompt。'
+};
+const isNewWorldDraft = () => currentWorld && !DB.worlds.some(w => w.id === currentWorld.id);
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-action]');
+  if (!t) { if (!e.target.closest('#mentionPop') && !e.target.closest('#msgInput')) hideMention(); return; }
+  const a = t.dataset.action;
+  switch (a) {
+    case 'acc': t.parentElement.classList.toggle('open'); break;
+    case 'help': toast(HELP[t.dataset.help] || '暂无说明'); break;
+    case 'tab':
+      if (t.dataset.tab === 'chatlist') { openAllChats(); break; }
+      switchTab(t.dataset.tab); break;
+    case 'back': back(); break;
+    case 'newTop': {
+      const top = stack[stack.length - 1];
+      if (top === 'screen-worlds') go('screen-world-new');
+      else if (top === 'screen-groups') goGroupNew(false);
+      else if (top === 'screen-chat-list') { if (currentPerson) newChat(currentPerson); }
+      else go('screen-character-templates');
+      break;
+    }
+    case 'newChar': go('screen-character-templates'); break;
+    case 'newGroup': goGroupNew(false); break;
+    case 'newWorld': go('screen-world-new'); break;
+
+    case 'openPerson': {
+      const p = DB.roster.find(x => x.id === t.dataset.id); if (p) openPerson(p); break;
+    }
+    case 'openGroup': {
+      const g = DB.groups.find(x => x.id === t.dataset.id); if (g) openGroup(g); break;
+    }
+    case 'openWorld': {
+      const w = DB.worlds.find(x => x.id === t.dataset.id); if (w) openWorld(w); break;
+    }
+    case 'openChats': {
+      if (!currentPerson) { toast('请先选择角色'); break; }
+      openChatsFor(currentPerson);
+      break;
+    }
+    case 'openChatById': {
+      openChatById(t.dataset.id);
+      break;
+    }
+    case 'delChat': {
+      e.stopPropagation();
+      const id = t.dataset.id;
+      if (!confirm('删除这段对话？相关记忆不会被删除。')) break;
+      DB.chats = DB.chats.filter(c => c.id !== id);
+      saveChats(); renderHome();
+      if (currentPerson) openChatsFor(currentPerson);
+      toast('已删除');
+      break;
+    }
+    case 'newChat': {
+      if (!currentPerson) { toast('请先选择角色'); break; }
+      newChat(currentPerson);
+      break;
+    }
+    case 'newChatWorld': {
+      if (!currentWorld) break;
+      const p = (currentPerson && !currentPerson.isGroup) ? currentPerson : DB.roster[0];
+      if (!p) { toast('请先创建一个人物'); break; }
+      newChat(p, [currentWorld.name]);
+      toast('已在「' + currentWorld.name + '」中开始对话');
+      break;
+    }
+
+    case 'avatarPick': pickAvatar('character'); break;
     case 'wbGender':
-      if(!currentPerson)break;
-      document.querySelectorAll('#wbGenders .wb-gender').forEach(b=>b.classList.toggle('on',b===t));
-      currentPerson.gender=t.dataset.g;break;
-    case 'wbAddTag': wbAddTag(t.dataset.list);break;
+      if (!currentPerson) break;
+      $$('#wbGenders .wb-gender').forEach(b => b.classList.toggle('on', b === t));
+      currentPerson.gender = t.dataset.g; break;
+    case 'wbAddTag': wbAddTag(t.dataset.list); break;
     case 'wbDelTag':
-      if(currentPerson&&currentPerson.story){
-        currentPerson.story[t.dataset.list].splice(Number(t.dataset.idx),1);
-        renderTagList(t.dataset.list);updateRefCount();
+      if (currentPerson) {
+        currentPerson.story[t.dataset.list].splice(Number(t.dataset.idx), 1);
+        renderTagList(t.dataset.list); updateRefCount();
       }
       break;
-    case 'wbAddWorldBook': wbAddWorldBook();break;
-    case 'wbPickTpl': wbPickTpl(t.dataset.idx);break;
-    case 'wbPickImg':
-      const inp=document.getElementById('wb'+(t.dataset.target==='firstImg'?'FirstImg':'Poster')+'Input');
-      if(inp)inp.click();break;
-    case 'wbSave': wbSave();break;
-    case 'memGroup': t.parentElement.classList.toggle('open');break;
-    case 'memChat': t.parentElement.classList.toggle('open');break;
-    case 'tab': switchTab(t.dataset.tab);break;
-    case 'back': back();break;
-    case 'newTop':
-      const top=stack[stack.length-1];
-      if(top==='screen-worlds')go('screen-world-new');
-      else if(top==='screen-groups')goGroupNew(false);
-      else go('screen-character-templates');break;
-    case 'newChar': go('screen-character-templates');break;
-    case 'newGroup': goGroupNew(false);break;
-    case 'openPerson':
-      const p=persons.find(x=>x.name===t.dataset.name)||persons[0];
-      openPerson(p);break;
-    case 'openWorld':
-      const w=worlds.find(x=>x.name===t.dataset.name)||worlds[0];
-      openWorld(w);break;
-    case 'openGroup':
-      const g=groups.find(x=>x.name===t.dataset.name)||groups[0];
-      openGroup(g);break;
-    case 'useGroupTpl':
-      const gt=groupTpls.find(x=>x.name===t.dataset.name)||groupTpls[0];
-      const ng={name:gt.name,last:'新的多人对话即将开始',time:'刚刚',members:gt.members.map(m=>({...m}))};
-      groups.unshift(ng);openGroup(ng);toast('已用「'+gt.name+'」模板创建');break;
-    case 'addMember': goGroupNew(true);break;
-    case 'pickMember':
-      const pt=charTpls[Number(t.dataset.idx)];
-      const exist=pickedMembers.findIndex(m=>m.name===pt.name);
-      if(exist>=0)pickedMembers.splice(exist,1);
-      else pickedMembers.push({...pt});
-      renderMemberPick();break;
-    case 'pickMention': pickMention(t.dataset.name);break;
-    case 'removeMember':
-      if(currentGroup){currentGroup.members.splice(Number(t.dataset.idx),1);renderGroupDetail(currentGroup);toast('已移除成员');}
-      break;
-    case 'createGroup':
-      if(pickedMembers.length<2){toast('请至少选择 2 位成员');break;}
-      const cg={name:pickedMembers[0].name+' 与小队',last:'新的多人对话即将开始',time:'刚刚',members:pickedMembers.map(m=>({...m}))};
-      groups.unshift(cg);openGroup(cg);toast('多人对话已创建');break;
-    case 'openChats': go('screen-chat-list');break;
-    case 'newChat': openChat(null,currentPerson);break;
-    case 'openChat':
-      const c=chatHistory.find(x=>x.title===t.dataset.title)||chatHistory[0];
-      openChat(c,currentPerson);break;
-    case 'useCharTpl':
-      const tpl=charTpls.find(x=>x.name===t.dataset.name)||charTpls[0];
-      currentPerson={name:tpl.name,tag:tpl.desc,emoji:tpl.emoji,g:tpl.g,gender:tpl.gender,st:JSON.parse(JSON.stringify(tpl.st))};
-      fillDetail(currentPerson);
-      $('#dDesc').textContent=tpl.desc;
-      go('screen-character-detail');toast('已用「'+tpl.name+'」模板创建');break;
-    case 'useWorldTpl':
-      const wt=worldTpls.find(x=>x.name===t.dataset.name)||worldTpls[0];
-      $('#wAvatar').textContent=wt.emoji;$('#wAvatar').style.background=wt.g;
-      $('#wName').textContent=wt.name;$('#wDesc').textContent=wt.desc;$('#edWName').textContent=wt.name;
-      go('screen-world-detail');toast('已用「'+wt.name+'」模板创建');break;
-    case 'blankChar':
-      currentPerson={name:"新人物",tag:"自定义",emoji:"✨",g:"linear-gradient(135deg,#c2c2c2,#8e8e8e)",st:{mood:50,depend:20,dev:10,shame:10,scene:"未设定",role:"自定义人物",outfit:"未设定",body:"状态平稳",thought:"..."}};
-      $('#dAvatar').textContent='✨';$('#dName').textContent='新人物';$('#dDesc').textContent='自定义人物';
-      go('screen-character-detail');break;
-    case 'blankWorld':
-      $('#wAvatar').textContent='🌍';$('#wAvatar').style.background='linear-gradient(135deg,#c2c2c2,#8e8e8e)';
-      $('#wName').textContent='新世界';$('#wDesc').textContent='自定义世界';$('#edWName').textContent='新世界';
-      go('screen-world-detail');break;
-    case 'save': toast('已保存修改');break;
-    case 'send': sendMsg();break;
-    case 'apiOfficial':
-      $('#optOfficial .radio').classList.add('on');$('#optCustom .radio').classList.remove('on');
-      $('#apiFields').classList.remove('show');break;
-    case 'apiCustom':
-      $('#optCustom .radio').classList.add('on');$('#optOfficial .radio').classList.remove('on');
-      $('#apiFields').classList.add('show');break;
-    case 'apiFmt':
-      setApiFormat(t.dataset.fmt);break;
-    case 'pullModels': pullModels();break;
-    case 'selectModel':
-      document.querySelectorAll('#modelList .model-item').forEach(m=>{
-        const on=m===t;m.classList.toggle('on',on);m.querySelector('.radio').classList.toggle('on',on);
+    case 'wbAddWorldBook': wbAddWorldBook(); break;
+    case 'wbPickTpl': wbPickTpl(t.dataset.name); break;
+    case 'wbPickImg': {
+      const inp = $('#wb' + (t.dataset.target === 'firstImg' ? 'FirstImg' : 'Poster') + 'Input');
+      if (inp) inp.click(); break;
+    }
+    case 'wbSave': wbSave(); break;
+
+    case 'useCharTpl': {
+      const tpl = CHAR_TPLS.find(x => x.name === t.dataset.name) || CHAR_TPLS[0];
+      const p = normPerson({
+        name: tpl.name, tag: tpl.tag || tpl.desc, emoji: tpl.emoji, g: tpl.g, gender: tpl.gender,
+        st: JSON.parse(JSON.stringify(tpl.st)),
+        story: JSON.parse(JSON.stringify(tpl.story || {}))
       });
-      onSelectModel(availableModels[Number(t.dataset.idx)]);break;
-    case 'setReasoning':
-      modelCfg.reasoning=t.dataset.level;
-      document.querySelectorAll('[data-action="setReasoning"]').forEach(b=>b.classList.toggle('on',b===t));
-      updateChatConfig();toast('思考强度已设为'+({low:'低',medium:'中',high:'高'}[t.dataset.level]));break;
-    case 'setContext':
-      modelCfg.context=Number(t.dataset.k);
-      document.querySelectorAll('[data-action="setContext"]').forEach(b=>b.classList.toggle('on',b===t));
-      updateChatConfig();toast('上下文长度已设为'+t.dataset.k+'K');break;
-    case 'attachFile': $('#fileInput').click();break;
-    case 'attachPhoto': $('#photoInput').click();break;
+      DB.roster.push(p); saveRoster();
+      fillDetail(p);
+      dropScreen('screen-character-templates');
+      go('screen-character-detail'); render();
+      toast('已创建「' + p.name + '」，可继续修改');
+      break;
+    }
+    case 'blankChar': {
+      const p = normPerson({
+        name: '新人物', tag: '自定义', emoji: '✨',
+        g: 'linear-gradient(135deg,#c2c2c2,#8e8e8e)', gender: 'o',
+        st: { mood: 50, depend: 20, dev: 10, shame: 10, scene: '未设定', role: '自定义人物', outfit: '未设定', body: '状态平稳', thought: '...' }
+      });
+      DB.roster.push(p); saveRoster();
+      fillDetail(p);
+      dropScreen('screen-character-templates');
+      go('screen-character-detail'); render();
+      $('#wbName').focus(); $('#wbName').select();
+      toast('已创建空白人物，先给他起个名字吧');
+      break;
+    }
+
+    case 'useGroupTpl': {
+      const gt = seedGroups().find(x => x.name === t.dataset.name); if (!gt) break;
+      const g = normGroup({
+        name: gt.name + ' ' + (DB.groups.length + 1), desc: gt.desc, emoji: gt.emoji, g: gt.g,
+        scene: gt.scene, plot: gt.plot, members: JSON.parse(JSON.stringify(gt.members))
+      });
+      DB.groups.unshift(g); saveGroups();
+      dropScreen('screen-group-new');
+      openGroup(g); render(); toast('已用模板创建多人对话');
+      break;
+    }
+    case 'useWorldTpl': useWorldTpl(t.dataset.name); break;
+    case 'blankWorld':
+      currentWorld = normWorld({ name: '新世界', desc: '自定义世界', emoji: '🌍', g: 'linear-gradient(135deg,#5b6ee1,#8f6bd8)' });
+      openWorld(currentWorld); break;
+    case 'pickEmoji':
+      $$('#newWEmoji button').forEach(b => b.classList.toggle('on', b === t));
+      break;
+    case 'createWorld': createWorld(); break;
+    case 'saveWorld': saveWorld(); break;
+
+    case 'addMember': goGroupNew(true); break;
+    case 'pickMember': {
+      const idx = Number(t.dataset.idx);
+      const src = CHAR_TPLS[idx]; if (!src) break;
+      const ex = pickedMembers.findIndex(m => m.name === src.name);
+      if (ex >= 0) pickedMembers.splice(ex, 1); else pickedMembers.push(normPerson(JSON.parse(JSON.stringify(src))));
+      renderMemberPick(); break;
+    }
+    case 'removeMember':
+      if (currentGroup) {
+        currentGroup.members.splice(Number(t.dataset.idx), 1);
+        saveGroups(); openGroup(currentGroup);
+        toast('已移除成员');
+      }
+      break;
+    case 'createGroup': {
+      if (pickedMembers.length < 2) { toast('请至少选择 2 位成员'); break; }
+      if (groupAdding && currentGroup) {
+        currentGroup.members = pickedMembers.map(m => normPerson({ ...m }));
+        saveGroups(); openGroup(currentGroup);
+        toast('成员已更新');
+      } else {
+        const g = normGroup({
+          name: pickedMembers[0].name + ' 与小队', desc: pickedMembers.map(m => m.name).join(' · '),
+          emoji: pickedMembers[0].emoji, g: 'linear-gradient(135deg,#5b8def,#7b5bd2)',
+          scene: '未设定', plot: '新的故事即将开始。',
+          members: pickedMembers.map(m => normPerson({ ...m }))
+        });
+        DB.groups.unshift(g); saveGroups();
+        dropScreen('screen-group-new');
+        openGroup(g); render(); toast('多人对话已创建');
+      }
+      break;
+    }
+    case 'saveGroup': saveGroup(); break;
+
+    case 'send': sendMsg(); break;
+    case 'pickMention': pickMention(t.dataset.name); break;
+    case 'quickReply':
+      $('#msgInput').value = t.dataset.text; $('#msgInput').focus();
+      break;
+    case 'attachFile': $('#fileInput').click(); break;
+    case 'attachPhoto': $('#photoInput').click(); break;
     case 'removeAttach':
-      pendingAttach.splice(Number(t.dataset.idx),1);renderAttach();break;
-    case 'cloudSeg':
-      document.querySelectorAll('#screen-cloud > .screen-scroll > .seg button').forEach(b=>b.classList.toggle('on',b===t));
-      const wc=t.dataset.seg==='char';
-      $('#cloudPaneChar').classList.toggle('on',wc);$('#cloudPaneWorld').classList.toggle('on',!wc);break;
-    case 'genderSeg':
-      document.querySelectorAll('#cloudPaneChar .seg button').forEach(b=>b.classList.toggle('on',b===t));
-      renderCloudChars(t.dataset.gender);break;
-    case 'openMemory': renderMemList(); go('screen-memory');break;
+      pendingAttach.splice(Number(t.dataset.idx), 1); renderAttach(); break;
+
+    case 'apiCustom':
+      DB.cfg.apiMode = 'custom'; saveCfg(); syncSettingsUI(); break;
+    case 'apiOfficial':
+      DB.cfg.apiMode = 'official'; saveCfg(); syncSettingsUI();
+      toast('官方 API 尚未接入，请填写自定义 API');
+      break;
+    case 'apiFmt': setApiFormat(t.dataset.fmt); break;
+    case 'pullModels': pullModels(); break;
+    case 'selectModel': {
+      $$('#modelList .model-item').forEach(m => {
+        const on = m === t; m.classList.toggle('on', on); m.querySelector('.radio').classList.toggle('on', on);
+      });
+      onSelectModel(availableModels[Number(t.dataset.idx)]);
+      break;
+    }
+    case 'setReasoning':
+      DB.cfg.reasoning = t.dataset.level; saveCfg();
+      $$('[data-action="setReasoning"]').forEach(b => b.classList.toggle('on', b === t));
+      updateChatConfig(); toast('思考强度：' + ({ low: '低', medium: '中', high: '高' }[t.dataset.level]));
+      break;
+    case 'setContext':
+      DB.cfg.ctx = Number(t.dataset.k); saveCfg();
+      $$('[data-action="setContext"]').forEach(b => b.classList.toggle('on', b === t));
+      updateChatConfig(); toast('上下文：' + t.dataset.k + 'K');
+      break;
+    case 'openMemory': renderMemList(); go('screen-memory'); break;
+    case 'memGroup': case 'memChat': t.parentElement.classList.toggle('open'); break;
     case 'roundMinus':
-      memCfg.rounds=Math.max(2,memCfg.rounds-1);$('#roundVal').textContent=memCfg.rounds;break;
+      DB.cfg.memRounds = Math.max(2, (DB.cfg.memRounds || 10) - 1); saveCfg();
+      $('#roundVal').textContent = DB.cfg.memRounds; break;
     case 'roundPlus':
-      memCfg.rounds=Math.min(50,memCfg.rounds+1);$('#roundVal').textContent=memCfg.rounds;break;
+      DB.cfg.memRounds = Math.min(50, (DB.cfg.memRounds || 10) + 1); saveCfg();
+      $('#roundVal').textContent = DB.cfg.memRounds; break;
     case 'toggleEvent':
-      memCfg.eventAuto=!memCfg.eventAuto;t.classList.toggle('on',memCfg.eventAuto);
-      toast(memCfg.eventAuto?'特殊事件自动记录已开启':'特殊事件自动记录已关闭');break;
+      DB.cfg.eventAuto = !DB.cfg.eventAuto; saveCfg();
+      t.classList.toggle('on', DB.cfg.eventAuto);
+      toast(DB.cfg.eventAuto ? '特殊事件记录已开启' : '特殊事件记录已关闭');
+      break;
+    case 'cloudSeg': {
+      $$('#screen-cloud > .screen-scroll > .seg button').forEach(b => b.classList.toggle('on', b === t));
+      const wc = t.dataset.seg === 'char';
+      $('#cloudPaneChar').classList.toggle('on', wc); $('#cloudPaneWorld').classList.toggle('on', !wc);
+      break;
+    }
+    case 'genderSeg':
+      $$('#cloudPaneChar .seg button').forEach(b => b.classList.toggle('on', b === t));
+      renderCloudChars(t.dataset.gender); break;
+    case 'about':
+      toast('境 v2.0.0 · 状态引擎'); break;
+    case 'retry': {
+      const chat = activeChat; if (!chat) break;
+      const lastUser = [...chat.messages].reverse().find(m => m.role === 'me');
+      if (lastUser) { chat.messages.pop(); runTurn(lastUser.text); }
+      break;
+    }
   }
 });
-let pendingAttach=[];
-function bindUpload(inputId,type){
-  const inp=$(inputId);
-  inp.addEventListener('change',()=>{
-    [...inp.files].forEach(f=>pendingAttach.push({name:f.name,type}));
-    inp.value='';renderAttach();
-  });
-}
-function renderAttach(){
-  const box=$('#attachChips');box.innerHTML='';
-  pendingAttach.forEach((a,i)=>box.appendChild(el(`<div class="attach-chip">
-    <span>${a.type==='photo'?'🖼':'📎'} ${a.name}</span><b data-action="removeAttach" data-idx="${i}">×</b></div>`)));
-}
-function sendMsg(){
-  const input=$('#msgInput'),v=input.value.trim();
-  if(!v&&!pendingAttach.length)return;
-  let text=v;
-  if(pendingAttach.length){
-    const names=pendingAttach.map(a=>'['+(a.type==='photo'?'照片':'文件')+'：'+a.name+']').join(' ');
-    text=(text?text+'\n':'')+names;
-  }
-  addMsg('me',highlightMention(text),currentPerson,false);input.value='';
-  pendingAttach=[];renderAttach();hideMention();
-  dispatchReplies(text);
-}
-const replies=["嗯嗯，我在认真听你说呢。🙂","这让我陷入了沉思……","宇宙这么大，能遇见你真好。","要不，我们去看看那片星空？","你的想法总是很有趣。"];
-let ri=0;function reply(){return replies[ri++%replies.length];}
-/* 群聊回复分发：有 @ 仅被 @ 成员回答，无 @ 则全员；单人对话保持 1 条。一次发言只出 1 张状态卡。 */
-function dispatchReplies(text){
-  const grp=isGroupChat();
-  let responders;
-  if(grp){
-    const mentioned=[];
-    currentPerson.members.forEach(m=>{if(text.indexOf('@'+m.name)>=0)mentioned.push(m);});
-    responders=mentioned.length?mentioned:currentPerson.members.slice();
-  }else{
-    responders=[currentPerson];
-  }
-  const uniq=[];responders.forEach(m=>{if(!uniq.some(x=>x.name===m.name))uniq.push(m);});
-  uniq.forEach((m,i)=>{
-    setTimeout(()=>{
-      const last=i===uniq.length-1;
-      addMsg('them',reply(),currentPerson,false,m);
-      if(last)addStateCard(m,currentPerson);   // 全员共用一张状态卡、算 1 轮
-    },700+i*520);
-  });
-}
-function isGroupChat(){return !!(currentPerson&&currentPerson.isGroup&&currentPerson.members&&currentPerson.members.length);}
-/* 把消息里的 @名字 高亮（仅群聊） */
-function highlightMention(t){
-  if(!isGroupChat())return t;
-  let s=t;
-  currentPerson.members.forEach(m=>{s=s.split('@'+m.name).join('<span class="at-tag">@'+m.name+'</span>');});
-  return s;
-}
-/* @ 面板：输入 @ 后按成员名过滤，点选后替换 @查询词 */
-let mentionCtx=null;
-function onMentionInput(){
-  if(!isGroupChat()){hideMention();return;}
-  const inp=$('#msgInput'),v=inp.value,pos=inp.selectionStart;
-  const before=v.slice(0,pos),at=before.lastIndexOf('@');
-  if(at<0){hideMention();return;}
-  const seg=before.slice(at+1);
-  if(/\s/.test(seg)){hideMention();return;}
-  mentionCtx={start:at};renderMention(seg);
-}
-function renderMention(q){
-  const pop=$('#mentionPop');
-  const list=currentPerson.members.filter(m=>!q||m.name.indexOf(q)>=0);
-  if(!list.length){pop.innerHTML='<div class="mention-empty">没有匹配的成员</div>';pop.classList.add('show');return;}
-  pop.innerHTML='<div class="mention-tip">@ 成员 · 选中后仅 TA 回答</div>'+list.map(m=>
-    `<div class="mention-item" data-action="pickMention" data-name="${m.name}">
-       <div class="avatar" style="background:${m.g}">${m.emoji}</div><div class="mi-name">${m.name}</div></div>`).join('');
-  pop.classList.add('show');
-}
-function hideMention(){$('#mentionPop').classList.remove('show');mentionCtx=null;}
-function pickMention(name){
-  if(!mentionCtx)return;
-  const inp=$('#msgInput'),start=mentionCtx.start,pos=inp.selectionStart,v=inp.value;
-  inp.value=v.slice(0,start)+'@'+name+' '+v.slice(pos);
-  const np=start+name.length+2;
-  hideMention();inp.focus();inp.setSelectionRange(np,np);
-}
-$('#msgInput').addEventListener('keydown',e=>{if(e.key==='Enter')sendMsg();});
-$('#msgInput').addEventListener('input',onMentionInput);
 
-/* ------------------ 自定义 API 格式与模型 ------------------ */
-let apiFormat='openai';
-// reasoning: 是否支持推理强度调节; context: 上下文长度上限(K)
-const PRESET_MODELS={
-  openai:[
-    {id:'gpt-4o',desc:'全能多模态 · 推荐',reasoning:false,context:128},
-    {id:'gpt-4o-mini',desc:'轻量快速',reasoning:false,context:128},
-    {id:'gpt-4.1',desc:'长上下文推理',reasoning:true,context:1024},
-    {id:'o3-mini',desc:'深度推理',reasoning:true,context:200},
-    {id:'deepseek-chat',desc:'第三方兼容端点示例',reasoning:false,context:64}
-  ],
-  claude:[
-    {id:'claude-3-7-sonnet-20250219',desc:'均衡智能 · 推荐',reasoning:true,context:200},
-    {id:'claude-opus-4-20250514',desc:'深度推理',reasoning:true,context:200},
-    {id:'claude-3-5-haiku-20241022',desc:'轻量快速',reasoning:false,context:200},
-    {id:'claude-3-5-sonnet-20241022',desc:'稳定可靠',reasoning:false,context:200}
-  ]
-};
-// 当前生效的模型与推理/上下文配置
-let currentModel=null;
-const modelCfg={reasoning:'medium',context:null};
-// 根据模型 ID 推断能力（用于真实拉取的模型）
-function inferModel(id){
-  const r=/o[134]|reason|think|opus|r1|reasoning/i.test(id);
-  let ctx=128;
-  if(/200k|claude/i.test(id))ctx=200;
-  else if(/gpt-4\.1|1m|long/i.test(id))ctx=1024;
-  else if(/mini|haiku|flash|8k/i.test(id))ctx=64;
-  return {id,desc:'',reasoning:r,context:ctx};
-}
-function setApiFormat(fmt){
-  apiFormat=fmt;
-  document.querySelectorAll('[data-action="apiFmt"]').forEach(b=>b.classList.toggle('on',b.dataset.fmt===fmt));
-  $('#apiBase').placeholder=fmt==='openai'?'https://api.example.com/v1':'https://api.anthropic.com';
-  $('#apiKey').placeholder=fmt==='claude'?'sk-ant-...':'sk-...';
-  $('#modelBox').classList.remove('show');$('#modelList').innerHTML='';
-  $('#modelOpts').classList.remove('show');currentModel=null;updateChatConfig();
-}
-let availableModels=[];
-function renderModelList(models){
-  availableModels=models;
-  const box=$('#modelList');box.innerHTML='';
-  models.forEach((m,i)=>box.appendChild(el(`<div class="model-item ${i===0?'on':''}" data-action="selectModel" data-idx="${i}">
-    <div class="radio"></div>
-    <div class="model-meta"><div class="model-id">${m.id}</div><div class="model-desc">${m.desc||''}</div></div></div>`)));
-  $('#modelCount').textContent=models.length+' 个模型';
-  $('#modelBox').classList.add('show');
-  onSelectModel(models[0]);
-}
-/* 选中模型：按能力显示/隐藏推理强度与上下文长度选项 */
-function onSelectModel(m){
-  if(!m)return;
-  currentModel=m;
-  const opts=$('#modelOpts');opts.classList.add('show');
-  const rg=$('#reasoningGroup'),cg=$('#contextGroup');
-  rg.hidden=!m.reasoning;
-  cg.hidden=!m.context;
-  if(m.reasoning){
-    document.querySelectorAll('[data-action="setReasoning"]').forEach(b=>b.classList.toggle('on',b.dataset.level===modelCfg.reasoning));
+/* 输入联动 */
+document.addEventListener('input', e => {
+  const f = e.target;
+  if (f.matches && f.matches('#screen-character-detail [data-field][data-max]')) updateCounter(f.dataset.field);
+  if (f.id === 'searchPerson') renderHome();
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const t = e.target;
+  if (t.matches && t.matches('#screen-character-detail [data-tag-input]')) {
+    e.preventDefault(); wbAddTag(t.dataset.tagInput); return;
   }
-  if(m.context){
-    modelCfg.context=Math.min(modelCfg.context||m.context,m.context);
-    const levels=[8,32,128,200,1024].filter(k=>k<=m.context);
-    if(!levels.includes(m.context))levels.push(m.context);
-    const seg=$('#contextSeg');seg.innerHTML='';
-    levels.forEach(k=>seg.appendChild(el(`<button data-action="setContext" data-k="${k}" class="${k===modelCfg.context?'on':''}">${k>=1024?'1M':k+'K'}</button>`)));
+  if (t.id === 'msgInput') { e.preventDefault(); sendMsg(); }
+});
+$('#msgInput').addEventListener('input', () => {
+  onMentionInput();
+  const inp = $('#msgInput');
+  inp.style.height = 'auto';
+});
+
+/* 配置即时保存 */
+[['#apiBase', 'base'], ['#apiKey', 'key']].forEach(([sel, key]) => {
+  $(sel).addEventListener('change', () => {
+    DB.cfg[key] = $(sel).value.trim(); DB.cfg.apiMode = 'custom'; saveCfg(); syncSettingsUI();
+  });
+  $(sel).addEventListener('blur', () => {
+    DB.cfg[key] = $(sel).value.trim(); DB.cfg.apiMode = 'custom'; saveCfg();
+  });
+});
+$('#modelInput').addEventListener('change', () => {
+  const id = $('#modelInput').value.trim();
+  if (!id) { DB.cfg.model = null; saveCfg(); updateChatConfig(); return; }
+  DB.cfg.model = inferModel(id); saveCfg(); updateChatConfig();
+  toast('模型已设为 ' + id);
+});
+
+/* 首图上传 */
+(function initFirstImg() {
+  const inp = $('#wbFirstImgInput');
+  if (!inp) return;
+  inp.addEventListener('change', async () => {
+    const f = inp.files && inp.files[0]; inp.value = '';
+    if (!f || !currentPerson) return;
+    try {
+      const data = await readImage(f, 720);
+      currentPerson.story.firstImg = data;
+      setImgBox('firstImg', data);
+      saveRoster(); toast('首图已保存');
+    } catch (e) { toast('图片读取失败'); }
+  });
+})();
+
+/* 初始化 */
+(function init() {
+  const phone = $('#phone');
+  if (phone && !$('#topFade')) {
+    const fade = document.createElement('div');
+    fade.className = 'top-fade'; fade.id = 'topFade';
+    phone.appendChild(fade);
   }
+  if ($('#screen-chat')) {
+    const bar = $('#screen-chat .attach-bar');
+    if (bar && bar.parentNode) bar.parentNode.insertBefore(QUICK_ROW, bar);
+    QUICK_ROW.style.display = 'none';
+  }
+  renderTemplates();
+  renderHome();
+  renderMemList();
+  syncSettingsUI();
+  bindUpload('#fileInput', 'file');
+  bindUpload('#photoInput', 'photo');
+  $('#roundVal').textContent = DB.cfg.memRounds || 10;
+  $('#eventToggle').classList.toggle('on', DB.cfg.eventAuto !== false);
   updateChatConfig();
-}
-function updateChatConfig(){
-  const box=$('#chatConfig');if(!box)return;
-  if(!currentModel){box.innerHTML='<span class="cfg-tag gray">官方模型</span>';return;}
-  const r=currentModel.reasoning?({low:'思考·低',medium:'思考·中',high:'思考·高'}[modelCfg.reasoning]):'';
-  const c=currentModel.context?(modelCfg.context+'K 上下文'):'';
-  box.innerHTML=`<span class="cfg-tag">${currentModel.id}</span>${r?`<span class="cfg-tag">${r}</span>`:''}${c?`<span class="cfg-tag gray">${c}</span>`:''}`;
-}
-async function pullModels(){
-  const btn=$('#pullBtn'),base=$('#apiBase').value.trim(),key=$('#apiKey').value.trim();
-  btn.classList.add('loading');btn.querySelector('span').textContent='拉取中…';
-  let models=[];
-  if(base){
-    const url=base.replace(/\/+$/,'')+(apiFormat==='openai'?'/models':'/v1/models');
-    try{
-      const r=await fetch(url,{headers:{'Authorization':'Bearer '+key,'anthropic-version':'2023-06-01'}});
-      const j=await r.json();
-      if(Array.isArray(j.data)) models=j.data.map(m=>inferModel(m.id));
-    }catch(e){/* 网络不可达时回退到预设模型 */}
-  }
-  if(!models.length){models=PRESET_MODELS[apiFormat];toast('网络不可达，已载入示例模型');}
-  else toast('已拉取 '+models.length+' 个可用模型');
-  renderModelList(models);
-  btn.classList.remove('loading');btn.querySelector('span').textContent='重新拉取';
-}
-
-let toastTimer;
-function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),1600);}
-
-bindUpload('#fileInput','file');bindUpload('#photoInput','photo');
-render();
+  render();
+  const qr = $('#quickRow'); if (qr) qr.style.display = 'none';
+})();
 </script>
 </body>
 </html>

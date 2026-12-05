@@ -68,7 +68,9 @@ object Prompt {
         worlds: List<World>,
         memories: List<MemoryNode>,
         isGroup: Boolean,
-        memberNames: List<String> = emptyList()
+        memberNames: List<String> = emptyList(),
+        appearance: String = "",
+        looks: Map<String, String> = emptyMap()
     ): String = buildString {
         appendLine("你正在参与一场沉浸式中文角色扮演。不得跳出角色，不得提及自己是 AI、模型或程序，不得解释设定。")
         if (isGroup) {
@@ -82,11 +84,18 @@ object Prompt {
 
         appendLine("【角色设定】")
         appendLine("姓名：$name")
+        if (appearance.isNotBlank()) appendLine("外貌：$appearance")
         if (persona.isNotBlank()) appendLine("性格：$persona")
         if (scenario.isNotBlank()) appendLine("场景：$scenario")
         if (example.isNotBlank()) appendLine("对话示例：\n$example")
         if (greeting.isNotBlank()) appendLine("开场白：\n$greeting")
         appendLine()
+
+        if (isGroup && looks.isNotEmpty()) {
+            appendLine("【各人外貌】（写谁就让谁的样子对上，不要串）")
+            looks.forEach { (who, look) -> appendLine("- $who：$look") }
+            appendLine()
+        }
 
         appendLine("【当前状态值】（0-100，数值决定她的态度与身体距离，必须严格体现）")
         appendLine("[m] 心情 ${state.m} —— ${StateText.moodLabel(state.m)}")
@@ -119,8 +128,14 @@ object Prompt {
         appendLine("2. 回复 2-5 句，不要长篇独白，不要替玩家行动或决定。")
         appendLine("3. m 低时冷淡、句子变短；d 高时会主动靠近、追问；de 高时允许更近的身体距离；shame 高时口是心非、被戳穿会恼。")
         appendLine("4. 玩家的言行必须先被「感受」，再被回应；被冒犯时不要立刻原谅。")
+        var rule = 4
+        if (appearance.isNotBlank()) {
+            rule++
+            appendLine("$rule. 描写可以落在具体的身体细节上——发梢、指尖、衣料、鞋跟的声音，但不要整段复述外貌设定。")
+        }
         if (isGroup) {
-            appendLine("5. 多人场景：只让本次应当回应的人说话（通常 1-2 人），每行以「角色名：」开头，例如「沈夜：……」。不要替玩家说话。")
+            rule++
+            appendLine("$rule. 多人场景：只让本次应当回应的人说话（通常 1-2 人），每行以「角色名：」开头，例如「沈夜：……」。不要替玩家说话。")
         }
         appendLine()
 

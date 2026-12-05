@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,9 +46,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -57,7 +67,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ChatMessage
@@ -71,6 +84,7 @@ import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
+import java.io.File
 
 @Composable
 fun ChatScreen(
@@ -84,6 +98,7 @@ fun ChatScreen(
     val character = chat?.let { data.characters.find { c -> c.id == it.ownerId } }
     val group = chat?.let { data.groups.find { g -> g.id == it.ownerId } }
     var input by remember(chatId) { mutableStateOf("") }
+    var viewing by remember(chatId) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(chatId) {
@@ -92,13 +107,14 @@ fun ChatScreen(
     }
     BackHandler {
         vm.stopGenerating()
+        vm.stopImaging()
         onBack()
     }
 
     val messages = chat?.messages.orEmpty()
-    LaunchedEffect(messages.size, vm.streamingText) {
+    LaunchedEffect(messages.size, vm.streamingText, vm.imaging) {
         if (messages.isNotEmpty()) {
-            val extra = if (vm.generating) 1 else 0
+            val extra = if (vm.generating || vm.imaging) 1 else 0
             listState.scrollToItem((messages.size + extra - 1).coerceAtLeast(0))
         }
     }
@@ -132,7 +148,7 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.Bottom
             ) {
                 items(messages, key = { it.id }) { m ->
-                    MessageRow(vm, m, character, group)
+                    MessageRow(vm, m, character, group) { viewing = it }
                 }
                 if (vm.generating) {
                     item {
@@ -142,6 +158,9 @@ fun ChatScreen(
                             StreamingRow(vm, character, group)
                         }
                     }
+                }
+                if (vm.imaging) {
+                    item { DevelopingRow(character, group) }
                 }
                 item { Spacer(Modifier.height(6.dp)) }
             }
@@ -172,6 +191,7 @@ fun ChatScreen(
                 value = input,
                 onChange = { input = it },
                 generating = vm.generating,
+                imaging = vm.imaging,
                 onSend = {
                     val text = input.trim()
                     if (text.isNotEmpty()) {
@@ -179,8 +199,37 @@ fun ChatScreen(
                         vm.sendMessage(text)
                     }
                 },
-                onStop = { vm.stopGenerating() }
+                onStop = { vm.stopGenerating() },
+                onImage = { vm.generateImage() }
             )
+        }
+    }
+
+    val full = viewing
+    if (full != null) {
+        Dialog(
+            onDismissRequest = { viewing = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0xF2000000))
+                    .clickable { viewing = null },
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = File(full),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(10.dp)
+                )
+                Text(
+                    "轻点关闭",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp)
+                )
+            }
         }
     }
 }
@@ -246,10 +295,19 @@ private fun ChatHeader(
 }
 
 @Composable
-private fun MessageRow(vm: AppViewModel, m: ChatMessage, character: Character?, group: GroupChat?) {
+private fun MessageRow(
+    vm: AppViewModel,
+    m: ChatMessage,
+    character: Character?,
+    group: GroupChat?,
+    onOpenImage: (String) -> Unit
+) {
     val isUser = m.role == "user"
     Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-        if (isUser) {
+        if (!isUser && m.image != null) {
+            val speaker = m.speakerId?.let { vm.store.character(it) } ?: character
+            ImageBubble(speaker, m.speakerName, m.image, onOpenImage)
+        } else if (isUser) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Box(
                     Modifier
@@ -317,6 +375,92 @@ private fun MessageRow(vm: AppViewModel, m: ChatMessage, character: Character?, 
                         StateCardView(m.card)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImageBubble(speaker: Character?, name: String?, path: String, onOpen: (String) -> Unit) {
+    val shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp)
+    Row(Modifier.fillMaxWidth()) {
+        Avatar(
+            emoji = speaker?.emoji ?: "✦",
+            avatar = speaker?.avatar,
+            accent = speaker?.accent ?: 1,
+            size = 28,
+            modifier = Modifier.padding(top = 3.dp)
+        )
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "${name ?: speaker?.name ?: ""} · 画面",
+                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.GoldDeep, letterSpacing = 0.5.sp)
+            )
+            Spacer(Modifier.height(4.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth(0.88f)
+                    .heightIn(min = 90.dp, max = 460.dp)
+                    .clip(shape)
+                    .background(Color(0xFF141419))
+                    .border(1.dp, Ink.Line, shape)
+                    .clickable { onOpen(path) }
+            ) {
+                AsyncImage(
+                    model = File(path),
+                    contentDescription = null,
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(9.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text("点击看全图", style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextDim))
+                }
+            }
+        }
+    }
+}
+
+/** 出图没有 token 流，只能给一个会呼吸的占位，让等待有形状。 */
+@Composable
+private fun DevelopingRow(character: Character?, group: GroupChat?) {
+    val transition = rememberInfiniteTransition(label = "developing")
+    val glow by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse),
+        label = "glow"
+    )
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Avatar(character?.emoji ?: "✦", character?.avatar, character?.accent ?: 1, 28, Modifier.padding(top = 3.dp))
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (group != null) "正在显影…" else "${character?.name ?: "她"}正在显影…",
+                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.GoldDeep)
+            )
+            Spacer(Modifier.height(5.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth(0.55f)
+                    .height(120.dp)
+                    .clip(RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Ink.SurfaceHi, Ink.SurfaceMax.copy(alpha = glow), Ink.SurfaceHi)
+                        )
+                    )
+                    .border(1.dp, Ink.LineSoft, RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("◌", style = TextStyle(fontSize = 20.sp, color = Ink.Gold.copy(alpha = glow)))
             }
         }
     }
@@ -434,8 +578,10 @@ private fun InputBar(
     value: String,
     onChange: (String) -> Unit,
     generating: Boolean,
+    imaging: Boolean,
     onSend: () -> Unit,
-    onStop: () -> Unit
+    onStop: () -> Unit,
+    onImage: () -> Unit
 ) {
     Column(
         Modifier
@@ -449,6 +595,29 @@ private fun InputBar(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.Bottom
         ) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (imaging) Ink.SurfaceMax else Ink.SurfaceHi)
+                    .border(1.dp, if (imaging) Ink.Gold.copy(alpha = 0.4f) else Ink.Line, CircleShape)
+                    .clickable(enabled = !imaging && !generating) { onImage() },
+                contentAlignment = Alignment.Center
+            ) {
+                if (imaging) {
+                    val t = rememberInfiniteTransition(label = "camera")
+                    val a by t.animateFloat(
+                        initialValue = 0.3f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+                        label = "cameraAlpha"
+                    )
+                    CameraGlyph(Ink.Gold.copy(alpha = a))
+                } else {
+                    CameraGlyph(if (generating) Ink.TextFaint else Ink.TextDim)
+                }
+            }
+            Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
                     .weight(1f)
@@ -535,5 +704,31 @@ private fun formatMessage(text: String): AnnotatedString = buildAnnotatedString 
         }
         append(ch)
         i++
+    }
+}
+
+/** 手绘的「画面」图标：山与光点，比相机更像「出一张图」，也不依赖图标库。 */
+@Composable
+private fun CameraGlyph(tint: Color, size: Int = 17) {
+    Canvas(Modifier.size(size.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.06f, h * 0.10f),
+            size = Size(w * 0.88f, h * 0.80f),
+            cornerRadius = CornerRadius(w * 0.20f, w * 0.20f),
+            style = stroke
+        )
+        drawCircle(color = tint, radius = w * 0.055f, center = Offset(w * 0.32f, h * 0.34f))
+        val hill = Path().apply {
+            moveTo(w * 0.14f, h * 0.76f)
+            lineTo(w * 0.40f, h * 0.50f)
+            lineTo(w * 0.60f, h * 0.70f)
+            lineTo(w * 0.73f, h * 0.57f)
+            lineTo(w * 0.86f, h * 0.74f)
+        }
+        drawPath(hill, color = tint, style = stroke)
     }
 }

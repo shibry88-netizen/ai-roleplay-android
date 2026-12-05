@@ -19,6 +19,8 @@ data class Character(
     val emoji: String = "🌙",
     val tagline: String = "",
     val desc: String = "",
+    /** 外貌特征：发色瞳色、身高体型、常穿的衣服、身上能一眼认出的细节。对话与出图都读它。 */
+    val appearance: String = "",
     val persona: String = "",
     val scenario: String = "",
     val greeting: String = "",
@@ -81,7 +83,9 @@ data class ChatMessage(
     val speakerName: String? = null,
     val card: StateCard? = null,
     val ts: Long = 0L,
-    val failed: Boolean = false
+    val failed: Boolean = false,
+    /** 本地图片路径。非空时这条消息按画面气泡渲染，不参与对话历史。 */
+    val image: String? = null
 )
 
 @Serializable
@@ -126,6 +130,26 @@ data class ApiConfig(
     val stream: Boolean = true,
     /** auto | minimal | low | medium | high；auto 表示不显式发送 */
     val reasoningEffort: String = "auto"
+)
+
+/**
+ * 生图模型配置。与对话模型分开保存，因为多数网关这两件事用的是不同模型，
+ * 甚至不同地址。默认沿用对话模型的地址与密钥，改一个开关就能独立填。
+ */
+@Serializable
+data class ImageConfig(
+    val reuseChatApi: Boolean = true,
+    val base: String = "https://api.openai.com/v1",
+    val key: String = "",
+    val model: String = "gpt-image-1",
+    /** WxH，留空按模型默认 */
+    val size: String = "1024x1536",
+    /** auto | low | medium | high，最终按模型翻译成它认识的取值 */
+    val quality: String = "high",
+    /** 画面风格 key，见 ImagePrompt.styles */
+    val style: String = "cinematic",
+    /** 每次出图固定拼在提示词后面的话，例如「同一张脸，同一套衣服」 */
+    val suffix: String = ""
 )
 
 /**

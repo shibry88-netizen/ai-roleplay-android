@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -52,8 +54,10 @@ import kotlinx.coroutines.launch
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.ApiConfig
 import com.airoleplay.app.data.CtxSource
+import com.airoleplay.app.data.ImageConfig
 import com.airoleplay.app.data.ModelCatalog
 import com.airoleplay.app.data.ModelOption
+import com.airoleplay.app.domain.ImagePrompt
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.JingField
@@ -66,12 +70,15 @@ import com.airoleplay.app.ui.theme.Ink
 
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
+    var tab by remember { mutableStateOf(0) }
     var cfg by remember { mutableStateOf(vm.store.config.value) }
+    var imageCfg by remember { mutableStateOf(vm.store.imageConfig.value) }
     var models by remember { mutableStateOf(vm.modelCache) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var modelsExpanded by remember { mutableStateOf(false) }
     var modelQuery by remember { mutableStateOf("") }
+    var promptOpen by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -86,6 +93,11 @@ fun SettingsScreen(vm: AppViewModel) {
         vm.saveConfig(new)
     }
 
+    fun updateImage(new: ImageConfig) {
+        imageCfg = new
+        vm.saveImageConfig(new)
+    }
+
     Backdrop {
         LazyColumn(
             Modifier.fillMaxSize().statusBarsPadding(),
@@ -96,311 +108,483 @@ fun SettingsScreen(vm: AppViewModel) {
                 Text("设置", style = TextStyle(fontFamily = Display, fontSize = 38.sp, color = Ink.Text))
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "模型、记忆与状态引擎",
+                    "对话、出图与状态引擎",
                     style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint)
                 )
-                Spacer(Modifier.height(22.dp))
-                SectionTitle("模型接入", "密钥只存在这台手机的应用私有目录")
-                Spacer(Modifier.height(12.dp))
-            }
-
-            item {
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Pill("OpenAI 格式", cfg.format == "openai", { update(cfg.copy(format = "openai")) })
-                            Pill("Claude 格式", cfg.format == "claude", { update(cfg.copy(format = "claude")) })
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        JingField(
-                            "API 地址",
-                            cfg.base,
-                            { update(cfg.copy(base = it)) },
-                            placeholder = if (cfg.format == "claude") "https://api.anthropic.com" else "https://api.openai.com/v1",
-                            singleLine = true,
-                            keyboardType = KeyboardType.Uri
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        JingField(
-                            "API Key",
-                            cfg.key,
-                            { update(cfg.copy(key = it.trim())) },
-                            placeholder = "sk-...",
-                            singleLine = true,
-                            keyboardType = KeyboardType.Password
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        JingField(
-                            "模型",
-                            cfg.model,
-                            { update(cfg.copy(model = it.trim())) },
-                            placeholder = "gpt-4o-mini / claude-sonnet-4-5",
-                            singleLine = true
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        ModelProbe(vm.modelMetaFor(cfg.model))
-                        Spacer(Modifier.height(14.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (loading) Ink.SurfaceMax else Ink.SurfaceHi)
-                                    .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
-                                    .clickable(enabled = !loading) {
-                                        loading = true
-                                        error = null
-                                        vm.fetchModels { result ->
-                                            loading = false
-                                            result.onSuccess {
-                                                models = it
-                                                modelQuery = ""
-                                                modelsExpanded = true
-                                            }
-                                            result.onFailure { error = it.message ?: "拉取失败" }
-                                        }
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 9.dp)
-                            ) {
-                                Text(
-                                    if (loading) "拉取中…" else "拉取可用模型",
-                                    style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                if (vm.modelProbeStat.isNotBlank()) vm.modelProbeStat else "读取接口的能力字段",
-                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
-                            )
-                        }
-                        error?.let {
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                it,
-                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose, lineHeight = 17.sp)
-                            )
-                        }
-                        if (models.isNotEmpty()) {
-                            Spacer(Modifier.height(16.dp))
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
-                            Spacer(Modifier.height(12.dp))
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { modelsExpanded = !modelsExpanded }
-                                    .padding(vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "模型库",
-                                    style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
-                                )
-                                Spacer(Modifier.width(7.dp))
-                                Text(
-                                    "${models.size}",
-                                    style = TextStyle(fontFamily = Display, fontSize = 14.sp, color = Ink.Gold)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    "个",
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
-                                )
-                                Spacer(Modifier.weight(1f))
-                                Text(
-                                    if (modelsExpanded) "收起" else "展开全部",
-                                    style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Gold)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Chevron(up = modelsExpanded)
-                            }
-                        }
+                Spacer(Modifier.height(20.dp))
+                TabSwitch(tab) {
+                    if (tab != it) {
+                        tab = it
+                        scope.launch { listState.scrollToItem(0) }
                     }
                 }
+                Spacer(Modifier.height(22.dp))
             }
 
-            if (modelsExpanded && models.isNotEmpty()) {
-                item(key = "model-search") {
-                    Spacer(Modifier.height(10.dp))
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Ink.SurfaceHi)
-                            .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "／",
-                                style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint)
+            if (tab == 0) {
+                item {
+                    SectionTitle("对话模型", "密钥只存在这台手机的应用私有目录")
+                    Spacer(Modifier.height(12.dp))
+                }
+
+                item {
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Pill("OpenAI 格式", cfg.format == "openai", { update(cfg.copy(format = "openai")) })
+                                Pill("Claude 格式", cfg.format == "claude", { update(cfg.copy(format = "claude")) })
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            JingField(
+                                "API 地址",
+                                cfg.base,
+                                { update(cfg.copy(base = it)) },
+                                placeholder = if (cfg.format == "claude") "https://api.anthropic.com" else "https://api.openai.com/v1",
+                                singleLine = true,
+                                keyboardType = KeyboardType.Uri
                             )
-                            Spacer(Modifier.width(9.dp))
-                            Box(Modifier.weight(1f)) {
-                                if (modelQuery.isEmpty()) {
+                            Spacer(Modifier.height(14.dp))
+                            JingField(
+                                "API Key",
+                                cfg.key,
+                                { update(cfg.copy(key = it.trim())) },
+                                placeholder = "sk-...",
+                                singleLine = true,
+                                keyboardType = KeyboardType.Password
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            JingField(
+                                "模型",
+                                cfg.model,
+                                { update(cfg.copy(model = it.trim())) },
+                                placeholder = "gpt-4o-mini / claude-sonnet-4-5",
+                                singleLine = true
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            ModelProbe(vm.modelMetaFor(cfg.model))
+                            Spacer(Modifier.height(14.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (loading) Ink.SurfaceMax else Ink.SurfaceHi)
+                                        .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
+                                        .clickable(enabled = !loading) {
+                                            loading = true
+                                            error = null
+                                            vm.fetchModels { result ->
+                                                loading = false
+                                                result.onSuccess {
+                                                    models = it
+                                                    modelQuery = ""
+                                                    modelsExpanded = true
+                                                }
+                                                result.onFailure { error = it.message ?: "拉取失败" }
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                                ) {
                                     Text(
-                                        "搜索模型名，如 claude / 4o / deepseek",
-                                        style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextFaint)
+                                        if (loading) "拉取中…" else "拉取可用模型",
+                                        style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
                                     )
                                 }
-                                BasicTextField(
-                                    value = modelQuery,
-                                    onValueChange = { modelQuery = it },
-                                    textStyle = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text),
-                                    cursorBrush = SolidColor(Ink.Gold),
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                                    modifier = Modifier.fillMaxWidth()
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    if (vm.modelProbeStat.isNotBlank()) vm.modelProbeStat else "读取接口的能力字段",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
                                 )
                             }
-                            if (modelQuery.isNotEmpty()) {
-                                Spacer(Modifier.width(6.dp))
+                            error?.let {
+                                Spacer(Modifier.height(10.dp))
                                 Text(
-                                    "清除",
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { modelQuery = "" }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    it,
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose, lineHeight = 17.sp)
                                 )
+                            }
+                            if (models.isNotEmpty()) {
+                                Spacer(Modifier.height(16.dp))
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { modelsExpanded = !modelsExpanded }
+                                        .padding(vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "模型库",
+                                        style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
+                                    )
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        "${models.size}",
+                                        style = TextStyle(fontFamily = Display, fontSize = 14.sp, color = Ink.Gold)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        "个",
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        if (modelsExpanded) "收起" else "展开全部",
+                                        style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Gold)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Chevron(up = modelsExpanded)
+                                }
                             }
                         }
                     }
-                    if (modelQuery.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "匹配 ${shown.size} / ${models.size}",
-                            style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "长度来自接口字段或公开模型库；带 ≈ 的是按名字推测，仅供参考",
-                        style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint, lineHeight = 14.sp)
-                    )
-                    Spacer(Modifier.height(8.dp))
                 }
 
-                if (shown.isEmpty()) {
-                    item(key = "model-empty") {
+                if (modelsExpanded && models.isNotEmpty()) {
+                    item(key = "model-search") {
+                        Spacer(Modifier.height(10.dp))
                         Box(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Ink.Surface)
-                                .padding(vertical = 22.dp),
-                            contentAlignment = Alignment.Center
+                                .background(Ink.SurfaceHi)
+                                .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
                         ) {
-                            Text(
-                                "没有匹配的模型，换个关键词或直接手填",
-                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
-                            )
-                        }
-                    }
-                } else {
-                    itemsIndexed(shown, key = { _, m -> m.id }) { index, m ->
-                        ModelRow(
-                            model = m,
-                            selected = m.id == cfg.model,
-                            first = index == 0,
-                            last = index == shown.lastIndex,
-                            onClick = {
-                                update(cfg.copy(model = m.id))
-                                modelsExpanded = false
-                                modelQuery = ""
-                                scope.launch { listState.scrollToItem(1) }
-                            }
-                        )
-                    }
-                }
-            }
-
-            item { Spacer(Modifier.height(26.dp)) }
-
-            item {
-                SectionTitle("生成", "留白越多，她越自由")
-                Spacer(Modifier.height(12.dp))
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("温度", style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "越高越发散，角色扮演建议 0.7 – 1.0",
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                    "／",
+                                    style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint)
                                 )
+                                Spacer(Modifier.width(9.dp))
+                                Box(Modifier.weight(1f)) {
+                                    if (modelQuery.isEmpty()) {
+                                        Text(
+                                            "搜索模型名，如 claude / 4o / deepseek",
+                                            style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextFaint)
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = modelQuery,
+                                        onValueChange = { modelQuery = it },
+                                        textStyle = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text),
+                                        cursorBrush = SolidColor(Ink.Gold),
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                if (modelQuery.isNotEmpty()) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "清除",
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { modelQuery = "" }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
+                        }
+                        if (modelQuery.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
                             Text(
-                                String.format("%.2f", cfg.temperature),
-                                style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Gold)
+                                "匹配 ${shown.size} / ${models.size}",
+                                style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
                             )
                         }
-                        Slider(
-                            value = cfg.temperature,
-                            onValueChange = { update(cfg.copy(temperature = (it * 100).toInt() / 100f)) },
-                            valueRange = 0f..1.5f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Ink.Gold,
-                                activeTrackColor = Ink.Gold,
-                                inactiveTrackColor = Ink.SurfaceMax
-                            )
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        EffortSelector(cfg, vm.modelMetaFor(cfg.model)) { update(cfg.copy(reasoningEffort = it)) }
-                        Spacer(Modifier.height(14.dp))
-                        StepperRow(
-                            "单次回复上限",
-                            "${cfg.maxTokens} tokens",
-                            onMinus = { update(cfg.copy(maxTokens = (cfg.maxTokens - 100).coerceIn(300, 2400))) },
-                            onPlus = { update(cfg.copy(maxTokens = (cfg.maxTokens + 100).coerceIn(300, 2400))) }
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        StepperRow(
-                            "记忆间隔",
-                            "每 ${cfg.memoryRounds} 轮",
-                            onMinus = { update(cfg.copy(memoryRounds = (cfg.memoryRounds - 1).coerceIn(2, 20))) },
-                            onPlus = { update(cfg.copy(memoryRounds = (cfg.memoryRounds + 1).coerceIn(2, 20))) }
-                        )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "每隔这么多轮，自动把对话压缩成一条记忆，注入之后的 prompt。",
-                            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                            "长度来自接口字段或公开模型库；带 ≈ 的是按名字推测，仅供参考",
+                            style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint, lineHeight = 14.sp)
                         )
+                        Spacer(Modifier.height(8.dp))
                     }
-                }
-                Spacer(Modifier.height(26.dp))
-            }
 
-            item {
-                SectionTitle("状态引擎", "她为什么会变")
-                Spacer(Modifier.height(12.dp))
-                GlassCard(Modifier.fillMaxWidth(), color = Color(0xFF101015)) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(
-                            "每次回复，模型先输出一个状态块：",
-                            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Ink.Bg)
-                                .border(1.dp, Ink.LineSoft, RoundedCornerShape(12.dp))
-                                .padding(12.dp)
-                        ) {
-                            Text(
-                                "<state>{\"m\":4,\"d\":3,\"de\":1,\"shame\":1,\"reason\":\"你表达了关心\"}</state>",
-                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.GoldDeep, lineHeight = 17.sp)
+                    if (shown.isEmpty()) {
+                        item(key = "model-empty") {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Ink.Surface)
+                                    .padding(vertical = 22.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "没有匹配的模型，换个关键词或直接手填",
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
+                                )
+                            }
+                        }
+                    } else {
+                        itemsIndexed(shown, key = { _, m -> m.id }) { index, m ->
+                            ModelRow(
+                                model = m,
+                                selected = m.id == cfg.model,
+                                first = index == 0,
+                                last = index == shown.lastIndex,
+                                onClick = {
+                                    update(cfg.copy(model = m.id))
+                                    modelsExpanded = false
+                                    modelQuery = ""
+                                    scope.launch { listState.scrollToItem(1) }
+                                }
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            "[m] 心情 · [d] 依赖度 · [de] 开发度 · [shame] 羞耻度。四项是本轮增量（-8 ~ 8），应用后写回角色；下一轮 prompt 会带上新值，并要求表演匹配。模型没给状态块时，用语义规则兜底。",
-                            style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint, lineHeight = 18.sp)
-                        )
                     }
                 }
-                Spacer(Modifier.height(26.dp))
+
+                item { Spacer(Modifier.height(26.dp)) }
+
+                item {
+                    SectionTitle("生成", "留白越多，她越自由")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("温度", style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+                                    Text(
+                                        "越高越发散，角色扮演建议 0.7 – 1.0",
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                    )
+                                }
+                                Text(
+                                    String.format("%.2f", cfg.temperature),
+                                    style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Gold)
+                                )
+                            }
+                            Slider(
+                                value = cfg.temperature,
+                                onValueChange = { update(cfg.copy(temperature = (it * 100).toInt() / 100f)) },
+                                valueRange = 0f..1.5f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Ink.Gold,
+                                    activeTrackColor = Ink.Gold,
+                                    inactiveTrackColor = Ink.SurfaceMax
+                                )
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            EffortSelector(cfg, vm.modelMetaFor(cfg.model)) { update(cfg.copy(reasoningEffort = it)) }
+                            Spacer(Modifier.height(14.dp))
+                            StepperRow(
+                                "单次回复上限",
+                                "${cfg.maxTokens} tokens",
+                                onMinus = { update(cfg.copy(maxTokens = (cfg.maxTokens - 100).coerceIn(300, 2400))) },
+                                onPlus = { update(cfg.copy(maxTokens = (cfg.maxTokens + 100).coerceIn(300, 2400))) }
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            StepperRow(
+                                "记忆间隔",
+                                "每 ${cfg.memoryRounds} 轮",
+                                onMinus = { update(cfg.copy(memoryRounds = (cfg.memoryRounds - 1).coerceIn(2, 20))) },
+                                onPlus = { update(cfg.copy(memoryRounds = (cfg.memoryRounds + 1).coerceIn(2, 20))) }
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "每隔这么多轮，自动把对话压缩成一条记忆，注入之后的 prompt。",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(26.dp))
+                }
+
+                item {
+                    SectionTitle("状态引擎", "她为什么会变")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth(), color = Color(0xFF101015)) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(
+                                "每次回复，模型先输出一个状态块：",
+                                style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Ink.Bg)
+                                    .border(1.dp, Ink.LineSoft, RoundedCornerShape(12.dp))
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    "<state>{\"m\":4,\"d\":3,\"de\":1,\"shame\":1,\"reason\":\"你表达了关心\"}</state>",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.GoldDeep, lineHeight = 17.sp)
+                                )
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "[m] 心情 · [d] 依赖度 · [de] 开发度 · [shame] 羞耻度。四项是本轮增量（-8 ~ 8），应用后写回角色；下一轮 prompt 会带上新值，并要求表演匹配。模型没给状态块时，用语义规则兜底。",
+                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint, lineHeight = 18.sp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(26.dp))
+                }
+            } else {
+                item {
+                    SectionTitle("接口与模型", "用她的外貌和当下这段剧情出画面")
+                    Spacer(Modifier.height(12.dp))
+                }
+
+                item {
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            ToggleRow(
+                                label = "沿用对话模型的地址与密钥",
+                                desc = if (imageCfg.reuseChatApi) "同一个网关同时提供对话与出图，最省事" else "分别填：常见于对话走官方、出图走中转",
+                                checked = imageCfg.reuseChatApi
+                            ) { updateImage(imageCfg.copy(reuseChatApi = it)) }
+
+                            if (!imageCfg.reuseChatApi) {
+                                Spacer(Modifier.height(16.dp))
+                                JingField(
+                                    "生图 API 地址",
+                                    imageCfg.base,
+                                    { updateImage(imageCfg.copy(base = it)) },
+                                    placeholder = "https://api.openai.com/v1",
+                                    singleLine = true,
+                                    keyboardType = KeyboardType.Uri
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                JingField(
+                                    "生图 API Key",
+                                    imageCfg.key,
+                                    { updateImage(imageCfg.copy(key = it.trim())) },
+                                    placeholder = "留空则沿用对话模型的密钥",
+                                    singleLine = true,
+                                    keyboardType = KeyboardType.Password
+                                )
+                            }
+
+                            Spacer(Modifier.height(16.dp))
+                            JingField(
+                                "生图模型",
+                                imageCfg.model,
+                                { updateImage(imageCfg.copy(model = it.trim())) },
+                                placeholder = "gpt-image-1 / dall-e-3 / flux-1.1-pro",
+                                singleLine = true
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            // 模型名较长，分两行摆，比横向滚动更省事，也不会出现半个芯片被切掉
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                IMAGE_MODELS.chunked(3).forEach { row ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        row.forEach { m ->
+                                            MiniChip(m, imageCfg.model == m) { updateImage(imageCfg.copy(model = m)) }
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
+
+                            Text("画幅", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                            Spacer(Modifier.height(7.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(SIZES) { (value, label) ->
+                                    MiniChip(label, imageCfg.size == value) { updateImage(imageCfg.copy(size = value)) }
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
+
+                            Text("精细度", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                            Spacer(Modifier.height(7.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(QUALITIES) { (value, label) ->
+                                    MiniChip(label, imageCfg.quality == value) { updateImage(imageCfg.copy(quality = value)) }
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
+
+                            Text("画面风格", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                            Spacer(Modifier.height(7.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(ImagePrompt.styles) { s ->
+                                    MiniChip(s.label, imageCfg.style == s.key) { updateImage(imageCfg.copy(style = s.key)) }
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
+
+                            JingField(
+                                "补充要求",
+                                imageCfg.suffix,
+                                { updateImage(imageCfg.copy(suffix = it)) },
+                                placeholder = "每次出图都会带上，例如「同一张脸、同一套衣服，不要换发型」",
+                                minHeight = 70,
+                                hint = "可选，拼在提示词末尾"
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(26.dp))
+                }
+
+                item {
+                    SectionTitle("提示词怎么拼", "外貌在最前面，因为它最容易被画错")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth(), color = Color(0xFF101015)) {
+                        Column(Modifier.padding(16.dp)) {
+                            PromptStep("01", "风格", "电影感 / 写实 / 动画 / 水墨 / 胶片")
+                            PromptStep("02", "外貌特征", "角色编辑里的「外貌特征」原样带入；没填就用角色描述")
+                            PromptStep("03", "场景", "状态卡里的当前场景，其次角色设定里的场景")
+                            PromptStep("04", "表情与距离", "由 [m] [d] [de] [shame] 翻译成表情、姿势、站得多近")
+                            PromptStep("05", "剧情气氛", "最近两轮对话，只影响氛围，明确禁止把文字画进画面")
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "末尾固定加 no text / no watermark，避免模型在画面里写字。",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { promptOpen = !promptOpen }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "查看上一次实际发出的提示词",
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold)
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Chevron(up = promptOpen)
+                            }
+                            if (promptOpen) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    vm.lastImagePrompt.ifBlank { "还没有出过图。到聊天页点输入框左侧的 ◈ 试一张。" },
+                                    style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint, lineHeight = 15.sp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(26.dp))
+                }
+
+                item {
+                    SectionTitle("出图入口")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(
+                                "在聊天页，点输入框左边的 ◈ 按钮。\n它不会打断对话，出好的画面直接落进消息流，点开可以全屏看。",
+                                style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim, lineHeight = 19.sp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "画面不会写进对话历史——模型下一轮不需要「看」它，否则会开始描写图片。",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(26.dp))
+                }
             }
 
             item {
@@ -408,9 +592,10 @@ fun SettingsScreen(vm: AppViewModel) {
                 Spacer(Modifier.height(12.dp))
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        AboutRow("版本", "境 3.0.4 · 原生 Kotlin")
+                        AboutRow("版本", "境 3.1.0 · 原生 Kotlin")
                         AboutRow("对话数据", "仅保存在本机，不上传")
                         AboutRow("密钥", "应用私有存储，不做云端同步")
+                        AboutRow("生成的画面", "保存在应用目录，随聊天记录一起删除")
                         AboutRow("离线", "无网络时可浏览角色，不能生成")
                     }
                 }
@@ -421,6 +606,136 @@ fun SettingsScreen(vm: AppViewModel) {
                 )
                 Spacer(Modifier.height(34.dp))
             }
+        }
+    }
+}
+
+private val IMAGE_MODELS = listOf("gpt-image-1", "dall-e-3", "flux-1.1-pro", "seedream-3.0", "kolors-2.0")
+
+private val SIZES = listOf(
+    "1024x1536" to "竖 1024×1536",
+    "1024x1024" to "方 1024×1024",
+    "1536x1024" to "横 1536×1024"
+)
+
+private val QUALITIES = listOf(
+    "auto" to "自动",
+    "medium" to "标准",
+    "high" to "精细"
+)
+
+@Composable
+private fun TabSwitch(tab: Int, onChange: (Int) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(999.dp))
+            .background(Ink.Surface)
+            .border(1.dp, Ink.Line, RoundedCornerShape(999.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        listOf("对话模型", "生图模型").forEachIndexed { i, label ->
+            val selected = tab == i
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (selected) Ink.SurfaceHi else Color.Transparent)
+                    .border(
+                        1.dp,
+                        if (selected) Ink.Gold.copy(alpha = 0.45f) else Color.Transparent,
+                        RoundedCornerShape(999.dp)
+                    )
+                    .clickable { onChange(i) }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    style = TextStyle(
+                        fontFamily = Body,
+                        fontSize = 12.5.sp,
+                        color = if (selected) Ink.Gold else Ink.TextFaint,
+                        letterSpacing = 0.5.sp
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) Ink.Gold.copy(alpha = 0.14f) else Ink.SurfaceHi)
+            .border(
+                1.dp,
+                if (selected) Ink.Gold.copy(alpha = 0.5f) else Ink.LineSoft,
+                RoundedCornerShape(999.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text,
+            style = TextStyle(
+                fontFamily = Body,
+                fontSize = 11.sp,
+                color = if (selected) Ink.Gold else Ink.TextDim
+            )
+        )
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, desc: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+            Spacer(Modifier.height(2.dp))
+            Text(desc, style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint, lineHeight = 14.sp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Box(
+            Modifier
+                .width(42.dp)
+                .height(24.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (checked) Ink.Gold.copy(alpha = 0.75f) else Ink.SurfaceMax)
+                .border(1.dp, if (checked) Ink.Gold else Ink.Line, RoundedCornerShape(999.dp)),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
+        ) {
+            Box(
+                Modifier
+                    .padding(horizontal = 3.dp)
+                    .size(17.dp)
+                    .clip(CircleShape)
+                    .background(if (checked) Color(0xFF171207) else Ink.TextFaint)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PromptStep(no: String, title: String, body: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Text(
+            no,
+            style = TextStyle(fontFamily = Display, fontSize = 11.sp, color = Ink.GoldDeep),
+            modifier = Modifier.width(28.dp)
+        )
+        Column(Modifier.weight(1f)) {
+            Text(title, style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Text))
+            Text(body, style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint, lineHeight = 14.sp))
         }
     }
 }

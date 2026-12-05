@@ -107,4 +107,59 @@ class PromptTest {
         assertEquals(8, delta!!.m)
         assertEquals(-8, delta.d)
     }
+
+    @Test
+    fun appearanceSitsBetweenNameAndPersona() {
+        val text = Prompt.build(
+            name = "莉薇娅",
+            desc = "星港引航员",
+            persona = "表面冷淡",
+            scenario = "观星台",
+            greeting = "",
+            example = "",
+            state = com.airoleplay.app.data.CharState(),
+            worlds = emptyList(),
+            memories = emptyList(),
+            isGroup = false,
+            appearance = "金色短发，左眼下方一道浅疤"
+        )
+
+        assertTrue(text.contains("外貌：金色短发，左眼下方一道浅疤"))
+        // prompt 顺序决定了模型先看到谁：外貌必须在性格之前
+        assertTrue(text.indexOf("外貌：") in 1 until text.indexOf("性格："))
+        assertTrue(text.contains("发梢"))
+    }
+
+    @Test
+    fun blankAppearanceOmitsSection() {
+        val text = Prompt.build(
+            name = "某人", desc = "", persona = "", scenario = "", greeting = "", example = "",
+            state = com.airoleplay.app.data.CharState(), worlds = emptyList(),
+            memories = emptyList(), isGroup = false
+        )
+
+        assertFalse(text.contains("外貌："))
+    }
+
+    @Test
+    fun groupPromptListsEveryMemberAppearance() {
+        val text = Prompt.build(
+            name = "夜航船",
+            desc = "三个人困在船上",
+            persona = "",
+            scenario = "",
+            greeting = "",
+            example = "",
+            state = com.airoleplay.app.data.CharState(),
+            worlds = emptyList(),
+            memories = emptyList(),
+            isGroup = true,
+            memberNames = listOf("沈夜", "阿岚"),
+            looks = mapOf("沈夜" to "灰毛衣，手指有薄茧", "阿岚" to "护目镜挂脖子")
+        )
+
+        assertTrue(text.contains("【各人外貌】"))
+        assertTrue(text.contains("- 沈夜：灰毛衣，手指有薄茧"))
+        assertTrue(text.contains("- 阿岚：护目镜挂脖子"))
+    }
 }

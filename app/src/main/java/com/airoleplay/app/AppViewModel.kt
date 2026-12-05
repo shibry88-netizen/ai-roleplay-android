@@ -14,6 +14,8 @@ import com.airoleplay.app.data.ChatMessage
 import com.airoleplay.app.data.ChatSession
 import com.airoleplay.app.data.CtxSource
 import com.airoleplay.app.data.GroupChat
+import com.airoleplay.app.data.ImageConfig
+import com.airoleplay.app.data.ImageStore
 import com.airoleplay.app.data.MemoryNode
 import com.airoleplay.app.data.ModelCatalog
 import com.airoleplay.app.data.ModelMeta
@@ -23,9 +25,11 @@ import com.airoleplay.app.data.StateCard
 import com.airoleplay.app.data.Store
 import com.airoleplay.app.data.World
 import com.airoleplay.app.data.newId
+import com.airoleplay.app.domain.ImagePrompt
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.StateText
 import com.airoleplay.app.domain.TextRepair
+import com.airoleplay.app.net.ImageClient
 import com.airoleplay.app.net.LlmClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -43,12 +47,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val data: StateFlow<AppData> = store.data
 
     private val llm = LlmClient()
+    private val painter = ImageClient()
 
     var activeChatId by mutableStateOf<String?>(null)
         private set
     var streamingText by mutableStateOf("")
         private set
     var generating by mutableStateOf(false)
+        private set
+
+    /** 正在出图。与 generating 分开：一条对话和一张画面可以互不阻塞地提示。 */
+    var imaging by mutableStateOf(false)
+        private set
+    var lastImagePrompt by mutableStateOf("")
         private set
     var banner by mutableStateOf<String?>(null)
         private set
@@ -70,6 +81,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     private var genJob: Job? = null
+    private var imageJob: Job? = null
 
     fun clearBanner() { banner = null }
 
@@ -182,6 +194,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val state = character?.state ?: group?.state ?: CharState()
 
         val memberNames = group?.memberIds?.mapNotNull { store.character(it)?.name }.orEmpty()
+        val memberLooks = group?.memberIds
+            ?.mapNotNull { id -> store.character(id)?.let { it.name to it.appearance } }
+            ?.filter { it.second.isNotBlank() }
+            ?.toMap()
+            .orEmpty()
         val system = Prompt.build(
             name = character?.name ?: group?.name ?: "角色",
             desc = character?.desc ?: group?.desc.orEmpty(),
@@ -193,7 +210,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             worlds = worldsOf(character, group),
             memories = store.data.value.memories.filter { it.ownerId == chat.ownerId },
             isGroup = ownerIsGroup,
-            memberNames = memberNames
+            memberNames = memberNames,
+            appearance = character?.appearance.orEmpty(),
+            looks = memberLooks
         )
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
@@ -247,6 +266,81 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         genJob = null
         generating = false
         streamingText = ""
+    }
+
+    fun stopImaging() {
+        imageJob?.cancel()
+        imageJob = null
+        imaging = false
+    }
+
+    // ---------------- 出图 ----------------
+
+    fun imageConfig(): ImageConfig = store.imageConfig.value
+
+    fun saveImageConfig(cfg: ImageConfig) = store.saveImageConfig(cfg)
+
+    /** 这个会话里「她」是谁：单聊是角色本人，群聊取最近开口的那位。 */
+    fun speakerOf(chat: ChatSession): Character? {
+        store.character(chat.ownerId)?.let { return it }
+        chat.messages.lastOrNull { it.role == "ai" && it.speakerId != null && it.image == null }
+            ?.speakerId
+            ?.let { store.character(it) }
+            ?.let { return it }
+        val group = store.group(chat.ownerId) ?: return null
+        return group.memberIds.firstOrNull()?.let { store.character(it) }
+    }
+
+    /**
+     * 按「外貌 + 当前状态 + 最近几轮」出一张画面。
+     * 出图是旁支，失败不写失败气泡（那会污染对话），只弹一条可以再点的提示。
+     */
+    fun generateImage(extra: String = "") {
+        val chat = store.chat(activeChatId) ?: return
+        if (imaging) return
+        val who = speakerOf(chat)
+        if (who == null) {
+            banner = "这个会话里还没有角色"
+            return
+        }
+        val img = store.imageConfig.value
+        val prompt = ImagePrompt.build(
+            character = who,
+            state = who.state,
+            recent = chat.messages,
+            styleKey = img.style,
+            suffix = listOf(img.suffix, extra).filter { it.isNotBlank() }.joinToString("，")
+        )
+        lastImagePrompt = prompt
+        imaging = true
+        imageJob = viewModelScope.launch {
+            try {
+                val bytes = painter.generate(img, store.config.value, prompt)
+                val path = ImageStore.saveImage(getApplication(), bytes)
+                    ?: throw java.io.IOException("返回的不是有效图片")
+                val now = System.currentTimeMillis()
+                val msg = ChatMessage(
+                    id = newId("m_"),
+                    role = "ai",
+                    text = "",
+                    speakerId = who.id,
+                    speakerName = who.name,
+                    image = path,
+                    ts = now
+                )
+                store.chat(chat.id)?.let { c ->
+                    store.upsertChat(c.copy(messages = c.messages + msg, updatedAt = now))
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                banner = "出图失败：${t.message ?: "网络异常"}"
+            } finally {
+                imaging = false
+                imageJob = null
+                saveNow()
+            }
+        }
     }
 
     private fun commit(chatId: String, userText: String, raw: String, isGroup: Boolean, partial: Boolean = false) {
@@ -357,6 +451,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun buildHistory(messages: List<ChatMessage>): List<Pair<String, String>> {
         return messages.takeLast(24).mapNotNull { m ->
+            // 画面不是对话，喂回去会让模型开始描述图片
+            if (m.image != null) return@mapNotNull null
             // 旧版本存下来的乱码要在这里洗一遍，否则模型会照着乱码往下写
             val body = TextRepair.fixLines(m.text).trim()
             if (body.isEmpty() || m.failed) null

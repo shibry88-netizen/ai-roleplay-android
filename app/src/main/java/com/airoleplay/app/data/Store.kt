@@ -33,6 +33,9 @@ class Store(context: Context) {
     private val _config = MutableStateFlow(loadConfig())
     val config: StateFlow<ApiConfig> = _config.asStateFlow()
 
+    private val _imageConfig = MutableStateFlow(loadImageConfig())
+    val imageConfig: StateFlow<ImageConfig> = _imageConfig.asStateFlow()
+
     private var saveJob: Job? = null
 
     private fun load(): AppData {
@@ -94,6 +97,20 @@ class Store(context: Context) {
     fun saveConfig(cfg: ApiConfig) {
         _config.value = cfg
         configPrefs.edit().putString("config", json.encodeToString(ApiConfig.serializer(), cfg)).apply()
+    }
+
+    private fun loadImageConfig(): ImageConfig {
+        val raw = configPrefs.getString("image_config", null) ?: return ImageConfig()
+        return try {
+            json.decodeFromString<ImageConfig>(raw)
+        } catch (t: Throwable) {
+            ImageConfig()
+        }
+    }
+
+    fun saveImageConfig(cfg: ImageConfig) {
+        _imageConfig.value = cfg
+        configPrefs.edit().putString("image_config", json.encodeToString(ImageConfig.serializer(), cfg)).apply()
     }
 
     fun update(block: (AppData) -> AppData) {

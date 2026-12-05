@@ -1,0 +1,132 @@
+package com.airoleplay.app
+
+import com.airoleplay.app.data.CharState
+import com.airoleplay.app.data.Character
+import com.airoleplay.app.data.ChatMessage
+import com.airoleplay.app.domain.ImagePrompt
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 出图提示词的行为回归。
+ *
+ * 重点不是「话术好不好听」，而是三件会真的画错的事：
+ * 1. 外貌必须原样出现在提示词里，且排在性格/场景之前；
+ * 2. 数值要变成表情和距离，不能把 [m] 这种代号丢给模型；
+ * 3. 必须明确禁止文字，否则 gpt-image 会在画面里写中文。
+ */
+class ImagePromptTest {
+
+    private val livia = Character(
+        id = "c_livia",
+        name = "莉薇娅",
+        tagline = "星港引航员 · 冷静克制",
+        desc = "星港最年轻的引航员",
+        appearance = "金色短发剪到下颌线，左眼下有一道浅疤，深蓝色长风衣",
+        scenario = "星港观星台的夜班"
+    )
+
+    private fun build(
+        state: CharState = CharState(m = 60, d = 40, de = 20, shame = 50),
+        recent: List<ChatMessage> = emptyList(),
+        appearance: Boolean = true,
+        suffix: String = ""
+    ): String {
+        val c = if (appearance) livia else livia.copy(appearance = "")
+        return ImagePrompt.build(c, state, recent, "cinematic", suffix)
+    }
+
+    @Test
+    fun appearanceComesBeforeSetting() {
+        val p = build()
+        assertTrue(p.contains("金色短发剪到下颌线"))
+        assertTrue(p.indexOf("Appearance") < p.indexOf("Setting"))
+        assertTrue(p.contains("cinematic film still"))
+    }
+
+    @Test
+    fun blankAppearanceFallsBackToDesc() {
+        val p = build(appearance = false)
+        assertTrue(p.contains("星港最年轻的引航员"))
+        // 没填就退到描述，而不是编一个长相出来
+        assertFalse(p.contains("Appearance (must match exactly)"))
+    }
+
+    @Test
+    fun noAppearanceAndNoDescStillAsksForAPerson() {
+        val c = livia.copy(appearance = "", desc = "", scenario = "")
+        val p = ImagePrompt.build(c, CharState(), emptyList(), "cinematic")
+        assertTrue(p.contains("a young adult"))
+        assertTrue(p.contains("a dim room"))
+    }
+
+    @Test
+    fun stateBecomesVisibleBodyLanguage() {
+        val cold = build(CharState(m = 12, d = 10, de = 5, shame = 20))
+        assertTrue(cold.contains("guarded"))
+        assertTrue(cold.contains("arms loosely folded"))
+
+        val warm = build(CharState(m = 88, d = 82, de = 70, shame = 70))
+        assertTrue(warm.contains("soft, unguarded"))
+        assertTrue(warm.contains("leaning toward the viewer"))
+        assertTrue(warm.contains("flush"))
+    }
+
+    @Test
+    fun numericCodesNeverLeakIntoPrompt() {
+        val p = build()
+        for (code in listOf("[m]", "[d]", "[de]", "[shame]")) {
+            assertFalse("提示词里不应出现 $code", p.contains(code))
+        }
+    }
+
+    @Test
+    fun forbidsTextRendering() {
+        val p = build()
+        assertTrue(p.contains("no text"))
+        assertTrue(p.contains("no watermark"))
+    }
+
+    @Test
+    fun recentDialogueOnlyUsedForMood() {
+        val recent = listOf(
+            ChatMessage(id = "1", role = "user", text = "外面雨更大了"),
+            ChatMessage(id = "2", role = "ai", text = "「那就多留一会儿。」"),
+            ChatMessage(id = "3", role = "ai", text = "", image = "/tmp/x.jpg")
+        )
+        val p = build(recent = recent)
+        assertTrue(p.contains("外面雨更大了"))
+        assertTrue(p.contains("for atmosphere only"))
+        // 画面消息不该被当成台词
+        assertFalse(p.contains("/tmp/x.jpg"))
+    }
+
+    @Test
+    fun stateSceneOverridesCharacterScenario() {
+        val p = build(CharState(scene = "雾港的旧码头，雨"))
+        assertTrue(p.contains("Setting: 雾港的旧码头，雨"))
+        assertFalse(p.contains("星港观星台的夜班"))
+    }
+
+    @Test
+    fun suffixGoesInAsExtraDirection() {
+        val p = build(suffix = "同一张脸，同一套衣服")
+        assertTrue(p.contains("Extra direction: 同一张脸，同一套衣服"))
+    }
+
+    @Test
+    fun unknownStyleFallsBackToCinematic() {
+        val p = ImagePrompt.build(livia, CharState(), emptyList(), "no-such-style")
+        assertTrue(p.contains("cinematic film still"))
+    }
+
+    @Test
+    fun styleCatalogIsSelectable() {
+        assertEquals(5, ImagePrompt.styles.size)
+        val ink = ImagePrompt.styleOf("ink")
+        assertEquals("水墨", ink.label)
+        assertTrue(ink.tags.contains("ink painting"))
+    }
+}

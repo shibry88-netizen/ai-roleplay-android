@@ -244,8 +244,15 @@ fun CharacterEditScreen(
                     Spacer(Modifier.height(16.dp))
                     JingField(
                         "角色描述", draft.desc, { draft = draft.copy(desc = it) },
-                        placeholder = "外貌、年龄、职业、习惯性动作……模特越具体，她越像一个人。",
+                        placeholder = "年龄、职业、习惯性动作、说话的方式……模特越具体，她越像一个人。",
                         minHeight = 110
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    JingField(
+                        "外貌特征", draft.appearance, { draft = draft.copy(appearance = it) },
+                        placeholder = "发色与长度、瞳色、身高体型、常穿的衣服、身上能一眼认出的细节。\n例：银灰短发到下颌，左眉一道浅疤，常年穿深蓝引航员外套，袖口磨白。",
+                        minHeight = 120,
+                        hint = "对话时会照这个演，出图时直接当提示词"
                     )
                     Spacer(Modifier.height(16.dp))
                     JingField(

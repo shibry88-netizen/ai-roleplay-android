@@ -123,10 +123,37 @@ data class ApiConfig(
     val temperature: Float = 0.85f,
     val maxTokens: Int = 900,
     val memoryRounds: Int = 6,
-    val stream: Boolean = true
+    val stream: Boolean = true,
+    /** auto | minimal | low | medium | high；auto 表示不显式发送 */
+    val reasoningEffort: String = "auto"
 )
 
-data class ModelOption(val id: String, val label: String, val context: String, val reasoning: Boolean)
+/**
+ * 一个模型的可选信息。
+ *
+ * [context] 是已经格式化好的展示文本（"200K" / "≈200K"），[contextTokens] 是原始 token 数，
+ * [ctxSource] 说明这个数字从哪来 —— 接口、公开模型库、内置表，还是按名字猜的。
+ * 把来源摊开给用户看，比给一个来源不明的数字诚实。
+ */
+data class ModelOption(
+    val id: String,
+    val label: String,
+    val context: String,
+    val reasoning: Boolean,
+    val contextTokens: Int? = null,
+    val ctxSource: CtxSource = CtxSource.NONE,
+    val supportsEffort: Boolean = false,
+    val efforts: List<String> = emptyList()
+)
+
+/** `/v1/models` 里一条原始记录，只保留我们关心的能力字段。 */
+data class RawModel(
+    val id: String,
+    val contextTokens: Int? = null,
+    val reasoning: Boolean? = null,
+    val supportsEffort: Boolean? = null,
+    val efforts: List<String> = emptyList()
+)
 
 data class StreamDelta(val text: String)
 

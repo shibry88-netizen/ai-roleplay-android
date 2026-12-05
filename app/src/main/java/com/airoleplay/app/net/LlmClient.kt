@@ -1,6 +1,10 @@
 package com.airoleplay.app.net
 
 import com.airoleplay.app.data.ApiConfig
+import com.airoleplay.app.data.CtxSource
+import com.airoleplay.app.data.ModelCatalog
+import com.airoleplay.app.data.ModelMeta
+import com.airoleplay.app.data.RawModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -9,10 +13,14 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -47,7 +55,7 @@ class LlmClient {
         return if (b.endsWith("/v1")) b else "$b/v1"
     }
 
-    suspend fun listModels(cfg: ApiConfig): List<String> = withContext(Dispatchers.IO) {
+    suspend fun listModels(cfg: ApiConfig): List<RawModel> = withContext(Dispatchers.IO) {
         val url = if (cfg.format == "claude") anthropicBase(cfg.base) + "/models"
         else openAiBase(cfg.base) + "/models"
         val builder = Request.Builder().url(url).get()
@@ -65,8 +73,120 @@ class LlmClient {
             val arr = root["data"]?.jsonArray
                 ?: root["models"]?.jsonArray
                 ?: throw IOException("没有找到模型列表")
-            arr.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }
+            arr.mapNotNull { el ->
+                val o = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val efforts = pickEfforts(o)
+                RawModel(
+                    id = id,
+                    contextTokens = pickContext(o),
+                    reasoning = pickReasoning(o),
+                    supportsEffort = if (efforts.isNotEmpty()) true else null,
+                    efforts = efforts
+                )
+            }
         }
+    }
+
+    // ---- /v1/models 里各家网关的字段并不统一，按可能性从高到低挨个找 ----
+
+    private fun num(el: JsonElement?): Int? {
+        if (el == null) return null
+        return runCatching {
+            el.jsonPrimitive.intOrNull ?: el.jsonPrimitive.doubleOrNull?.toInt()
+        }.getOrNull()?.takeIf { it > 0 }
+    }
+
+    /** OpenRouter / LiteLLM / vLLM / new-api 各自叫法不同，逐个试。 */
+    private fun pickContext(o: JsonObject): Int? {
+        for (k in listOf(
+            "context_length", "max_context_length", "context_window",
+            "max_model_len", "max_input_tokens", "input_token_limit"
+        )) {
+            num(o[k])?.let { return it }
+        }
+        (o["top_provider"] as? JsonObject)?.let { num(it["context_length"])?.let { v -> return v } }
+        (o["capabilities"] as? JsonObject)?.let { num(it["context_length"])?.let { v -> return v } }
+        return null
+    }
+
+    private fun supportedParams(o: JsonObject): List<String> {
+        val el = o["supported_parameters"] ?: return emptyList()
+        return runCatching {
+            el.jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun pickReasoning(o: JsonObject): Boolean? {
+        val sp = supportedParams(o)
+        if (sp.isNotEmpty()) {
+            if (sp.any { it in setOf("reasoning", "include_reasoning", "reasoning_effort", "thinking") }) return true
+        }
+        if (o["reasoning"] is JsonObject) return true
+        val cap = (o["capabilities"] as? JsonObject)?.get("reasoning")
+        if (cap != null) {
+            runCatching { cap.jsonPrimitive.booleanOrNull }.getOrNull()?.let { return it }
+        }
+        val direct = o["supports_reasoning"]
+        if (direct != null) {
+            runCatching { direct.jsonPrimitive.booleanOrNull }.getOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    private fun pickEfforts(o: JsonObject): List<String> {
+        val reasoning = o["reasoning"] as? JsonObject
+        if (reasoning != null) {
+            val arr = reasoning["supported_efforts"]
+            if (arr != null) {
+                val list = runCatching {
+                    arr.jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull }
+                }.getOrDefault(emptyList())
+                if (list.isNotEmpty()) return list
+            }
+        }
+        if (supportedParams(o).contains("reasoning_effort")) {
+            return listOf("low", "medium", "high")
+        }
+        return emptyList()
+    }
+
+    /**
+     * OpenRouter 的公开模型库，无需 Key。本地网关（尤其 OpenAI 官方）不返回上下文长度时，
+     * 用它兜底。失败静默返回空表，不影响主流程。
+     */
+    suspend fun fetchModelCatalog(): Map<String, ModelMeta> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder().url("https://openrouter.ai/api/v1/models").get().build()
+            val call = client.newCall(req)
+            call.timeout().timeout(12, TimeUnit.SECONDS)
+            val out = HashMap<String, ModelMeta>()
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val body = resp.body?.string().orEmpty()
+                val arr = runCatching {
+                    json.parseToJsonElement(body).jsonObject["data"]?.jsonArray
+                }.getOrNull() ?: return@use
+                for (el in arr) {
+                    val o = runCatching { el.jsonObject }.getOrNull() ?: continue
+                    val id = o["id"]?.jsonPrimitive?.contentOrNull ?: continue
+                    val ctx = pickContext(o)
+                    val efforts = pickEfforts(o)
+                    val reasoning = pickReasoning(o) ?: false
+                    if (ctx == null && !reasoning) continue
+                    val key = ModelCatalog.normalize(id)
+                    if (out.containsKey(key)) continue
+                    out[key] = ModelMeta(
+                        contextTokens = ctx,
+                        ctxSource = if (ctx != null) CtxSource.CATALOG else CtxSource.NONE,
+                        reasoning = reasoning,
+                        supportsEffort = efforts.isNotEmpty(),
+                        efforts = efforts
+                    )
+                }
+            }
+            out
+        }.getOrDefault(emptyMap())
     }
 
     fun stream(cfg: ApiConfig, system: String, history: List<Pair<String, String>>, userText: String): Flow<String> = flow {
@@ -75,6 +195,15 @@ class LlmClient {
         if (cfg.model.isBlank()) throw IOException("请先选择模型")
 
         val messages = history.map { it.first to it.second } + ("user" to userText)
+        val meta = ModelCatalog.lookup(cfg.model)
+        val effort = cfg.reasoningEffort
+        // 关闭时发 0，表示不启用
+        val budget = when (effort) {
+            "minimal", "low" -> 1024
+            "medium" -> 2048
+            "high", "xhigh" -> 4096
+            else -> 0
+        }
         val url: String
         val bodyJson: String
         if (cfg.format == "claude") {
@@ -82,9 +211,18 @@ class LlmClient {
             bodyJson = buildJsonObject {
                 put("model", cfg.model)
                 put("system", system)
-                put("max_tokens", cfg.maxTokens)
-                put("temperature", cfg.temperature)
                 put("stream", true)
+                if (budget > 0) {
+                    // 开启 thinking 时 temperature 必须为 1，且 max_tokens 要大于 budget
+                    put("thinking", buildJsonObject {
+                        put("type", "enabled")
+                        put("budget_tokens", budget)
+                    })
+                    put("max_tokens", maxOf(cfg.maxTokens, budget + 1024))
+                } else {
+                    put("max_tokens", cfg.maxTokens)
+                    put("temperature", cfg.temperature)
+                }
                 put("messages", buildJsonArray {
                     messages.forEach { (role, content) ->
                         add(buildJsonObject {
@@ -99,8 +237,14 @@ class LlmClient {
             bodyJson = buildJsonObject {
                 put("model", cfg.model)
                 put("stream", true)
-                put("temperature", cfg.temperature)
-                put("max_tokens", cfg.maxTokens)
+                if (meta.reasoning) {
+                    // o 系 / gpt-5 只认 max_completion_tokens，且不接受自定义 temperature
+                    put("max_completion_tokens", cfg.maxTokens)
+                    if (effort != "auto") put("reasoning_effort", effort)
+                } else {
+                    put("max_tokens", cfg.maxTokens)
+                    put("temperature", cfg.temperature)
+                }
                 put("messages", buildJsonArray {
                     add(buildJsonObject { put("role", "system"); put("content", system) })
                     messages.forEach { (role, content) ->

@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.ApiConfig
+import com.airoleplay.app.data.CtxSource
+import com.airoleplay.app.data.ModelCatalog
 import com.airoleplay.app.data.ModelOption
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.GlassCard
@@ -135,6 +137,8 @@ fun SettingsScreen(vm: AppViewModel) {
                             placeholder = "gpt-4o-mini / claude-sonnet-4-5",
                             singleLine = true
                         )
+                        Spacer(Modifier.height(10.dp))
+                        ModelProbe(vm.modelMetaFor(cfg.model))
                         Spacer(Modifier.height(14.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -164,7 +168,7 @@ fun SettingsScreen(vm: AppViewModel) {
                             }
                             Spacer(Modifier.width(10.dp))
                             Text(
-                                "自动猜测上下文长度",
+                                if (vm.modelProbeStat.isNotBlank()) vm.modelProbeStat else "读取接口的能力字段",
                                 style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
                             )
                         }
@@ -268,6 +272,11 @@ fun SettingsScreen(vm: AppViewModel) {
                             style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
                         )
                     }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "长度来自接口字段或公开模型库；带 ≈ 的是按名字推测，仅供参考",
+                        style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint, lineHeight = 14.sp)
+                    )
                     Spacer(Modifier.height(8.dp))
                 }
 
@@ -335,7 +344,9 @@ fun SettingsScreen(vm: AppViewModel) {
                                 inactiveTrackColor = Ink.SurfaceMax
                             )
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
+                        EffortSelector(cfg, vm.modelMetaFor(cfg.model)) { update(cfg.copy(reasoningEffort = it)) }
+                        Spacer(Modifier.height(14.dp))
                         StepperRow(
                             "单次回复上限",
                             "${cfg.maxTokens} tokens",
@@ -397,7 +408,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 Spacer(Modifier.height(12.dp))
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        AboutRow("版本", "境 3.0.2 · 原生 Kotlin")
+                        AboutRow("版本", "境 3.0.3 · 原生 Kotlin")
                         AboutRow("对话数据", "仅保存在本机，不上传")
                         AboutRow("密钥", "应用私有存储，不做云端同步")
                         AboutRow("离线", "无网络时可浏览角色，不能生成")
@@ -439,6 +450,103 @@ private fun StepButton(text: String, onClick: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         Text(text, style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.TextDim))
+    }
+}
+
+@Composable
+private fun ModelProbe(m: ModelOption) {
+    val valueColor = when (m.ctxSource) {
+        CtxSource.API -> Ink.Text
+        CtxSource.CATALOG, CtxSource.BUILTIN -> Ink.TextDim
+        CtxSource.GUESS, CtxSource.NONE -> Ink.TextFaint
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("上下文", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            if (m.contextTokens == null) "—" else m.context,
+            style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = valueColor)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            ModelCatalog.sourceLabel(m.ctxSource),
+            style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint)
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            when {
+                m.reasoning && m.supportsEffort -> "思考模型 · 可调档"
+                m.reasoning -> "思考模型"
+                else -> "非思考模型"
+            },
+            style = TextStyle(
+                fontFamily = Body,
+                fontSize = 9.sp,
+                color = if (m.reasoning) Ink.Blue else Ink.TextFaint
+            )
+        )
+    }
+}
+
+@Composable
+private fun EffortSelector(cfg: ApiConfig, meta: ModelOption, onChange: (String) -> Unit) {
+    val efforts = remember(meta.id, meta.efforts) {
+        val set = meta.efforts.toSet()
+        val ordered = listOf("minimal", "low", "medium", "high", "xhigh").filter { it in set }
+        if (ordered.isEmpty()) emptyList() else listOf("auto") + ordered
+    }
+    val enabled = meta.supportsEffort && efforts.isNotEmpty()
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("思考强度", style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+            Spacer(Modifier.weight(1f))
+            if (!enabled) {
+                Text(
+                    if (meta.reasoning) "该模型不开放档位" else "当前模型不思考",
+                    style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
+                )
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(
+            if (enabled) "越高越慢，也越会推演；角色扮演建议「低」或「中」"
+            else "只有 o 系 / gpt-5 / Claude 4 这类模型会真的思考，其余模型直接生成",
+            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 15.sp)
+        )
+        if (enabled) {
+            Spacer(Modifier.height(9.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                efforts.forEach { e ->
+                    val selected = cfg.reasoningEffort == e || (e == "auto" && cfg.reasoningEffort !in efforts)
+                    EffortChip(ModelCatalog.effortLabel(e), selected) { onChange(e) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EffortChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) Ink.Gold.copy(alpha = 0.13f) else Ink.SurfaceHi)
+            .border(
+                1.dp,
+                if (selected) Ink.Gold.copy(alpha = 0.55f) else Ink.Line,
+                RoundedCornerShape(8.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 11.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text,
+            style = TextStyle(
+                fontFamily = Body,
+                fontSize = 11.sp,
+                color = if (selected) Ink.Gold else Ink.TextDim
+            )
+        )
     }
 }
 

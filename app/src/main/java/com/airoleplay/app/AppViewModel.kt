@@ -12,9 +12,13 @@ import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ChatMessage
 import com.airoleplay.app.data.ChatSession
+import com.airoleplay.app.data.CtxSource
 import com.airoleplay.app.data.GroupChat
 import com.airoleplay.app.data.MemoryNode
+import com.airoleplay.app.data.ModelCatalog
+import com.airoleplay.app.data.ModelMeta
 import com.airoleplay.app.data.ModelOption
+import com.airoleplay.app.data.RawModel
 import com.airoleplay.app.data.StateCard
 import com.airoleplay.app.data.Store
 import com.airoleplay.app.data.World
@@ -52,6 +56,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 上一次拉取到的模型列表，切换页面后仍保留，避免反复请求上游。 */
     var modelCache by mutableStateOf<List<ModelOption>>(emptyList())
+        private set
+
+    /** OpenRouter 公开模型库，作为上下文长度的兜底；null 表示还没查过。 */
+    private var catalogCache: Map<String, ModelMeta>? = null
+
+    /** 单测里关掉，避免真发外网请求。 */
+    internal var probeOnlineCatalog = true
+
+    /** 本次拉取里有多少模型的能力信息来自接口/模型库，供设置页显示。 */
+    var modelProbeStat by mutableStateOf("")
         private set
 
     private var genJob: Job? = null
@@ -369,16 +383,85 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun fetchModels(onDone: (Result<List<ModelOption>>) -> Unit) {
         viewModelScope.launch {
             runCatching { llm.listModels(store.config.value) }
-                .onSuccess { ids ->
-                    // 去重；把 embedding / tts / 绘图等非对话模型沉到末尾，保持其余顺序不变
-                    val list = ids.distinct()
-                        .map { inferModel(it) }
+                .onSuccess { raw ->
+                    var list = raw.map { toOption(it) }
+
+                    // 上游没给上下文时，去公开模型库补一次（只查一次，之后用缓存）
+                    if (probeOnlineCatalog && list.any { it.contextTokens == null }) {
+                        val catalog = catalogCache ?: llm.fetchModelCatalog().also { catalogCache = it }
+                        if (catalog.isNotEmpty()) {
+                            list = list.map { mergeCatalog(it, catalog) }
+                        }
+                    }
+
+                    // 去重；把 embedding / tts / 绘图等非对话模型沉到末尾
+                    val final = list.distinctBy { it.id }
                         .sortedBy { if (isChatModel(it.id)) 0 else 1 }
-                    modelCache = list
-                    onDone(Result.success(list))
+                    modelCache = final
+                    modelProbeStat = probeSummary(final)
+                    onDone(Result.success(final))
                 }
                 .onFailure { onDone(Result.failure(it)) }
         }
+    }
+
+    private fun toOption(raw: RawModel): ModelOption {
+        val builtin = ModelCatalog.lookup(raw.id)
+        val tokens = raw.contextTokens ?: builtin.contextTokens
+        val src = when {
+            raw.contextTokens != null -> CtxSource.API
+            builtin.contextTokens != null -> builtin.ctxSource
+            else -> CtxSource.NONE
+        }
+        val efforts = when {
+            raw.efforts.isNotEmpty() -> raw.efforts
+            raw.supportsEffort == true || builtin.supportsEffort -> ModelCatalog.defaultEfforts()
+            else -> emptyList()
+        }
+        return ModelOption(
+            id = raw.id,
+            label = raw.id,
+            context = ModelCatalog.label(tokens, src),
+            reasoning = raw.reasoning ?: builtin.reasoning,
+            contextTokens = tokens,
+            ctxSource = src,
+            supportsEffort = efforts.isNotEmpty(),
+            efforts = efforts
+        )
+    }
+
+    /** 只覆盖比现状更弱的来源：推测 < 内置表 < 模型库。 */
+    private fun mergeCatalog(opt: ModelOption, catalog: Map<String, ModelMeta>): ModelOption {
+        if (opt.ctxSource == CtxSource.API) return opt
+        val meta = catalog[ModelCatalog.normalize(opt.id)] ?: return opt
+        val better = meta.contextTokens != null &&
+            (opt.contextTokens == null || opt.ctxSource == CtxSource.GUESS)
+        if (!better) return opt
+        return opt.copy(
+            context = ModelCatalog.label(meta.contextTokens, CtxSource.CATALOG),
+            contextTokens = meta.contextTokens,
+            ctxSource = CtxSource.CATALOG,
+            reasoning = opt.reasoning || meta.reasoning,
+            supportsEffort = opt.supportsEffort || meta.supportsEffort,
+            efforts = opt.efforts.ifEmpty { meta.efforts }
+        )
+    }
+
+    private fun probeSummary(list: List<ModelOption>): String {
+        if (list.isEmpty()) return ""
+        val api = list.count { it.ctxSource == CtxSource.API }
+        val cat = list.count { it.ctxSource == CtxSource.CATALOG }
+        val builtin = list.count { it.ctxSource == CtxSource.BUILTIN }
+        val guess = list.count { it.ctxSource == CtxSource.GUESS }
+        val unknown = list.count { it.ctxSource == CtxSource.NONE }
+        val known = api + cat + builtin
+        val parts = mutableListOf<String>()
+        if (api > 0) parts += "接口 $api"
+        if (cat > 0) parts += "模型库 $cat"
+        if (builtin > 0) parts += "内置 $builtin"
+        if (guess > 0) parts += "推测 $guess"
+        if (unknown > 0) parts += "未知 $unknown"
+        return "已知 $known / ${list.size}（${parts.joinToString(" · ")}）"
     }
 
     private fun isChatModel(id: String): Boolean {
@@ -390,20 +473,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return nonChat.none { l.contains(it) }
     }
 
+    /** 离线解析单个模型，供手填模型名时即时显示能力。 */
     fun inferModel(id: String): ModelOption {
-        val lower = id.lowercase()
-        val reasoning = lower.contains("o1") || lower.contains("o3") || lower.contains("r1") || lower.contains("reason")
-        val ctx = when {
-            lower.contains("gemini") -> "1M"
-            lower.contains("claude") -> "200K"
-            lower.contains("gpt-4.1") || lower.contains("gpt-4o") -> "128K"
-            lower.contains("32k") -> "32K"
-            lower.contains("16k") -> "16K"
-            lower.contains("8k") -> "8K"
-            else -> "—"
-        }
-        return ModelOption(id = id, label = id, context = ctx, reasoning = reasoning)
+        val meta = ModelCatalog.lookup(id)
+        val efforts = if (meta.supportsEffort) ModelCatalog.defaultEfforts() else emptyList()
+        return ModelOption(
+            id = id,
+            label = id,
+            context = ModelCatalog.label(meta.contextTokens, meta.ctxSource),
+            reasoning = meta.reasoning,
+            contextTokens = meta.contextTokens,
+            ctxSource = meta.ctxSource,
+            supportsEffort = efforts.isNotEmpty(),
+            efforts = efforts
+        )
     }
+
+    /** 当前选中模型的能力，设置页用它决定是否允许调思考强度。 */
+    fun currentModelMeta(): ModelOption = modelMetaFor(store.config.value.model)
+
+    fun modelMetaFor(id: String): ModelOption =
+        modelCache.firstOrNull { it.id == id } ?: inferModel(id)
 
     // ---------------- 数据操作 ----------------
 

@@ -589,6 +589,9 @@ body{
 /* 消息少时贴底显示 */
 #screen-chat .msgs{display:flex;flex-direction:column}
 #screen-chat .msgs > :first-child{margin-top:auto}
+
+/* 非当前屏不接收点击，避免过渡残影抢事件 */
+.screen:not(.active){pointer-events:none}
 </style>
 </head>
 <body>

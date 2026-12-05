@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.airoleplay.app.domain.TextRepair
 import kotlinx.serialization.json.Json
 import java.io.File
 
@@ -35,12 +36,12 @@ class Store(context: Context) {
     private var saveJob: Job? = null
 
     private fun load(): AppData {
-        return try {
+        val data = try {
             if (file.exists()) {
                 val text = file.readText()
                 if (text.isBlank()) Defaults.freshData()
-                else json.decodeFromString<AppData>(text).let { data ->
-                    if (data.characters.isEmpty() && data.worlds.isEmpty()) Defaults.freshData() else data
+                else json.decodeFromString<AppData>(text).let { d ->
+                    if (d.characters.isEmpty() && d.worlds.isEmpty()) Defaults.freshData() else d
                 }
             } else {
                 Defaults.freshData().also { d ->
@@ -50,6 +51,35 @@ class Store(context: Context) {
         } catch (t: Throwable) {
             Defaults.freshData()
         }
+        val fixed = repairLegacy(data)
+        if (fixed != data) {
+            // 旧版本存下来的乱码，启动时一次性洗掉，避免每轮都带着脏文本喂给模型
+            runCatching { file.writeText(json.encodeToString(AppData.serializer(), fixed)) }
+        }
+        return fixed
+    }
+
+    private fun repairLegacy(d: AppData): AppData {
+        val chats = d.chats.map { c ->
+            val msgs = c.messages.map { m ->
+                val t = TextRepair.fixLines(m.text)
+                val card = m.card?.let { k ->
+                    val reason = TextRepair.fix(k.reason)
+                    val scene = TextRepair.fixLines(k.scene)
+                    val thought = TextRepair.fixLines(k.thought)
+                    if (reason == k.reason && scene == k.scene && thought == k.thought) k
+                    else k.copy(reason = reason, scene = scene, thought = thought)
+                }
+                if (t == m.text && card == m.card) m else m.copy(text = t, card = card)
+            }
+            if (msgs == c.messages) c else c.copy(messages = msgs)
+        }
+        val memories = d.memories.map { n ->
+            val t = TextRepair.fixLines(n.text)
+            if (t == n.text) n else n.copy(text = t)
+        }
+        if (chats == d.chats && memories == d.memories) return d
+        return d.copy(chats = chats, memories = memories)
     }
 
     private fun loadConfig(): ApiConfig {

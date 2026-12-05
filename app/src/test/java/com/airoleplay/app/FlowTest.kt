@@ -12,6 +12,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -163,9 +164,47 @@ class FlowTest {
         assertTrue(bodyText.contains("\"stream\":true"))
     }
 
+    /** 网关把 UTF-8 当 cp1252 解码时，正文和状态字段都会变成 å¥¹æŠ¬ 这种形态。 */
+    private fun mojibake(original: String): String =
+        String(original.toByteArray(Charsets.UTF_8), charset("windows-1252"))
+
     @Test
-    fun retryReplacesFailedMessage() {
-        server.enqueue(MockResponse().setResponseCode(500).setBody("{\"error\":\"boom\"}"))
+    fun repairsMojibakeFromGateway() {
+        val origin = "她抬了下眼，什么都没说。"
+        val broken = mojibake(origin)
+        val thought = mojibake("他今天有点怪。")
+        val reply = "<state>{\"m\":-5,\"d\":0,\"de\":0,\"shame\":8," +
+            "\"scene\":\"$broken\",\"thought\":\"$thought\",\"reason\":\"$broken\"}</state>\n$broken"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply)))
+
+        val chatId = vm.startChat("c_livia", "莉薇娅")
+        vm.sendMessage("我走了")
+        assertTrue(pumpUntil { !vm.generating })
+
+        val last = vm.store.chat(chatId)!!.messages.last()
+        assertEquals("正文应被还原", origin, last.text)
+        val card = last.card!!
+        assertEquals("状态理由应被还原", origin, card.reason)
+        assertEquals("场景应被还原", origin, card.scene)
+        assertEquals("内心应被还原", "他今天有点怪。", card.thought)
+        assertEquals(-5, card.dm)
+
+        // 下一轮发给模型的历史里不能再出现乱码，否则会自我强化
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody(sseOf("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0}</state>\n「嗯。」"))
+        )
+        vm.sendMessage("嗯？")
+        assertTrue(pumpUntil { !vm.generating })
+
+        server.takeRequest(2, TimeUnit.SECONDS)
+        val second = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertTrue("历史里应含正常中文", second.contains("她抬了下眼"))
+        assertFalse("历史里不该含拉丁乱码", second.contains("å¥¹"))
+    }
+
+    @Test
+    fun retryReplacesFailedMessage() {        server.enqueue(MockResponse().setResponseCode(500).setBody("{\"error\":\"boom\"}"))
         val chatId = vm.startChat("c_alan", "阿岚")
         vm.sendMessage("在吗")
         assertTrue(pumpUntil { !vm.generating })

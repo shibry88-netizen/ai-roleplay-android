@@ -170,14 +170,17 @@ object Prompt {
         text = fenceRe.replace(text, "")
             .replace("```", "")
             .trim()
-        return text to delta
+        // 网关把 UTF-8 当 cp1252 解码时，正文会整体变成 å¥¹æŠ¬ 这种形态
+        return TextRepair.fixLines(text) to delta
     }
 
     fun parseDelta(jsonText: String): StateDelta? {
         return try {
             val obj: JsonObject = json.parseToJsonElement(jsonText).jsonObject
             fun v(key: String): Int = obj[key]?.jsonPrimitive?.intOrNull ?: 0
-            fun s(key: String): String? = obj[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            fun s(key: String): String? = obj[key]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+                ?.let { TextRepair.fix(it) }
             StateDelta(
                 m = v("m").coerceIn(-8, 8),
                 d = v("d").coerceIn(-8, 8),

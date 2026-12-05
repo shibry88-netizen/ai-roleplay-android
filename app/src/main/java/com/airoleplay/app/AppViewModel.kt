@@ -25,6 +25,7 @@ import com.airoleplay.app.data.World
 import com.airoleplay.app.data.newId
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.StateText
+import com.airoleplay.app.domain.TextRepair
 import com.airoleplay.app.net.LlmClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -356,7 +357,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun buildHistory(messages: List<ChatMessage>): List<Pair<String, String>> {
         return messages.takeLast(24).mapNotNull { m ->
-            val body = m.text.trim()
+            // 旧版本存下来的乱码要在这里洗一遍，否则模型会照着乱码往下写
+            val body = TextRepair.fixLines(m.text).trim()
             if (body.isEmpty() || m.failed) null
             else if (m.role == "user") "user" to body else "assistant" to body
         }
@@ -364,12 +366,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun visiblePart(raw: String): String {
         val start = raw.indexOf("<state>")
-        if (start >= 0) {
+        val body = if (start >= 0) {
             val end = raw.indexOf("</state>", start)
-            if (end >= 0) return (raw.substring(0, start) + raw.substring(end + 8)).trim()
-            return raw.substring(0, start).trim()
-        }
-        return raw.trim()
+            if (end >= 0) (raw.substring(0, start) + raw.substring(end + 8)).trim()
+            else raw.substring(0, start).trim()
+        } else raw.trim()
+        // 流式过程中就修，避免先看到一屏乱码再突然变成正常中文
+        return TextRepair.fixLines(body)
     }
 
     private fun saveNow() {

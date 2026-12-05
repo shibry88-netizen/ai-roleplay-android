@@ -2,11 +2,17 @@ package com.airoleplay.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -24,7 +30,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.ui.components.JingBottomBar
@@ -91,7 +99,12 @@ fun JingApp(vm: AppViewModel = viewModel()) {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (isRoot) {
+            AnimatedVisibility(
+                visible = isRoot,
+                enter = fadeIn(tween(240, delayMillis = 60)) +
+                    slideInVertically(tween(280, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) { it / 4 },
+                exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 5 }
+            ) {
                 Box(Modifier.navigationBarsPadding()) {
                     JingBottomBar(navKind, onSelect = { kind ->
                         root(
@@ -116,12 +129,36 @@ fun JingApp(vm: AppViewModel = viewModel()) {
             AnimatedContent(
                 targetState = current,
                 transitionSpec = {
-                    (fadeIn(tween(260)) + slideInHorizontally(tween(300)) { it / 10 })
-                        .togetherWith(fadeOut(tween(160)) + slideOutHorizontally(tween(220)) { -it / 14 })
+                    // 收尾很长、起手很快：像镜头对焦，而不是平移
+                    val focusEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                    val dropEase = CubicBezierEasing(0.4f, 0f, 0.6f, 1f)
+                    (
+                        fadeIn(tween(300, delayMillis = 40, easing = focusEase)) +
+                            scaleIn(tween(420, easing = focusEase), initialScale = 0.962f)
+                        ).togetherWith(
+                        fadeOut(tween(300, easing = dropEase)) +
+                            scaleOut(tween(420, easing = focusEase), targetScale = 1.038f)
+                    )
                 },
                 label = "route"
             ) { route ->
-                when (route) {
+                // 模糊按过渡进度驱动：新页从虚化里浮现，旧页虚化后散掉
+                val blurState = transition.animateFloat(
+                    transitionSpec = { tween(420, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)) },
+                    label = "route-blur"
+                ) { state ->
+                    when (state) {
+                        EnterExitState.PreEnter -> 20f
+                        EnterExitState.Visible -> 0f
+                        EnterExitState.PostExit -> 24f
+                    }
+                }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .blur(blurState.value.dp)
+                ) {
+                    when (route) {
                     is Route.Home -> HomeScreen(
                         vm = vm,
                         onOpenCharacter = { push(Route.Character(it)) },
@@ -217,6 +254,7 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                         onBack = { pop() },
                         onOpenChat = { push(Route.Chat(it)) }
                     )
+                    }
                 }
             }
         }

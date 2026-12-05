@@ -1,10 +1,24 @@
-<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <!-- 简约弯月 + 星点，暖金 -->
-    <path android:fillColor="#D9B877"
-        android:pathData="M64,30a24,24 0 1,0 14,40a20,20 0 1,1 -14,-40z"/>
-    <path android:fillColor="#ECE9E2"
-        android:pathData="M40,34l1.6,4.4l4.4,1.6l-4.4,1.6l-1.6,4.4l-1.6,-4.4l-4.4,-1.6l4.4,-1.6z"/>
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M54,26 A28,28 0 1,1 53.9,26"
+        android:strokeColor="#D9B877"
+        android:strokeWidth="1.6"
+        android:strokeAlpha="0.55" />
+    <path
+        android:pathData="M40,68 A20,20 0 0,1 68,68"
+        android:strokeColor="#E8C88E"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M32,68 L76,68"
+        android:strokeColor="#E8C88E"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M54,36 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0"
+        android:fillColor="#E8C88E" />
 </vector>

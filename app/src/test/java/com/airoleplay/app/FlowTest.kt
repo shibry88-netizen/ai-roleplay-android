@@ -1,0 +1,186 @@
+package com.airoleplay.app
+
+import android.app.Application
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.airoleplay.app.data.ApiConfig
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [33])
+class FlowTest {
+
+    private lateinit var server: MockWebServer
+    private lateinit var vm: AppViewModel
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        vm = AppViewModel(app)
+        vm.store.update { d -> d.copy(chats = emptyList(), memories = emptyList()) }
+        vm.saveConfig(
+            ApiConfig(
+                base = server.url("/v1").toString().trimEnd('/'),
+                key = "sk-test",
+                model = "gpt-4o",
+                format = "openai"
+            )
+        )
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    private fun sseOf(content: String): String {
+        val payload = buildJsonObject {
+            put("choices", buildJsonArray {
+                add(buildJsonObject {
+                    put("delta", buildJsonObject { put("content", content) })
+                })
+            })
+        }.toString()
+        return "data: $payload\n\ndata: [DONE]\n\n"
+    }
+
+    private fun pumpUntil(timeoutMs: Long = 8000, cond: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (cond()) return true
+            Thread.sleep(30)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        return cond()
+    }
+
+    @Test
+    fun fullTurn() {
+        val reply = "<state>{\"m\":6,\"d\":3,\"de\":0,\"shame\":-1,\"scene\":\"星港 · 观星台\"," +
+            "\"thought\":\"他今天不太一样。\",\"reason\":\"你露出了疲惫\"}</state>\n" +
+            "*她放下手里的星图。*\n「坐下。别站着说话。」"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply)))
+
+        val chatId = vm.startChat("c_livia", "莉薇娅")
+        val before = vm.store.character("c_livia")!!.state
+        vm.sendMessage("今天好累，能陪我说说话吗？")
+        assertTrue("生成未结束", pumpUntil { !vm.generating })
+
+        val chat = vm.store.chat(chatId)!!
+        assertEquals(3, chat.messages.size)
+        val last = chat.messages.last()
+        assertNotNull(last.card)
+        assertTrue(last.text.contains("坐下"))
+        val after = vm.store.character("c_livia")!!.state
+        assertEquals(before.m + 6, after.m)
+        assertEquals(before.d + 3, after.d)
+        assertEquals("星港 · 观星台", after.scene)
+
+        val request = server.takeRequest(2, TimeUnit.SECONDS)!!
+        val bodyText = request.body.readUtf8()
+        listOf("【角色描述】", "【角色设定】", "【当前状态值】", "[m] 心情", "[shame] 羞耻度", "【世界模板】", "【输出格式】")
+            .forEach { assertTrue("prompt missing $it", bodyText.contains(it)) }
+
+        val reloaded = AppViewModel(ApplicationProvider.getApplicationContext())
+        assertEquals(3, reloaded.store.chat(chatId)?.messages?.size)
+        assertEquals(before.m + 6, reloaded.store.character("c_livia")!!.state.m)
+    }
+
+    @Test
+    fun groupTurn() {
+        val reply = "<state>{\"m\":2,\"d\":1,\"de\":0,\"shame\":0,\"reason\":\"气氛缓和\"}</state>\n" +
+            "莉薇娅：先把湿外套脱了。\n沈夜：热水在炉子上，自己倒。"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply)))
+
+        val chatId = vm.startChat("g_nightboat", "夜航船")
+        vm.sendMessage("@莉薇娅 @沈夜 外面雨太大了")
+        assertTrue(pumpUntil { !vm.generating })
+
+        val chat = vm.store.chat(chatId)!!
+        val ai = chat.messages.filter { it.role == "ai" }.drop(1) // 第一条是开场白
+        assertEquals(2, ai.size)
+        assertTrue(ai.any { it.speakerName == "莉薇娅" && it.text.contains("湿外套") })
+        assertTrue(ai.any { it.speakerName == "沈夜" && it.text.contains("热水") })
+        assertNotNull(ai.last().card)
+        assertTrue(ai.dropLast(1).all { it.card == null })
+
+        val bodyText = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertTrue(bodyText.contains("本轮只让 莉薇娅、沈夜 回应"))
+    }
+
+    @Test
+    fun claudeTurn() {
+        vm.saveConfig(
+            ApiConfig(
+                base = server.url("").toString().trimEnd('/'),
+                key = "sk-ant",
+                model = "claude-sonnet-4-5",
+                format = "claude"
+            )
+        )
+        val payload = buildJsonObject {
+            put("type", "content_block_delta")
+            put("delta", buildJsonObject {
+                put("type", "text_delta")
+                put("text", "<state>{\"m\":1,\"d\":0,\"de\":0,\"shame\":0}</state>\n「嗯。」")
+            })
+        }.toString()
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("event: content_block_delta\ndata: $payload\n\ndata: [DONE]\n\n")
+        )
+
+        val chatId = vm.startChat("c_shenye", "沈夜")
+        vm.sendMessage("在吗")
+        assertTrue(pumpUntil { !vm.generating })
+
+        val chat = vm.store.chat(chatId)!!
+        assertTrue(chat.messages.last().text.contains("嗯"))
+        val req = server.takeRequest(2, TimeUnit.SECONDS)!!
+        assertEquals("/v1/messages", req.path)
+        assertEquals("sk-ant", req.getHeader("x-api-key"))
+        val bodyText = req.body.readUtf8()
+        assertTrue(bodyText.contains("\"system\""))
+        assertTrue(bodyText.contains("\"stream\":true"))
+    }
+
+    @Test
+    fun retryReplacesFailedMessage() {
+        server.enqueue(MockResponse().setResponseCode(500).setBody("{\"error\":\"boom\"}"))
+        val chatId = vm.startChat("c_alan", "阿岚")
+        vm.sendMessage("在吗")
+        assertTrue(pumpUntil { !vm.generating })
+        val failed = vm.store.chat(chatId)!!.messages.last()
+        assertTrue(failed.failed)
+
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody(sseOf("<state>{\"m\":2,\"d\":1,\"de\":0,\"shame\":0}</state>\n「在。」"))
+        )
+        vm.retryLast()
+        assertTrue(pumpUntil { !vm.generating })
+        val chat = vm.store.chat(chatId)!!
+        assertEquals(0, chat.messages.count { it.failed })
+        assertTrue(chat.messages.last().text.contains("在"))
+        assertEquals(3, chat.messages.size)
+    }
+}

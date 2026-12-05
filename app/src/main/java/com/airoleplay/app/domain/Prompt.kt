@@ -1,0 +1,225 @@
+package com.airoleplay.app.domain
+
+import com.airoleplay.app.data.CharState
+import com.airoleplay.app.data.Character
+import com.airoleplay.app.data.MemoryNode
+import com.airoleplay.app.data.StateDelta
+import com.airoleplay.app.data.World
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+object StateText {
+    fun moodLabel(v: Int) = when {
+        v >= 80 -> "心情很好"
+        v >= 60 -> "心情平稳"
+        v >= 40 -> "有些低落"
+        v >= 20 -> "明显不快"
+        else -> "几乎不想说话"
+    }
+
+    fun depLabel(v: Int) = when {
+        v >= 80 -> "高度依赖，会主动寻找你"
+        v >= 55 -> "开始在意你的回应"
+        v >= 30 -> "保持距离，但愿意听"
+        else -> "疏离，不期待你留下"
+    }
+
+    fun devLabel(v: Int) = when {
+        v >= 75 -> "亲密尺度很高，会主动试探"
+        v >= 50 -> "允许更近的身体距离"
+        v >= 25 -> "偶尔松口，仍会收回"
+        else -> "守着界限，回避亲密话题"
+    }
+
+    fun shameLabel(v: Int) = when {
+        v >= 75 -> "极度羞耻，口头否认，身体诚实"
+        v >= 50 -> "口是心非，被看穿会恼"
+        v >= 25 -> "略不自在，但能承认"
+        else -> "坦然，不避讳"
+    }
+}
+
+object Prompt {
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    fun build(
+        name: String,
+        desc: String,
+        persona: String,
+        scenario: String,
+        greeting: String,
+        example: String,
+        state: CharState,
+        worlds: List<World>,
+        memories: List<MemoryNode>,
+        isGroup: Boolean,
+        memberNames: List<String> = emptyList()
+    ): String = buildString {
+        appendLine("你正在参与一场沉浸式中文角色扮演。不得跳出角色，不得提及自己是 AI、模型或程序，不得解释设定。")
+        if (isGroup) {
+            appendLine("你同时扮演：${memberNames.joinToString("、")}。每位角色有自己的性格、口吻与立场，彼此可以互动、分歧或沉默。")
+        }
+        appendLine()
+
+        appendLine("【角色描述】")
+        appendLine(desc.ifBlank { "（未填写）" })
+        appendLine()
+
+        appendLine("【角色设定】")
+        appendLine("姓名：$name")
+        if (persona.isNotBlank()) appendLine("性格：$persona")
+        if (scenario.isNotBlank()) appendLine("场景：$scenario")
+        if (example.isNotBlank()) appendLine("对话示例：\n$example")
+        if (greeting.isNotBlank()) appendLine("开场白：\n$greeting")
+        appendLine()
+
+        appendLine("【当前状态值】（0-100，数值决定她的态度与身体距离，必须严格体现）")
+        appendLine("[m] 心情 ${state.m} —— ${StateText.moodLabel(state.m)}")
+        appendLine("[d] 依赖度 ${state.d} —— ${StateText.depLabel(state.d)}")
+        appendLine("[de] 开发度 ${state.de} —— ${StateText.devLabel(state.de)}")
+        appendLine("[shame] 羞耻度 ${state.shame} —— ${StateText.shameLabel(state.shame)}")
+        if (state.scene.isNotBlank()) appendLine("当前场景：${state.scene}")
+        if (state.thought.isNotBlank()) appendLine("她上一轮没说完的心里话：${state.thought}")
+        appendLine()
+
+        if (worlds.isNotEmpty()) {
+            appendLine("【世界模板】")
+            worlds.forEach { w ->
+                appendLine("《${w.name}》${w.desc}")
+                if (w.base.isNotBlank()) appendLine("基础设定：${w.base}")
+                if (w.era.isNotBlank()) appendLine("时代：${w.era}")
+                if (w.rule.isNotBlank()) appendLine("规则：\n${w.rule}")
+                appendLine()
+            }
+        }
+
+        if (memories.isNotEmpty()) {
+            appendLine("【记忆】（你们之间已经发生过的事，不要重复询问）")
+            memories.takeLast(8).forEach { appendLine("- ${it.text}") }
+            appendLine()
+        }
+
+        appendLine("【表演要求】")
+        appendLine("1. 用动作、停顿、视线和环境细节代替直白抒情；对白用「」包裹，动作描写用 *斜体* 包裹。")
+        appendLine("2. 回复 2-5 句，不要长篇独白，不要替玩家行动或决定。")
+        appendLine("3. m 低时冷淡、句子变短；d 高时会主动靠近、追问；de 高时允许更近的身体距离；shame 高时口是心非、被戳穿会恼。")
+        appendLine("4. 玩家的言行必须先被「感受」，再被回应；被冒犯时不要立刻原谅。")
+        if (isGroup) {
+            appendLine("5. 多人场景：只让本次应当回应的人说话（通常 1-2 人），每行以「角色名：」开头，例如「沈夜：……」。不要替玩家说话。")
+        }
+        appendLine()
+
+        appendLine("【输出格式】")
+        appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
+        appendLine("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"scene\":\"当前场景，可留空\",\"thought\":\"一句没说完的心里话\",\"reason\":\"用一句话说明本轮数值变化的依据\"}</state>")
+        appendLine("四项均为**本轮增量**，整数，范围 -8 到 8，没有变化写 0。")
+        appendLine("状态块之后换行，再输出角色台词。")
+    }
+
+    /** 从模型输出里剥离状态块，返回 [纯文本, 增量]。 */
+    fun splitState(raw: String): Pair<String, StateDelta?> {
+        val regex = Regex("<state>\\s*(\\{.*?})\\s*</state>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val match = regex.find(raw)
+        var delta: StateDelta? = null
+        if (match != null) {
+            delta = parseDelta(match.groupValues[1])
+        } else {
+            // 模型偶尔漏掉标签，直接给 JSON
+            val loose = Regex("\\{\\s*\"m\"\\s*:.*?}", RegexOption.DOT_MATCHES_ALL).find(raw)
+            if (loose != null && (raw.contains("\"shame\"") || raw.contains("\"d\""))) {
+                delta = parseDelta(loose.value)
+            }
+        }
+        var text = raw.replace(regex, "")
+        if (match == null && delta != null) {
+            text = text.replace(Regex("\\{\\s*\"m\"\\s*:.*?}", RegexOption.DOT_MATCHES_ALL), "")
+        }
+        text = text.replace(Regex("^\\s*```(json)?", RegexOption.IGNORE_CASE), "")
+            .replace("```", "")
+            .trim()
+        return text to delta
+    }
+
+    fun parseDelta(jsonText: String): StateDelta? {
+        return try {
+            val obj: JsonObject = json.parseToJsonElement(jsonText).jsonObject
+            fun v(key: String): Int = obj[key]?.jsonPrimitive?.intOrNull ?: 0
+            fun s(key: String): String? = obj[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            StateDelta(
+                m = v("m").coerceIn(-8, 8),
+                d = v("d").coerceIn(-8, 8),
+                de = v("de").coerceIn(-8, 8),
+                shame = v("shame").coerceIn(-8, 8),
+                reason = s("reason") ?: "",
+                scene = s("scene"),
+                thought = s("thought")
+            )
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /** 模型没给状态块时的语义兜底。 */
+    fun fallbackDelta(userText: String, state: CharState): StateDelta {
+        val t = userText
+        var m = 0
+        var d = 0
+        var de = 0
+        var shame = 0
+        var reason = ""
+
+        val warm = listOf("谢谢", "喜欢", "在意", "关心", "陪你", "辛苦", "温柔", "好看", "厉害", "想你", "抱", "别怕", "我在")
+        val cold = listOf("滚", "讨厌", "烦", "闭嘴", "蠢", "恶心", "恨你", "废物", "无聊", "随便")
+        val intimate = listOf("亲", "吻", "靠近", "抱紧", "腰", "耳", "想你", "喜欢你", "单独")
+        val command = listOf("命令", "必须", "听话", "不许", "跪下", "求我")
+        val fragile = listOf("难过", "累", "害怕", "哭", "孤独", "撑不住", "对不起")
+
+        fun hits(list: List<String>) = list.count { t.contains(it) }
+
+        val w = hits(warm)
+        val c = hits(cold)
+        val i = hits(intimate)
+        val cmd = hits(command)
+        val f = hits(fragile)
+
+        if (w > 0) { m += minOf(2 + w, 5); d += minOf(1 + w / 2, 3); reason = "你表达了善意" }
+        if (f > 0) { m += 1; d += minOf(2 + f, 4); reason = "你露出了脆弱的一面" }
+        if (c > 0) { m -= minOf(3 + c * 2, 8); d -= minOf(1 + c, 4); reason = "你的话刺伤了她" }
+        if (i > 0) {
+            de += minOf(1 + i, 3)
+            shame += if (state.shame > 50) 2 else -1
+            if (state.d < 35) { m -= 1; reason = "过于亲密的试探让她退了一步" }
+        }
+        if (cmd > 0) {
+            if (state.d >= 55) { de += 2; shame += 1; m += 1 } else { m -= 3; d -= 1 }
+            reason = "你在试探她的服从边界"
+        }
+        if (t.length > 80) { d += 1; reason = reason.ifBlank { "你认真说了很长一段话" } }
+        if (t.contains("?") || t.contains("？")) d += 1
+
+        // 关系阶段修正：疏离时正向收益衰减，羞耻高时开发度更难涨
+        if (state.d < 30 && m > 0) m = (m * 0.6f).toInt().coerceAtLeast(1)
+        if (state.shame > 70 && de > 0) de = minOf(de, 1)
+        if (d > 0 && state.d > 85) d = 0
+
+        if (m == 0 && d == 0 && de == 0 && shame == 0) {
+            m = 1
+            reason = "平静的交流"
+        }
+        return StateDelta(m = m, d = d, de = de, shame = shame, reason = reason)
+    }
+
+    fun apply(state: CharState, delta: StateDelta): CharState = state.copy(
+        m = (state.m + delta.m).coerceIn(0, 100),
+        d = (state.d + delta.d).coerceIn(0, 100),
+        de = (state.de + delta.de).coerceIn(0, 100),
+        shame = (state.shame + delta.shame).coerceIn(0, 100),
+        scene = delta.scene ?: state.scene,
+        thought = delta.thought ?: state.thought
+    )
+}

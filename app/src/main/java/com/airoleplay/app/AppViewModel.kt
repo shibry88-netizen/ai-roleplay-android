@@ -1,0 +1,420 @@
+package com.airoleplay.app
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.airoleplay.app.data.ApiConfig
+import com.airoleplay.app.data.AppData
+import com.airoleplay.app.data.CharState
+import com.airoleplay.app.data.Character
+import com.airoleplay.app.data.ChatMessage
+import com.airoleplay.app.data.ChatSession
+import com.airoleplay.app.data.GroupChat
+import com.airoleplay.app.data.MemoryNode
+import com.airoleplay.app.data.ModelOption
+import com.airoleplay.app.data.StateCard
+import com.airoleplay.app.data.Store
+import com.airoleplay.app.data.World
+import com.airoleplay.app.data.newId
+import com.airoleplay.app.domain.Prompt
+import com.airoleplay.app.domain.StateText
+import com.airoleplay.app.net.LlmClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+
+    val store = Store(app)
+    val data: StateFlow<AppData> = store.data
+
+    private val llm = LlmClient()
+
+    var activeChatId by mutableStateOf<String?>(null)
+        private set
+    var streamingText by mutableStateOf("")
+        private set
+    var generating by mutableStateOf(false)
+        private set
+    var banner by mutableStateOf<String?>(null)
+        private set
+
+    private var genJob: Job? = null
+
+    fun clearBanner() { banner = null }
+    fun say(msg: String) { banner = msg }
+
+    // ---------------- 会话 ----------------
+
+    fun chatOf(id: String?): ChatSession? = store.chat(id)
+
+    fun startChat(ownerId: String, ownerName: String): String {
+        val existing = store.data.value.chats
+            .filter { it.ownerId == ownerId }
+            .maxByOrNull { it.updatedAt }
+        val chat = existing ?: ChatSession(
+            id = newId("ch_"),
+            ownerId = ownerId,
+            ownerName = ownerName,
+            title = "第 1 段对话",
+            createdAt = System.currentTimeMillis(),
+            updatedAt = System.currentTimeMillis()
+        ).also { c ->
+            val greeting = greetingOf(ownerId)
+            val withGreeting = if (greeting.isNotBlank()) {
+                c.copy(messages = listOf(ChatMessage(id = newId("m_"), role = "ai", text = greeting, speakerId = ownerId, ts = System.currentTimeMillis())))
+            } else c
+            store.upsertChat(withGreeting)
+        }
+        activeChatId = chat.id
+        return chat.id
+    }
+
+    fun openChat(chatId: String) { activeChatId = chatId }
+
+    fun closeChat() {
+        stopGenerating()
+        activeChatId = null
+    }
+
+    private fun greetingOf(ownerId: String): String {
+        store.character(ownerId)?.let { return it.greeting }
+        return store.group(ownerId)?.let { g ->
+            val first = g.memberIds.firstOrNull()?.let { store.character(it) }
+            first?.greeting.orEmpty()
+        } ?: ""
+    }
+
+    fun deleteChat(id: String) {
+        if (activeChatId == id) activeChatId = null
+        store.deleteChat(id)
+    }
+
+    fun newChatFor(ownerId: String, ownerName: String) {
+        val count = store.data.value.chats.count { it.ownerId == ownerId } + 1
+        val chat = ChatSession(
+            id = newId("ch_"),
+            ownerId = ownerId,
+            ownerName = ownerName,
+            title = "第 $count 段对话",
+            createdAt = System.currentTimeMillis(),
+            updatedAt = System.currentTimeMillis()
+        )
+        val greeting = greetingOf(ownerId)
+        val withGreeting = if (greeting.isNotBlank()) {
+            chat.copy(messages = listOf(ChatMessage(id = newId("m_"), role = "ai", text = greeting, speakerId = ownerId, ts = System.currentTimeMillis())))
+        } else chat
+        store.upsertChat(withGreeting)
+        activeChatId = withGreeting.id
+    }
+
+    // ---------------- 生成 ----------------
+
+    fun sendMessage(rawText: String) = startTurn(rawText, appendUser = true)
+
+    fun retryLast() {
+        val chat = store.chat(activeChatId) ?: return
+        val lastUser = chat.messages.lastOrNull { it.role == "user" && !it.failed } ?: return
+        val cleaned = chat.copy(messages = chat.messages.filterNot { it.failed })
+        store.upsertChat(cleaned)
+        startTurn(lastUser.text, appendUser = false)
+    }
+
+    private fun startTurn(rawText: String, appendUser: Boolean) {
+        val text = rawText.trim()
+        if (text.isEmpty() || generating) return
+        val chat = store.chat(activeChatId) ?: return
+        val cfg = store.config.value
+        if (cfg.key.isBlank() || cfg.base.isBlank()) {
+            banner = "先在「设置」里填写 API 地址与密钥"
+            return
+        }
+
+        val base = if (appendUser) {
+            val userMsg = ChatMessage(id = newId("m_"), role = "user", text = text, ts = System.currentTimeMillis())
+            chat.copy(messages = chat.messages + userMsg, updatedAt = System.currentTimeMillis())
+        } else {
+            chat.copy(messages = chat.messages.filterNot { it.failed }, updatedAt = System.currentTimeMillis())
+        }
+        store.upsertChat(base)
+
+        val ownerIsGroup = store.group(chat.ownerId) != null
+        val character = store.character(chat.ownerId)
+        val group = store.group(chat.ownerId)
+        val state = character?.state ?: group?.state ?: CharState()
+
+        val memberNames = group?.memberIds?.mapNotNull { store.character(it)?.name }.orEmpty()
+        val system = Prompt.build(
+            name = character?.name ?: group?.name ?: "角色",
+            desc = character?.desc ?: group?.desc.orEmpty(),
+            persona = character?.persona.orEmpty(),
+            scenario = character?.scenario.orEmpty(),
+            greeting = character?.greeting.orEmpty(),
+            example = character?.example.orEmpty(),
+            state = state,
+            worlds = worldsOf(character, group),
+            memories = store.data.value.memories.filter { it.ownerId == chat.ownerId },
+            isGroup = ownerIsGroup,
+            memberNames = memberNames
+        )
+        val historyMessages = if (appendUser) base.messages.dropLast(1)
+        else base.messages.dropLastWhile { it.role == "user" }
+        val history = buildHistory(historyMessages)
+        val cfgNow = store.config.value
+        var promptUser = text
+        if (group != null) {
+            val mentioned = group.memberIds
+                .mapNotNull { store.character(it) }
+                .filter { text.contains("@" + it.name) }
+            if (mentioned.isNotEmpty()) {
+                promptUser += "\n\n（本轮只让 ${mentioned.joinToString("、") { it.name }} 回应，其他人保持沉默）"
+            }
+        }
+
+        generating = true
+        streamingText = ""
+        val sb = StringBuilder()
+
+        genJob = viewModelScope.launch {
+            try {
+                llm.stream(cfgNow, system, history, promptUser).collect { chunk ->
+                    sb.append(chunk)
+                    streamingText = visiblePart(sb.toString())
+                }
+                commit(chat.id, text, sb.toString(), ownerIsGroup)
+            } catch (c: CancellationException) {
+                if (sb.isNotEmpty()) commit(chat.id, text, sb.toString(), ownerIsGroup, partial = true)
+                throw c
+            } catch (t: Throwable) {
+                val msg = t.message ?: "网络异常"
+                val err = ChatMessage(
+                    id = newId("m_"), role = "ai",
+                    text = "没能连上模型：$msg",
+                    ts = System.currentTimeMillis(), failed = true
+                )
+                store.chat(chat.id)?.let { c ->
+                    store.upsertChat(c.copy(messages = c.messages + err, updatedAt = System.currentTimeMillis()))
+                }
+            } finally {
+                generating = false
+                streamingText = ""
+                genJob = null
+                saveNow()
+            }
+        }
+    }
+
+    fun stopGenerating() {
+        genJob?.cancel()
+        genJob = null
+        generating = false
+        streamingText = ""
+    }
+
+    private fun commit(chatId: String, userText: String, raw: String, isGroup: Boolean, partial: Boolean = false) {
+        val chat = store.chat(chatId) ?: return
+        if (raw.isBlank()) return
+        val (visible, parsed) = Prompt.splitState(raw)
+        if (visible.isBlank()) return
+
+        val ownerId = chat.ownerId
+        val character = store.character(ownerId)
+        val group = store.group(ownerId)
+        val state = character?.state ?: group?.state ?: CharState()
+        val delta = parsed ?: Prompt.fallbackDelta(userText, state)
+        val newState = Prompt.apply(state, delta)
+        store.updateState(ownerId, newState)
+
+        val now = System.currentTimeMillis()
+        val card = StateCard(
+            m = newState.m, d = newState.d, de = newState.de, shame = newState.shame,
+            dm = delta.m, dd = delta.d, dde = delta.de, dshame = delta.shame,
+            reason = delta.reason.ifBlank { "这一轮的情绪变化" },
+            scene = newState.scene,
+            thought = newState.thought
+        )
+
+        val newMessages = mutableListOf<ChatMessage>()
+        if (isGroup && group != null) {
+            val segs = splitGroup(visible, group)
+            segs.forEachIndexed { idx, (speaker, body) ->
+                newMessages += ChatMessage(
+                    id = newId("m_"), role = "ai", text = body,
+                    speakerId = speaker?.id, speakerName = speaker?.name,
+                    card = if (idx == segs.lastIndex) card else null,
+                    ts = now + idx
+                )
+            }
+        } else {
+            newMessages += ChatMessage(
+                id = newId("m_"), role = "ai", text = visible,
+                speakerId = character?.id, speakerName = character?.name,
+                card = card, ts = now
+            )
+        }
+
+        val updated = chat.copy(messages = chat.messages + newMessages, updatedAt = now)
+        store.upsertChat(updated)
+
+        maybeRemember(updated, userText, visible, newState)
+    }
+
+    private fun maybeRemember(chat: ChatSession, userText: String, reply: String, state: CharState) {
+        val rounds = store.config.value.memoryRounds.coerceIn(2, 20)
+        val aiCount = chat.messages.count { it.role == "ai" }
+        if (aiCount % rounds != 0) return
+        val summary = buildString {
+            append("第 ${aiCount} 次交谈：")
+            append("你说「${userText.take(36)}」；")
+            append("她回应「${reply.replace("\n", " ").take(40)}」。")
+            append("（[m]${state.m} [d]${state.d} [de]${state.de} [shame]${state.shame}）")
+        }
+        store.addMemory(
+            MemoryNode(
+                id = newId("mem_"), ownerId = chat.ownerId, chatId = chat.id,
+                text = summary, ts = System.currentTimeMillis()
+            )
+        )
+    }
+
+    private fun splitGroup(text: String, group: GroupChat): List<Pair<Character?, String>> {
+        val members = group.memberIds.mapNotNull { store.character(it) }
+        val result = mutableListOf<Pair<Character?, String>>()
+        var current: Character? = null
+        val buffer = StringBuilder()
+        text.lines().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) return@forEach
+            val hit = members.firstOrNull { m ->
+                trimmed.startsWith("${m.name}：") || trimmed.startsWith("${m.name}:") ||
+                    trimmed.startsWith("【${m.name}】")
+            }
+            if (hit != null) {
+                if (buffer.isNotBlank()) result += current to buffer.toString().trim()
+                buffer.clear()
+                current = hit
+                buffer.append(
+                    trimmed.removePrefix("${hit.name}：").removePrefix("${hit.name}:")
+                        .removePrefix("【${hit.name}】").trim()
+                )
+            } else {
+                if (buffer.isNotEmpty()) buffer.append("\n")
+                buffer.append(trimmed)
+            }
+        }
+        if (buffer.isNotBlank()) result += current to buffer.toString().trim()
+        if (result.isEmpty()) return listOf(members.firstOrNull() to text.trim())
+        return result
+    }
+
+    private fun worldsOf(character: Character?, group: GroupChat?): List<World> {
+        val ids = buildSet {
+            character?.worldRefs?.let { addAll(it) }
+            group?.memberIds?.forEach { mid ->
+                store.character(mid)?.worldRefs?.let { addAll(it) }
+            }
+        }
+        return ids.mapNotNull { store.world(it) }
+    }
+
+    private fun buildHistory(messages: List<ChatMessage>): List<Pair<String, String>> {
+        return messages.takeLast(24).mapNotNull { m ->
+            val body = m.text.trim()
+            if (body.isEmpty() || m.failed) null
+            else if (m.role == "user") "user" to body else "assistant" to body
+        }
+    }
+
+    private fun visiblePart(raw: String): String {
+        val start = raw.indexOf("<state>")
+        if (start >= 0) {
+            val end = raw.indexOf("</state>", start)
+            if (end >= 0) return (raw.substring(0, start) + raw.substring(end + 8)).trim()
+            return raw.substring(0, start).trim()
+        }
+        return raw.trim()
+    }
+
+    private fun saveNow() {
+        store.flush()
+    }
+
+    // ---------------- 配置 ----------------
+
+    fun saveConfig(cfg: ApiConfig) = store.saveConfig(cfg)
+
+    fun fetchModels(onDone: (Result<List<ModelOption>>) -> Unit) {
+        viewModelScope.launch {
+            runCatching { llm.listModels(store.config.value) }
+                .onSuccess { ids ->
+                    onDone(Result.success(ids.map { inferModel(it) }))
+                }
+                .onFailure { onDone(Result.failure(it)) }
+        }
+    }
+
+    fun inferModel(id: String): ModelOption {
+        val lower = id.lowercase()
+        val reasoning = lower.contains("o1") || lower.contains("o3") || lower.contains("r1") || lower.contains("reason")
+        val ctx = when {
+            lower.contains("gemini") -> "1M"
+            lower.contains("claude") -> "200K"
+            lower.contains("gpt-4.1") || lower.contains("gpt-4o") -> "128K"
+            lower.contains("32k") -> "32K"
+            lower.contains("16k") -> "16K"
+            lower.contains("8k") -> "8K"
+            else -> "—"
+        }
+        return ModelOption(id = id, label = id, context = ctx, reasoning = reasoning)
+    }
+
+    // ---------------- 数据操作 ----------------
+
+    fun saveCharacter(c: Character) = store.upsertCharacter(c)
+
+    fun deleteCharacter(id: String) {
+        store.deleteCharacter(id)
+        if (activeChatId != null && store.chat(activeChatId)?.ownerId == id) activeChatId = null
+    }
+
+    fun saveWorld(w: World) = store.upsertWorld(w)
+    fun deleteWorld(id: String) = store.deleteWorld(id)
+    fun saveGroup(g: GroupChat) = store.upsertGroup(g)
+    fun deleteGroup(id: String) = store.deleteGroup(id)
+
+    fun memoriesFor(ownerId: String): List<MemoryNode> =
+        store.data.value.memories.filter { it.ownerId == ownerId }.sortedBy { it.ts }
+
+    fun deleteMemory(id: String) = store.deleteMemory(id)
+    fun clearMemories(ownerId: String) = store.clearMemories(ownerId)
+
+    fun resetState(ownerId: String) {
+        val ch = store.character(ownerId)
+        if (ch != null) store.updateState(ownerId, ch.state.copy(m = 50, d = 20, de = 10, shame = 40))
+        val g = store.group(ownerId)
+        if (g != null) store.updateState(ownerId, g.state.copy(m = 50, d = 20, de = 10, shame = 40))
+    }
+
+    fun stateSummary(state: CharState): String =
+        "[m] ${state.m} · [d] ${state.d} · [de] ${state.de} · [shame] ${state.shame}"
+
+    fun moodLabel(v: Int) = StateText.moodLabel(v)
+
+    fun timeLabel(ts: Long): String {
+        if (ts <= 0) return ""
+        val fmt = SimpleDateFormat("MM.dd HH:mm", Locale.CHINA)
+        return fmt.format(Date(ts))
+    }
+
+    fun chatsFor(ownerId: String): List<ChatSession> =
+        store.data.value.chats.filter { it.ownerId == ownerId }.sortedByDescending { it.updatedAt }
+}

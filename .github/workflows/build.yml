@@ -21,8 +21,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # ubuntu-latest runner 已预装 Android SDK，无需 setup-android（该 action 的 sdkmanager --update 会因
-      # "Failed to find package 'tools'" 失败）。只确认 SDK 存在并写 local.properties。
       - name: Locate preinstalled Android SDK
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
@@ -51,23 +49,26 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          # 保证版本号严格递增（run_number 从 1 开始，加 100 不会低于本地默认值）
           VERSION_CODE: ${{ github.run_number }}
-        run: gradle assembleRelease --no-daemon
+        run: |
+          export VERSION_CODE=$((100 + VERSION_CODE))
+          echo "versionCode=$VERSION_CODE"
+          gradle assembleRelease --no-daemon
 
       - name: Verify APK is signed
         run: |
           APK=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
           SIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
           echo "APK: $APK"
-          echo "apksigner: $SIGNER"
           "$SIGNER" verify --print-certs "$APK"
           mkdir -p dist
-          cp "$APK" "dist/jing-2.0.0-${{ github.run_number }}.apk"
+          cp "$APK" "dist/jing-3.0.0-${{ github.run_number }}.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: jing-2.0.0-${{ github.run_number }}
+          name: jing-3.0.0-${{ github.run_number }}
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -76,8 +77,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v2.0.0-build${{ github.run_number }}"
+          TAG="v3.0.0-build${{ github.run_number }}"
           gh release create "$TAG" dist/*.apk \
-            --title "境 2.0.0 (build ${{ github.run_number }})" \
-            --notes "状态引擎版：真实模型对话、[m]/[d]/[de]/[shame] 数值随对话变化、世界书、自定义世界、头像上传、会话持久化。" \
+            --title "境 3.0.0 原生版 (build ${{ github.run_number }})" \
+            --notes "Kotlin + Compose 全面重写：原生 UI、暗色重设计、流式对话、[m]/[d]/[de]/[shame] 状态引擎、世界书、群聊、记忆、头像。" \
             --latest || gh release upload "$TAG" dist/*.apk --clobber

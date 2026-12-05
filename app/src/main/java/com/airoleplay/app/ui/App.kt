@@ -1,0 +1,221 @@
+package com.airoleplay.app.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.airoleplay.app.AppViewModel
+import com.airoleplay.app.ui.components.JingBottomBar
+import com.airoleplay.app.ui.components.NavKind
+import com.airoleplay.app.ui.screens.CharacterEditScreen
+import com.airoleplay.app.ui.screens.CharacterScreen
+import com.airoleplay.app.ui.screens.ChatScreen
+import com.airoleplay.app.ui.screens.ChatsScreen
+import com.airoleplay.app.ui.screens.GroupEditScreen
+import com.airoleplay.app.ui.screens.GroupScreen
+import com.airoleplay.app.ui.screens.HistoryScreen
+import com.airoleplay.app.ui.screens.HomeScreen
+import com.airoleplay.app.ui.screens.MemoryScreen
+import com.airoleplay.app.ui.screens.SettingsScreen
+import com.airoleplay.app.ui.screens.WorldEditScreen
+import com.airoleplay.app.ui.screens.WorldsScreen
+import com.airoleplay.app.ui.theme.Ink
+
+sealed interface Route {
+    data object Home : Route
+    data object Chats : Route
+    data object Worlds : Route
+    data object Settings : Route
+    data class Character(val id: String) : Route
+    data class CharacterEdit(val id: String, val templateId: String? = null) : Route
+    data class Chat(val chatId: String) : Route
+    data class WorldEdit(val id: String) : Route
+    data class Group(val id: String) : Route
+    data class GroupEdit(val id: String?) : Route
+    data class Memory(val ownerId: String, val ownerName: String) : Route
+    data class History(val ownerId: String, val ownerName: String) : Route
+}
+
+@Composable
+fun JingApp(vm: AppViewModel = viewModel()) {
+    var stack by remember { mutableStateOf<List<Route>>(listOf(Route.Home)) }
+    val current = stack.lastOrNull() ?: Route.Home
+
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(vm.banner) {
+        vm.banner?.let {
+            snackbar.showSnackbar(it)
+            vm.clearBanner()
+        }
+    }
+
+    fun push(route: Route) { stack = stack + route }
+    fun pop() { if (stack.size > 1) stack = stack.dropLast(1) }
+    fun root(route: Route) { stack = listOf(route) }
+
+    val isRoot = current is Route.Home || current is Route.Chats || current is Route.Worlds || current is Route.Settings
+    val navKind = when (current) {
+        is Route.Home -> NavKind.Home
+        is Route.Chats -> NavKind.Chat
+        is Route.Worlds -> NavKind.World
+        is Route.Settings -> NavKind.Settings
+        else -> NavKind.Home
+    }
+
+    Scaffold(
+        containerColor = Ink.Bg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            if (isRoot) {
+                Box(Modifier.navigationBarsPadding()) {
+                    JingBottomBar(navKind, onSelect = { kind ->
+                        root(
+                            when (kind) {
+                                NavKind.Home -> Route.Home
+                                NavKind.Chat -> Route.Chats
+                                NavKind.World -> Route.Worlds
+                                NavKind.Settings -> Route.Settings
+                            }
+                        )
+                    })
+                }
+            }
+        }
+    ) { padding ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Transparent)
+                .padding(padding)
+        ) {
+            AnimatedContent(
+                targetState = current,
+                transitionSpec = {
+                    (fadeIn(tween(260)) + slideInHorizontally(tween(300)) { it / 10 })
+                        .togetherWith(fadeOut(tween(160)) + slideOutHorizontally(tween(220)) { -it / 14 })
+                },
+                label = "route"
+            ) { route ->
+                when (route) {
+                    is Route.Home -> HomeScreen(
+                        vm = vm,
+                        onOpenCharacter = { push(Route.Character(it)) },
+                        onOpenGroup = { push(Route.Group(it)) },
+                        onOpenChat = { push(Route.Chat(it)) },
+                        onOpenWorlds = { root(Route.Worlds) },
+                        onOpenSettings = { root(Route.Settings) },
+                        onNewCharacter = { push(Route.CharacterEdit("new")) },
+                        onNewGroup = { push(Route.GroupEdit(null)) }
+                    )
+
+                    is Route.Chats -> ChatsScreen(
+                        vm = vm,
+                        onOpenChat = { push(Route.Chat(it)) },
+                        onOpenOwner = { ownerId, isGroup ->
+                            if (isGroup) push(Route.Group(ownerId)) else push(Route.Character(ownerId))
+                        }
+                    )
+
+                    is Route.Worlds -> WorldsScreen(
+                        vm = vm,
+                        onOpenWorld = { push(Route.WorldEdit(it)) },
+                        onNewWorld = { push(Route.WorldEdit("new")) }
+                    )
+
+                    is Route.Settings -> SettingsScreen(vm = vm)
+
+                    is Route.Character -> CharacterScreen(
+                        vm = vm,
+                        id = route.id,
+                        onBack = { pop() },
+                        onChat = { chatId -> push(Route.Chat(chatId)) },
+                        onEdit = { push(Route.CharacterEdit(route.id)) },
+                        onMemory = { push(Route.Memory(route.id, vm.store.character(route.id)?.name ?: "角色")) },
+                        onHistory = { push(Route.History(route.id, vm.store.character(route.id)?.name ?: "角色")) }
+                    )
+
+                    is Route.CharacterEdit -> CharacterEditScreen(
+                        vm = vm,
+                        id = route.id,
+                        templateId = route.templateId,
+                        onBack = { pop() },
+                        onSaved = { pop() }
+                    )
+
+                    is Route.Chat -> ChatScreen(
+                        vm = vm,
+                        chatId = route.chatId,
+                        onBack = { pop() },
+                        onMemory = {
+                            val chat = vm.store.chat(route.chatId)
+                            if (chat != null) {
+                                val name = vm.store.character(chat.ownerId)?.name ?: chat.ownerName
+                                push(Route.Memory(chat.ownerId, name))
+                            }
+                        }
+                    )
+
+                    is Route.WorldEdit -> WorldEditScreen(
+                        vm = vm,
+                        id = route.id,
+                        onBack = { pop() }
+                    )
+
+                    is Route.Group -> GroupScreen(
+                        vm = vm,
+                        id = route.id,
+                        onBack = { pop() },
+                        onChat = { push(Route.Chat(it)) },
+                        onEdit = { push(Route.GroupEdit(route.id)) },
+                        onMemory = { push(Route.Memory(route.id, vm.store.group(route.id)?.name ?: "多人")) },
+                        onHistory = { push(Route.History(route.id, vm.store.group(route.id)?.name ?: "多人")) }
+                    )
+
+                    is Route.GroupEdit -> GroupEditScreen(
+                        vm = vm,
+                        id = route.id,
+                        onBack = { pop() },
+                        onSaved = { pop() }
+                    )
+
+                    is Route.Memory -> MemoryScreen(
+                        vm = vm,
+                        ownerId = route.ownerId,
+                        ownerName = route.ownerName,
+                        onBack = { pop() }
+                    )
+
+                    is Route.History -> HistoryScreen(
+                        vm = vm,
+                        ownerId = route.ownerId,
+                        ownerName = route.ownerName,
+                        onBack = { pop() },
+                        onOpenChat = { push(Route.Chat(it)) }
+                    )
+                }
+            }
+        }
+    }
+}

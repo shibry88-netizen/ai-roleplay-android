@@ -1,60 +1,86 @@
-# 境 · AI 角色扮演（Android）
+# 境 · AI 角色扮演（Android / Kotlin + Compose）
 
-单文件 HTML 业务层 + 原生 WebView 壳。所有界面与逻辑在 `assets/index.html`，原生层只负责运行时能力（状态栏、返回键、文件选择、生命周期）。
+原生重写版。v1–v2 是 WebView + 单文件 HTML；v3 起业务层全部改为 Kotlin，UI 用 Jetpack Compose，暗色 + 暖金的视觉系统重新设计，不再依赖 WebView。
 
-## v2.0 更新
+## 技术栈
 
-- **真实模型对话**：OpenAI 兼容 `/chat/completions` 与 Claude 兼容 `/v1/messages`，SSE 流式输出，可中途停止。
-- **数值状态引擎**：`[m] 心情`、`[d] 依赖度`、`[de] 开发度`、`[shame] 羞耻度`（0-100）。
-  每次回复由模型先输出 `<state>` 增量块，应用后写回角色；下一轮 prompt 自动携带新值，并要求表演体现数值。
-  模型未返回状态块时，用语义规则（关键词 + 关系阶段）兜底估算，保证数值始终有反馈。
-- **Prompt 组装顺序**：角色描述 → 角色设定 → 当前状态值 → 世界模板 → 记忆 → 表演要求 → 输出格式。
-- **自定义世界**：新建/编辑世界（名称、简介、基础设定、时代、规则），保存后出现在「人物 → 角色书 → 添加世界」，可被任意角色引用。
-- **角色头像**：点详情页头像上传图片，自动压缩到 240px 存入本地，列表/对话页同步显示。
-- **持久化**：角色、世界、群聊、会话消息、记忆节点、API 配置全部落 `localStorage`；升级自动迁移 v1 的角色设定。
-- **修复**：聊天页输入框被顶出屏幕、空白人物串用上一个角色设定、世界/群聊编辑不保存、消息 HTML 注入、历史对话串角色、拉取模型回退逻辑等。
+| 层 | 选择 |
+|---|---|
+| UI | Jetpack Compose（Material 3 组件，自绘导航图标） |
+| 架构 | 单 Activity + `AppViewModel`（AndroidViewModel）+ Repository |
+| 存储 | 应用私有目录 `jing_v3.json`（kotlinx.serialization），配置存 SharedPreferences |
+| 网络 | OkHttp 4.12，手写 SSE 解析，支持 OpenAI 与 Anthropic 两种协议 |
+| 图片 | Coil 3 加载本地头像，相册选择用 Photo Picker，导入时压缩到 1080px |
+| 构建 | AGP 8.5.2 / Gradle 8.7 / Kotlin 2.0.21 / JDK 17 / minSdk 26 / target 35 |
+
+## 目录
+
+```
+app/src/main/java/com/airoleplay/app/
+├── MainActivity.kt              单 Activity，edge-to-edge
+├── AppViewModel.kt              会话、生成、状态、记忆的唯一入口
+├── data/
+│   ├── Models.kt                Character / World / GroupChat / ChatSession / CharState…
+│   ├── Defaults.kt              4 个内置角色、4 个世界、1 个群聊
+│   ├── Store.kt                 JSON 持久化 + StateFlow
+│   └── ImageStore.kt            相册导入与压缩
+├── domain/Prompt.kt             prompt 组装、<state> 解析、语义兜底、数值应用
+├── net/LlmClient.kt             /chat/completions 与 /v1/messages 流式请求
+└── ui/
+    ├── App.kt                   路由栈 + 转场 + 底部导航
+    ├── theme/Theme.kt           墨黑 #07070A / 暖金 #D7B57C，衬线标题
+    ├── components/              Common.kt、BottomBar.kt（Canvas 自绘图标）
+    └── screens/                 Home / Character / CharacterEdit / Chat / Chats /
+                                 Worlds / WorldEdit / Group / GroupEdit / Memory / Settings
+```
+
+## 状态引擎（[m] / [d] / [de] / [shame]）
+
+每轮请求的 system prompt 顺序固定为：
+
+1. `【角色描述】`
+2. `【角色设定】`（性格 / 场景 / 对话示例 / 开场白）
+3. `【当前状态值】`（四项当前值 + 由数值推导的行为提示）
+4. `【世界模板】`（角色书引用的世界，展开为基础设定 / 时代 / 规则）
+5. `【记忆】`（最近 8 条压缩记忆）
+6. `【表演要求】`（如何用动作与台词体现数值）
+7. `【输出格式】`
+
+模型每次回复的第一行必须是：
+
+```json
+<state>{"m":4,"d":3,"de":1,"shame":1,"scene":"星港 · 观星台","thought":"他记得我说过的话。","reason":"你表达了关心"}</state>
+```
+
+- 四项是本轮**增量**（-8 ~ 8），不是绝对值；App 解析后立即写回角色并生成状态卡；
+- 下一轮 prompt 携带新值，并要求 m 低时冷淡、d 高时主动、shame 高时口是心非；
+- 模型漏掉状态块时，用关键词 + 关系阶段规则兜底（善意 / 冒犯 / 亲密试探 / 命令 / 示弱），保证数值始终有反馈；
+- 群聊共享一套团队状态；`@某人` 会在本轮提示中限定只有被点名者回应。
 
 ## 功能
 
-- 人物 / 多人 / 世界 三大内容域，列表 + 详情 + 模板
-- 群聊：用户发言全体成员依次回复；输入 `@` 指定成员单独回复；模型按「角色名：台词」分条输出
-- 角色编辑工作室：核心内容 / 角色设定 / 初始状态 / 角色书（世界书）/ 快捷回复
-- 记忆系统：按轮次或数值骤变自动生成，注入后续对话
-- 模型设置：API 地址/密钥/模型，自动拉取模型列表，思考强度与上下文长度
-- 深色简约 UI（墨黑 + 暖金）
-
-> 云端官方模板的真实后端尚未接入；App 内「云端设定」展示本地内置模板。
+- **人物**：列表 / 详情 / 编辑 / 头像上传 / 世界书引用（≤5）/ 快捷回复 / 初始状态滑杆 / 模板新建与空白新建
+- **聊天**：SSE 流式输出、停止生成、失败重试、状态卡（含「她没说出口」）、快捷回复、自动滚动、键盘避让
+- **多人**：成员多选、群聊分角色输出（`角色名：台词`）、@ 指定、成员头像堆叠
+- **世界**：新建 / 编辑 / 删除，自定义世界自动进入角色书可选列表
+- **记忆**：每 N 轮自动生成摘要，可单条删除或清空
+- **设置**：OpenAI / Claude 协议切换、拉取模型列表、温度 / 上限 / 记忆间隔
 
 ## 构建
 
-CI 自动构建签名 APK 并发布 Release：
-`Actions` → `Build Signed APK` → Artifacts，或 Releases 页面直接下载。
-
-本地构建（需 Android SDK + JDK 17）：
-
-```
-gradle assembleRelease
+```bash
+# 本地（需 Android SDK 35 + JDK 17）
+./gradlew assembleRelease
 ```
 
-## CI 签名配置（必读）
+CI：`.github/workflows/build.yml` 在 push 到 `main` 时自动用 Secrets 中的 keystore 签名，产出 APK 并发布 Release。
 
-仓库 `.github/workflows/build.yml` 从以下 Secrets 读取签名凭据：
+需要的 Secrets：`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
 
-- `KEYSTORE_BASE64` — release.jks 的 base64
-- `KEYSTORE_PASSWORD`
-- `KEY_ALIAS`
-- `KEY_PASSWORD`
+> 证书必须与旧版一致（SHA-256 `52:DF:83:B9:78:AC:90:BC:82:6B:12:EB:E9:3D:60:3A:89:45:16:B2:85:06:7B:3C:4B:DB:D4:4D:43:DE:08:17`），否则覆盖安装会失败。
 
-**签名证书是固定的**：后续所有版本必须用同一份 keystore 签名，否则用户更新时需先卸载旧版。证书 SHA256：
-`52:DF:83:B9:78:AC:90:BC:82:6B:12:EB:E9:3D:60:3A:89:45:16:B2:85:06:7B:3C:4B:DB:D4:4D:43:DE:08:17`
+## 数据与隐私
 
-> ⚠️ keystore 与密码绝不入库（`.gitignore` 已排除 `signing/`、`*.jks`、`secrets.local.md`）。请离线备份 keystore。
-
-## 结构
-
-```
-app/src/main/assets/index.html            # 全部业务功能（单文件）
-app/src/main/java/.../MainActivity.java   # WebView 壳
-.github/workflows/build.yml               # CI 签名构建 + Release
-app/build.gradle                          # 签名/版本号从环境变量读取
-```
+- 对话、角色、记忆只写入应用私有目录，不上传；
+- API Key 存在应用私有 SharedPreferences 中（未做硬件级加密）；
+- 卸载或清除数据会丢失全部内容；v2（WebView）的 localStorage 数据不会迁移到 v3。

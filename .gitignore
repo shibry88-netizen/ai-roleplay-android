@@ -1,0 +1,22 @@
+# 签名密钥与密码 —— 绝不入库
+*.jks
+*.keystore
+signing/
+secrets*.md
+*.base64
+
+# GitHub Actions 从 Secrets 解码密钥到临时目录，不入库
+.github/*.jks
+
+# Gradle / Android 构建产物
+.gradle/
+build/
+*/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# 临时文件
+*.tmp
+*.log

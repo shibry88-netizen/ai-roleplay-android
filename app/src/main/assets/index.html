@@ -585,6 +585,10 @@ body{
 
 /* 防止消息区横向滚动导致头像被裁 */
 #screen-chat .msgs{overflow-x:hidden;overscroll-behavior-x:none}
+
+/* 消息少时贴底显示 */
+#screen-chat .msgs{display:flex;flex-direction:column}
+#screen-chat .msgs > :first-child{margin-top:auto}
 </style>
 </head>
 <body>
@@ -2371,9 +2375,16 @@ async function runTurn(userText) {
   if (!owner) return;
   const system = buildSystemPrompt(owner, activeChat);
   const hist = trimHistory(activeChat.messages.slice(0, -1));
+  let content = userText;
+  if (owner.isGroup && owner.members) {
+    const mentioned = owner.members.filter(m => userText.indexOf('@' + m.name) >= 0);
+    if (mentioned.length) {
+      content += `\n\n（本轮只让 ${mentioned.map(m => m.name).join('、')} 回应，其他人保持沉默）`;
+    }
+  }
   const messages = [{ role: 'system', content: system }]
     .concat(hist.map(m => ({ role: m.role === 'me' ? 'user' : 'assistant', content: m.text })))
-    .concat([{ role: 'user', content: userText }]);
+    .concat([{ role: 'user', content }]);
 
   /* typing 占位 */
   const box = $('#msgs');
@@ -2552,7 +2563,7 @@ function syncSettingsUI() {
   $('#optOfficial').querySelector('.radio').classList.toggle('on', c.apiMode === 'official');
   $('#apiBase').placeholder = c.fmt === 'claude' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1';
   $('#apiKey').placeholder = c.fmt === 'claude' ? 'sk-ant-...' : 'sk-...';
-  if (c.apiMode === 'official') $('#apiStateText').textContent = '官方服务未接入，请使用自定义 API';
+  if (c.apiMode === 'official') $('#apiStateText').textContent = '已停用 · 切回自定义 API 才能对话';
   else if (c.base && c.model) $('#apiStateText').textContent = '已连接 · ' + c.model.id;
   else $('#apiStateText').textContent = '填写地址与密钥后开始对话';
   if (c.model) {

@@ -118,7 +118,7 @@ fun WorldEditScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
                             Label("标记与色调")
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("🌍", "🌃", "🌫️", "☁️", "📚", "🏮").forEach { e ->
+                                listOf("🌍", "🌃", "🌁", "☁️", "📚", "🏮").forEach { e ->
                                     Box(
                                         Modifier
                                             .size(29.dp)

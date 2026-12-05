@@ -170,7 +170,7 @@ fun CharacterEditScreen(
                             )
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                listOf("🌙", "🕯️", "🔧", "🪶", "✦").forEach { e ->
+                                listOf("🌙", "🕯️", "🔧", "🎭", "✦").forEach { e ->
                                     Box(
                                         Modifier
                                             .size(28.dp)

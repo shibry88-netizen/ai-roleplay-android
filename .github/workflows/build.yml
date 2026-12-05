@@ -18,8 +18,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # ubuntu-latest runner 已预装 Android SDK，无需 setup-android（该 action 的 sdkmanager --update 会因
+      # "Failed to find package 'tools'" 失败）。只确认 SDK 存在并写 local.properties。
+      - name: Locate preinstalled Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          test -d "$ANDROID_HOME/platforms" || { echo "::error::Android SDK 未找到"; exit 1; }
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3

@@ -74,7 +74,7 @@ class ModelProbeTest {
         assertTrue(gpt5.supportsEffort)
 
         val c45 = ModelCatalog.lookup("claude-sonnet-4-5")
-        assertEquals(1_000_000, c45.contextTokens)
+        assertEquals(200_000, c45.contextTokens)
         assertTrue(c45.reasoning)
         assertTrue(c45.supportsEffort)
 
@@ -188,7 +188,7 @@ class ModelProbeTest {
 
         val c = list.first { it.id == "claude-sonnet-4-5" }
         assertEquals(CtxSource.BUILTIN, c.ctxSource)
-        assertEquals("1M", c.context)
+        assertEquals("200K", c.context)
 
         val d = list.first { it.id == "deepseek-v3" }
         assertEquals("128K", d.context)

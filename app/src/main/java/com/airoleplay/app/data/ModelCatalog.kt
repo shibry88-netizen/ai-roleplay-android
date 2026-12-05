@@ -106,7 +106,8 @@ object ModelCatalog {
         Rule("o1", 200_000, reasoning = true, effort = true, word = true),
         Rule("claude-3-7", 200_000, reasoning = true, effort = true),
         Rule("claude-3.7", 200_000, reasoning = true, effort = true),
-        Rule("claude-sonnet-4", 1_000_000, reasoning = true, effort = true),
+        // Sonnet 4.5 的 1M 需要 beta header，普通请求仍是 200K，按保守值标
+        Rule("claude-sonnet-4", 200_000, reasoning = true, effort = true),
         Rule("claude-opus-4", 200_000, reasoning = true, effort = true),
         Rule("claude-haiku-4", 200_000, reasoning = true, effort = true),
         Rule("claude", 200_000),

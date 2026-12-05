@@ -50,6 +50,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var pendingInput by mutableStateOf<String?>(null)
         private set
 
+    /** 上一次拉取到的模型列表，切换页面后仍保留，避免反复请求上游。 */
+    var modelCache by mutableStateOf<List<ModelOption>>(emptyList())
+        private set
+
     private var genJob: Job? = null
 
     fun clearBanner() { banner = null }
@@ -366,10 +370,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching { llm.listModels(store.config.value) }
                 .onSuccess { ids ->
-                    onDone(Result.success(ids.map { inferModel(it) }))
+                    // 去重；把 embedding / tts / 绘图等非对话模型沉到末尾，保持其余顺序不变
+                    val list = ids.distinct()
+                        .map { inferModel(it) }
+                        .sortedBy { if (isChatModel(it.id)) 0 else 1 }
+                    modelCache = list
+                    onDone(Result.success(list))
                 }
                 .onFailure { onDone(Result.failure(it)) }
         }
+    }
+
+    private fun isChatModel(id: String): Boolean {
+        val l = id.lowercase()
+        val nonChat = listOf(
+            "embedding", "embed-", "whisper", "tts", "dall-e", "dalle", "moderation",
+            "rerank", "bge-", "clip-", "stable-diffusion", "sdxl", "audio", "image", "ocr"
+        )
+        return nonChat.none { l.contains(it) }
     }
 
     fun inferModel(id: String): ModelOption {

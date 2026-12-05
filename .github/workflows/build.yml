@@ -63,12 +63,12 @@ jobs:
           echo "APK: $APK"
           "$SIGNER" verify --print-certs "$APK"
           mkdir -p dist
-          cp "$APK" "dist/jing-3.0.0-${{ github.run_number }}.apk"
+          cp "$APK" "dist/jing-3.0.1-${{ github.run_number }}.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: jing-3.0.0-${{ github.run_number }}
+          name: jing-3.0.1-${{ github.run_number }}
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -77,8 +77,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v3.0.0-build${{ github.run_number }}"
+          TAG="v3.0.1-build${{ github.run_number }}"
           gh release create "$TAG" dist/*.apk \
-            --title "境 3.0.0 原生版 (build ${{ github.run_number }})" \
-            --notes "Kotlin + Compose 全面重写：原生 UI、暗色重设计、流式对话、[m]/[d]/[de]/[shame] 状态引擎、世界书、群聊、记忆、头像。" \
+            --title "境 3.0.1 原生版 (build ${{ github.run_number }})" \
+            --notes "Kotlin + Compose 原生版：原生 UI、暗色重设计、流式对话、[m]/[d]/[de]/[shame] 状态引擎、世界书、群聊、记忆、头像。3.0.1：模型库改为可展开列表（全量显示 + 搜索），拉取结果按对话模型优先排序并缓存。" \
             --latest || gh release upload "$TAG" dist/*.apk --clobber

@@ -1,0 +1,71 @@
+package com.airoleplay.app
+
+import android.app.Application
+import androidx.compose.runtime.MutableState
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.airoleplay.app.data.ModelOption
+import com.airoleplay.app.ui.screens.SettingsScreen
+import com.airoleplay.app.ui.theme.JingTheme
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [33], qualifiers = "w393dp-h852dp-xxhdpi")
+class SettingsModelsShot {
+
+    @get:Rule
+    val rule = createComposeRule()
+
+    @Test
+    fun expandedModelList() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val model = AppViewModel(app)
+
+        val many = buildList {
+            add(ModelOption("claude-sonnet-4-5", "claude-sonnet-4-5", "200K", false))
+            add(ModelOption("gpt-4o-mini", "gpt-4o-mini", "128K", false))
+            add(ModelOption("deepseek-v3", "deepseek-v3", "64K", false))
+            add(ModelOption("o3-mini", "o3-mini", "128K", true))
+            for (i in 1..76) {
+                add(ModelOption("vendor-provider/model-preview-$i", "x", if (i % 4 == 0) "32K" else "—", i % 9 == 0))
+            }
+        }
+        val f = AppViewModel::class.java.getDeclaredField("modelCache\$delegate")
+        f.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        (f.get(model) as MutableState<List<ModelOption>>).value = many
+
+        rule.setContent { JingTheme { SettingsScreen(model) } }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("展开全部").performScrollTo().performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("claude-sonnet-4-5").performScrollTo()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/12-settings-models.png")
+
+        // 滚到最后一个模型，确认末行圆角与 80 项下的虚拟化滚动
+        rule.onNode(hasScrollAction()).performScrollToIndex(82)
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/13-settings-models-end.png")
+
+        // 选中即收起
+        rule.onNodeWithText("vendor-provider/model-preview-76").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("展开全部").assertExists()
+    }
+}

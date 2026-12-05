@@ -17,8 +17,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -26,16 +30,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.ApiConfig
 import com.airoleplay.app.data.ModelOption
@@ -52,9 +60,19 @@ import com.airoleplay.app.ui.theme.Ink
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
     var cfg by remember { mutableStateOf(vm.store.config.value) }
-    var models by remember { mutableStateOf<List<ModelOption>>(emptyList()) }
+    var models by remember { mutableStateOf(vm.modelCache) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var modelsExpanded by remember { mutableStateOf(false) }
+    var modelQuery by remember { mutableStateOf("") }
+
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    val shown = remember(models, modelQuery) {
+        val q = modelQuery.trim()
+        if (q.isEmpty()) models else models.filter { it.id.contains(q, ignoreCase = true) }
+    }
 
     fun update(new: ApiConfig) {
         cfg = new
@@ -64,6 +82,7 @@ fun SettingsScreen(vm: AppViewModel) {
     Backdrop {
         LazyColumn(
             Modifier.fillMaxSize().statusBarsPadding(),
+            state = listState,
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
         ) {
             item {
@@ -123,7 +142,11 @@ fun SettingsScreen(vm: AppViewModel) {
                                         error = null
                                         vm.fetchModels { result ->
                                             loading = false
-                                            result.onSuccess { models = it }
+                                            result.onSuccess {
+                                                models = it
+                                                modelQuery = ""
+                                                modelsExpanded = true
+                                            }
                                             result.onFailure { error = it.message ?: "拉取失败" }
                                         }
                                     }
@@ -148,51 +171,139 @@ fun SettingsScreen(vm: AppViewModel) {
                             )
                         }
                         if (models.isNotEmpty()) {
-                            Spacer(Modifier.height(14.dp))
-                            Text(
-                                "点击选择（${models.size}）",
-                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                models.take(24).forEach { m ->
-                                    val selected = m.id == cfg.model
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (selected) Ink.SurfaceHi else Color.Transparent)
-                                            .clickable { update(cfg.copy(model = m.id)) }
-                                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            m.id,
-                                            style = TextStyle(
-                                                fontFamily = Body,
-                                                fontSize = 11.5.sp,
-                                                color = if (selected) Ink.Gold else Ink.TextDim
-                                            ),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (m.context != "—") {
-                                            Text(
-                                                m.context,
-                                                style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint)
-                                            )
-                                        }
-                                        if (m.reasoning) {
-                                            Spacer(Modifier.width(6.dp))
-                                            Text("推理", style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.Blue))
-                                        }
-                                    }
-                                }
+                            Spacer(Modifier.height(16.dp))
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { modelsExpanded = !modelsExpanded }
+                                    .padding(vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "模型库",
+                                    style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    "${models.size}",
+                                    style = TextStyle(fontFamily = Display, fontSize = 14.sp, color = Ink.Gold)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    "个",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    if (modelsExpanded) "收起" else "展开全部",
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Gold)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (modelsExpanded) "▴" else "▾",
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold)
+                                )
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(26.dp))
             }
+
+            if (modelsExpanded && models.isNotEmpty()) {
+                item(key = "model-search") {
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Ink.SurfaceHi)
+                            .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "／",
+                                style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint)
+                            )
+                            Spacer(Modifier.width(9.dp))
+                            Box(Modifier.weight(1f)) {
+                                if (modelQuery.isEmpty()) {
+                                    Text(
+                                        "搜索模型名，如 claude / 4o / deepseek",
+                                        style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextFaint)
+                                    )
+                                }
+                                BasicTextField(
+                                    value = modelQuery,
+                                    onValueChange = { modelQuery = it },
+                                    textStyle = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text),
+                                    cursorBrush = SolidColor(Ink.Gold),
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (modelQuery.isNotEmpty()) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "清除",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { modelQuery = "" }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (modelQuery.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "匹配 ${shown.size} / ${models.size}",
+                            style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                if (shown.isEmpty()) {
+                    item(key = "model-empty") {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Ink.Surface)
+                                .padding(vertical = 22.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "没有匹配的模型，换个关键词或直接手填",
+                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(shown, key = { _, m -> m.id }) { index, m ->
+                        ModelRow(
+                            model = m,
+                            selected = m.id == cfg.model,
+                            first = index == 0,
+                            last = index == shown.lastIndex,
+                            onClick = {
+                                update(cfg.copy(model = m.id))
+                                modelsExpanded = false
+                                modelQuery = ""
+                                scope.launch { listState.scrollToItem(1) }
+                            }
+                        )
+                    }
+                }
+            }
+
+            item { Spacer(Modifier.height(26.dp)) }
 
             item {
                 SectionTitle("生成", "留白越多，她越自由")
@@ -284,7 +395,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 Spacer(Modifier.height(12.dp))
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        AboutRow("版本", "境 3.0.0 · 原生 Kotlin")
+                        AboutRow("版本", "境 3.0.1 · 原生 Kotlin")
                         AboutRow("对话数据", "仅保存在本机，不上传")
                         AboutRow("密钥", "应用私有存储，不做云端同步")
                         AboutRow("离线", "无网络时可浏览角色，不能生成")
@@ -326,6 +437,74 @@ private fun StepButton(text: String, onClick: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         Text(text, style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.TextDim))
+    }
+}
+
+@Composable
+private fun ModelRow(
+    model: ModelOption,
+    selected: Boolean,
+    first: Boolean,
+    last: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(
+        topStart = if (first) 14.dp else 0.dp,
+        topEnd = if (first) 14.dp else 0.dp,
+        bottomStart = if (last) 14.dp else 0.dp,
+        bottomEnd = if (last) 14.dp else 0.dp
+    )
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (selected) Ink.SurfaceHi else Ink.Surface)
+            .clickable { onClick() }
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .width(2.dp)
+                    .height(13.dp)
+                    .background(if (selected) Ink.Gold else Color.Transparent)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                model.id,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    fontFamily = Body,
+                    fontSize = 12.sp,
+                    color = if (selected) Ink.Gold else Ink.TextDim
+                ),
+                modifier = Modifier.weight(1f)
+            )
+            if (model.context != "—") {
+                Spacer(Modifier.width(8.dp))
+                Text(model.context, style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint))
+            }
+            if (model.reasoning) {
+                Spacer(Modifier.width(6.dp))
+                Text("推理", style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.Blue))
+            }
+            if (selected) {
+                Spacer(Modifier.width(7.dp))
+                Text("✓", style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold))
+            }
+        }
+        if (!last) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 26.dp)
+                    .height(1.dp)
+                    .background(Ink.LineSoft)
+            )
+        }
     }
 }
 

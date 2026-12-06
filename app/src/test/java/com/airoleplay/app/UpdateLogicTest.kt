@@ -46,19 +46,30 @@ class UpdateLogicTest {
     }
 
     @Test
-    fun updateInfoKeepsMirrorOrder() {
+    fun updateInfoKeepsChannelOrder() {
+        // 3.8.0 起下载首条是自建主站，GitHub 直连退到第二位当兜底。
+        // 顺序由服务端给，客户端只负责从前往后试 —— 这里锁住「不许打乱」。
         val info = UpdateInfo(
-            version = "3.6.0",
-            apkName = "jing-3.6.0-37.apk",
-            apkSize = 7864875,
+            version = "3.8.0",
+            apkName = "jing-3.8.0-40.apk",
+            apkSize = 7914627,
             urls = listOf(
-                "https://github.com/o/r/releases/download/v3.6.0/jing-3.6.0-37.apk",
-                "https://gh-proxy.com/https://github.com/o/r/releases/download/v3.6.0/jing-3.6.0-37.apk"
-            )
+                "https://dl.lucifer.yoga/jing/jing-3.8.0-40.apk",
+                "https://github.com/o/r/releases/download/v3.8.0-build40/jing-3.8.0-40.apk"
+            ),
+            sha256 = "f057eb6f0000000000000000000000000000000000000000000000000000000"
         )
-        // 直连排第一：能直连就别绕镜像
-        assertTrue(info.urls.first().startsWith("https://github.com/"))
+        assertTrue(info.urls.first().startsWith("https://dl.lucifer.yoga/"))
+        assertTrue(info.urls[1].startsWith("https://github.com/"))
         assertEquals(2, info.urls.size)
+    }
+
+    @Test
+    fun oldServerWithoutSha256StillWorks() {
+        // 老服务端不下发 sha256，反序列化后应为空串，下载时跳过摘要校验，
+        // 继续走签名校验 —— 不能因为这个字段把老版本用户卡死。
+        val info = UpdateInfo(version = "3.6.0", apkName = "jing-3.6.0-37.apk")
+        assertEquals("", info.sha256)
     }
 
     @Test

@@ -27,6 +27,8 @@ data class UpdateInfo(
     @SerialName("apk_name") val apkName: String = "",
     @SerialName("apk_size") val apkSize: Long = 0,
     val urls: List<String> = emptyList(),
+    /** 主站算好的安装包摘要。老服务端不下发这个字段时为空，跳过校验即可。 */
+    val sha256: String = "",
     @SerialName("published_at") val publishedAt: Long = 0
 )
 
@@ -158,6 +160,12 @@ class UpdateClient(private val ctx: Context, private val base: String = CloudCli
                 tmp.delete()
                 continue
             }
+            // 先比摘要：主站给了 sha256 就说明这个包应当长什么样。
+            // 大小对但内容被换过的情况（镜像劫持）在这一步就能拦下，不必等到验签。
+            if (info.sha256.isNotBlank() && !sha256Matches(tmp, info.sha256)) {
+                tmp.delete()
+                continue
+            }
             if (!verifySignature(tmp)) {
                 tmp.delete()
                 continue
@@ -198,6 +206,20 @@ class UpdateClient(private val ctx: Context, private val base: String = CloudCli
             return dst.length() > 0
         }
     }
+
+    private fun sha256Matches(file: File, expected: String): Boolean = runCatching {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        val actual = md.digest().joinToString("") { b -> "%02x".format(b) }
+        actual.equals(expected.trim(), ignoreCase = true)
+    }.getOrDefault(false)
 
     /**
      * 校验下载的 APK 与本机已装应用签名一致。

@@ -36,6 +36,9 @@ class Store(context: Context) {
     private val _imageConfig = MutableStateFlow(loadImageConfig())
     val imageConfig: StateFlow<ImageConfig> = _imageConfig.asStateFlow()
 
+    private val _profile = MutableStateFlow(loadProfile())
+    val profile: StateFlow<PlayerProfile> = _profile.asStateFlow()
+
     private var saveJob: Job? = null
 
     private fun load(): AppData {
@@ -114,6 +117,28 @@ class Store(context: Context) {
     fun saveImageConfig(cfg: ImageConfig) {
         _imageConfig.value = cfg
         configPrefs.edit().putString("image_config", json.encodeToString(ImageConfig.serializer(), cfg)).apply()
+    }
+
+    /**
+     * 玩家画像单独存一份，不进 [AppData]。
+     *
+     * 两个原因：
+     *  - 它不属于任何角色或存档，塞进 AppData 会被云同步当成角色数据一起推上去，
+     *    而画像里可能写着用户不想外传的个人信息；
+     *  - 它是全局的、一次设定长期有效，用键值存比塞进大 JSON 更省事，也不会被迁移逻辑碰到。
+     */
+    private fun loadProfile(): PlayerProfile {
+        val raw = configPrefs.getString("player_profile", null) ?: return PlayerProfile()
+        return try {
+            json.decodeFromString<PlayerProfile>(raw)
+        } catch (t: Throwable) {
+            PlayerProfile()
+        }
+    }
+
+    fun saveProfile(p: PlayerProfile) {
+        _profile.value = p
+        configPrefs.edit().putString("player_profile", json.encodeToString(PlayerProfile.serializer(), p)).apply()
     }
 
     fun update(block: (AppData) -> AppData) {

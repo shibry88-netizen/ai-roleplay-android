@@ -61,6 +61,7 @@ import com.airoleplay.app.data.CtxSource
 import com.airoleplay.app.data.ImageConfig
 import com.airoleplay.app.data.ModelCatalog
 import com.airoleplay.app.data.ModelOption
+import com.airoleplay.app.data.PlayerProfile
 import com.airoleplay.app.domain.ImagePrompt
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.GlassCard
@@ -94,6 +95,8 @@ fun SettingsScreen(
     var imageError by remember { mutableStateOf<String?>(null) }
     var imagePickerOpen by remember { mutableStateOf(false) }
 
+    var profile by remember { mutableStateOf(vm.profile()) }
+
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -110,6 +113,11 @@ fun SettingsScreen(
     fun updateImage(new: ImageConfig) {
         imageCfg = new
         vm.saveImageConfig(new)
+    }
+
+    fun updateProfile(new: PlayerProfile) {
+        profile = new
+        vm.saveProfile(new)
     }
 
     fun pullImageModels(openWhenReady: Boolean = false) {
@@ -220,6 +228,53 @@ fun SettingsScreen(
                     CloudPanel(vm = vm, onLogin = onOpenAuth)
                 }
             } else if (tab == 0) {
+                item {
+                    SectionTitle("我的形象", "每轮对话都会带上，她按这个认识你")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            JingField(
+                                "她怎么称呼你",
+                                profile.name,
+                                { updateProfile(profile.copy(name = it)) },
+                                placeholder = "留空就让她自己决定",
+                                singleLine = true
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            JingField(
+                                "外貌",
+                                profile.appearance,
+                                { updateProfile(profile.copy(appearance = it)) },
+                                placeholder = "黑发，细框眼镜，常穿深色卫衣",
+                                minHeight = 76
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            JingField(
+                                "性格与身份",
+                                profile.persona,
+                                { updateProfile(profile.copy(persona = it)) },
+                                placeholder = "慢热，说话简短，不太会拒绝别人",
+                                minHeight = 76
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            JingField(
+                                "补充",
+                                profile.note,
+                                { updateProfile(profile.copy(note = it)) },
+                                placeholder = "其他想让她知道的事，例如「我刚下夜班」",
+                                minHeight = 76
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "全空则不注入 prompt。写了的她会当真：没写明的部分她不会替你编造。\n" +
+                                    "画像只存在这台手机上，不会随角色模板上传到云端。",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(26.dp))
+                }
+
                 item {
                     SectionTitle("对话模型", "密钥只存在这台手机的应用私有目录")
                     Spacer(Modifier.height(12.dp))
@@ -730,7 +785,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        AboutRow("版本", "境 3.6.0 · 原生 Kotlin")
+                        AboutRow("版本", "境 3.7.0 · 原生 Kotlin")
                         AboutRow("对话数据", if (vm.cloud.loggedIn) "本机 + 云端（已登录）" else "仅保存在本机")
                         AboutRow("密钥", if (vm.cloud.syncSecrets) "已开启随云端备份" else "仅本机，不上云")
                         AboutRow("生成的画面", "保存在应用目录，随聊天记录一起删除")

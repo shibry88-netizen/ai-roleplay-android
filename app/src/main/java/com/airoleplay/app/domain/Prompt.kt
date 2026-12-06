@@ -3,6 +3,7 @@ package com.airoleplay.app.domain
 import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.MemoryNode
+import com.airoleplay.app.data.PlayerProfile
 import com.airoleplay.app.data.StateDelta
 import com.airoleplay.app.data.World
 import kotlinx.serialization.json.Json
@@ -72,7 +73,8 @@ object Prompt {
         appearance: String = "",
         looks: Map<String, String> = emptyMap(),
         supplement: String = "",
-        supplements: Map<String, String> = emptyMap()
+        supplements: Map<String, String> = emptyMap(),
+        player: PlayerProfile = PlayerProfile()
     ): String = buildString {
         appendLine("你正在参与一场沉浸式中文角色扮演。不得跳出角色，不得提及自己是 AI、模型或程序，不得解释设定。")
         if (isGroup) {
@@ -92,6 +94,17 @@ object Prompt {
         if (example.isNotBlank()) appendLine("对话示例：\n$example")
         if (greeting.isNotBlank()) appendLine("开场白：\n$greeting")
         appendLine()
+
+        // 玩家画像紧跟角色设定：先说清「她是谁」，再说清「我是谁」。
+        // 放在状态值之前，是因为它是事实设定而不是本轮指令，不需要靠后的位置去压谁。
+        if (!player.isBlank) {
+            appendLine("【玩家设定】（玩家就是屏幕前这个人，按此演绎；没写明的部分留白，不要编造）")
+            if (player.name.isNotBlank()) appendLine("称呼：${player.name.trim().take(24)}")
+            if (player.appearance.isNotBlank()) appendLine("外貌：${player.appearance.trim().take(300)}")
+            if (player.persona.isNotBlank()) appendLine("性格与身份：${player.persona.trim().take(300)}")
+            if (player.note.isNotBlank()) appendLine("补充：${player.note.trim().take(300)}")
+            appendLine()
+        }
 
         if (isGroup && looks.isNotEmpty()) {
             appendLine("【各人外貌】（写谁就让谁的样子对上，不要串）")
@@ -151,6 +164,10 @@ object Prompt {
         if (isGroup) {
             rule++
             appendLine("$rule. 多人场景：只让本次应当回应的人说话（通常 1-2 人），每行以「角色名：」开头，例如「沈夜：……」。不要替玩家说话。")
+        }
+        if (!player.isBlank) {
+            rule++
+            appendLine("$rule. 玩家就是【玩家设定】里那个人：称呼、外貌与身份以它为准，没写明的不要替玩家编造，也不要反复追问。")
         }
         appendLine()
 

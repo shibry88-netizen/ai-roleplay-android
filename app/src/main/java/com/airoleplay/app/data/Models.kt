@@ -202,6 +202,31 @@ data class ApiConfig(
 )
 
 /**
+ * 玩家画像：用户自己决定「我是谁」。
+ *
+ * 每轮对话都原样拼进 system prompt，角色按它来认识玩家——
+ * 称呼决定她怎么叫你，外貌决定她怎么看你，性格决定她怎么接你的话。
+ *
+ * 它刻意**不属于**任何角色或存档：换角色、换存档、开新档，画像都不变，
+ * 因为它描述的是屏幕前这个人，而不是某一局里的角色。
+ */
+@Serializable
+data class PlayerProfile(
+    /** 她怎么称呼你。留空则不告诉模型，由角色自己决定。 */
+    val name: String = "",
+    /** 你的外貌：发色、身高、常穿的衣服。 */
+    val appearance: String = "",
+    /** 你的性格与身份。 */
+    val persona: String = "",
+    /** 其他想让角色知道的事，例如「我刚下夜班」或「别让我主动道歉」。 */
+    val note: String = ""
+) {
+    /** 全空时不该往 prompt 里塞一个空段落，那只会白占 token。 */
+    val isBlank: Boolean
+        get() = name.isBlank() && appearance.isBlank() && persona.isBlank() && note.isBlank()
+}
+
+/**
  * 生图模型配置。与对话模型分开保存，因为多数网关这两件事用的是不同模型，
  * 甚至不同地址。默认沿用对话模型的地址与密钥，改一个开关就能独立填。
  */

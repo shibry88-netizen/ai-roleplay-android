@@ -3,12 +3,13 @@ package com.airoleplay.app
 import android.app.Application
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.airoleplay.app.data.ModelOption
@@ -66,7 +67,11 @@ class SettingsModelsShot {
         rule.setContent { JingTheme { SettingsScreen(model) } }
         rule.waitForIdle()
 
-        rule.onNodeWithText("展开全部").performScrollTo().performClick()
+        // 模型库条现在被「我的形象」区块推到视口外，节点尚未组合；
+        // performScrollTo 找不到未组合的节点，必须用 LazyList 的 performScrollToNode 先滚过去
+        rule.onNode(hasScrollAction()).performScrollToNode(hasText("展开全部"))
+        rule.waitForIdle()
+        rule.onNodeWithText("展开全部").performClick()
         rule.waitForIdle()
 
         // 顶部多了账号卡，模型区被推下去；先滚到列表区再断言，否则节点还没组合

@@ -21,6 +21,7 @@ import com.airoleplay.app.data.Migration
 import com.airoleplay.app.data.ModelCatalog
 import com.airoleplay.app.data.ModelMeta
 import com.airoleplay.app.data.ModelOption
+import com.airoleplay.app.data.PlayerProfile
 import com.airoleplay.app.data.RawModel
 import com.airoleplay.app.data.SaveSlot
 import com.airoleplay.app.data.StateCard
@@ -444,7 +445,8 @@ class AppViewModel @JvmOverloads constructor(
             appearance = character?.appearance.orEmpty(),
             looks = memberLooks,
             supplement = character?.supplement.orEmpty(),
-            supplements = memberSupplements
+            supplements = memberSupplements,
+            player = store.profile.value
         )
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
@@ -511,6 +513,12 @@ class AppViewModel @JvmOverloads constructor(
     fun imageConfig(): ImageConfig = store.imageConfig.value
 
     fun saveImageConfig(cfg: ImageConfig) = store.saveImageConfig(cfg)
+
+    // ---------------- 玩家画像 ----------------
+
+    fun profile(): PlayerProfile = store.profile.value
+
+    fun saveProfile(p: PlayerProfile) = store.saveProfile(p)
 
     /** 这个会话里「她」是谁：单聊是角色本人，群聊取最近开口的那位。 */
     /** 当前这句是谁说的。优先存档快照，这样出图用的外貌也是这一局的。 */

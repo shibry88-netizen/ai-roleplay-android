@@ -79,6 +79,7 @@ fun CloudPanel(vm: AppViewModel, onLogin: () -> Unit) {
     var invites by remember { mutableStateOf<List<InviteItem>>(emptyList()) }
     var newCodes by remember { mutableStateOf<List<String>>(emptyList()) }
     var uploading by remember { mutableStateOf(false) }
+    var restoring by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
     val clip = LocalClipboardManager.current
 
@@ -198,10 +199,11 @@ fun CloudPanel(vm: AppViewModel, onLogin: () -> Unit) {
                 ) { vm.syncNow() }
             }
             Box(Modifier.weight(1f)) {
-                GhostButton("从云端恢复") {
-                    uploading = true
+                GhostButton(if (restoring) "恢复中…" else "从云端恢复") {
+                    if (restoring) return@GhostButton
+                    restoring = true
                     vm.restoreFromCloud { r ->
-                        uploading = false
+                        restoring = false
                         msg = r.fold({ "恢复了 $it 项" }, { it.message ?: "恢复失败" })
                     }
                 }

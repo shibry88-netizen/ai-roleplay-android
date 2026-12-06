@@ -59,7 +59,7 @@ sealed interface Route {
     data object Chats : Route
     data object Worlds : Route
     data object Template : Route
-    data object Settings : Route
+    data class Settings(val tab: Int = 0) : Route
     data object Auth : Route
     data object Theme : Route
     data class Character(val id: String) : Route
@@ -121,7 +121,7 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                                 NavKind.Chat -> Route.Chats
                                 NavKind.World -> Route.Worlds
                                 NavKind.Template -> Route.Template
-                                NavKind.Settings -> Route.Settings
+                                NavKind.Settings -> Route.Settings()
                             }
                         )
                     })
@@ -174,7 +174,11 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                         onOpenGroup = { push(Route.Group(it)) },
                         onOpenChat = { push(Route.Chat(it)) },
                         onOpenWorlds = { root(Route.Worlds) },
-                        onOpenSettings = { root(Route.Settings) },
+                        onOpenSettings = { root(Route.Settings()) },
+                        onOpenCloud = {
+                            // 已登录就直接看用量，没登录直接进登录页——少点两层
+                            if (vm.cloud.loggedIn) root(Route.Settings(2)) else push(Route.Auth)
+                        },
                         onNewCharacter = { push(Route.CharacterEdit("new")) },
                         onNewGroup = { push(Route.GroupEdit(null)) }
                     )
@@ -200,6 +204,7 @@ fun JingApp(vm: AppViewModel = viewModel()) {
 
                     is Route.Settings -> SettingsScreen(
                         vm = vm,
+                        initialTab = route.tab,
                         onOpenAuth = { push(Route.Auth) },
                         onOpenTheme = { push(Route.Theme) }
                     )

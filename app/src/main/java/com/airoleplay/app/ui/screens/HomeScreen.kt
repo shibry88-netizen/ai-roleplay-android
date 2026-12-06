@@ -70,7 +70,8 @@ fun HomeScreen(
     onOpenWorlds: () -> Unit,
     onOpenSettings: () -> Unit,
     onNewCharacter: () -> Unit,
-    onNewGroup: () -> Unit
+    onNewGroup: () -> Unit,
+    onOpenCloud: () -> Unit = {}
 ) {
     val data by vm.data.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf("characters") }
@@ -104,18 +105,48 @@ fun HomeScreen(
                         Spacer(Modifier.height(2.dp))
                         Label("JING · 角色扮演")
                     }
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, Ink.Line, CircleShape)
-                            .clickable { onOpenSettings() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        com.airoleplay.app.ui.components.NavGlyph(
-                            com.airoleplay.app.ui.components.NavKind.Settings,
-                            Ink.TextDim
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // 登录状态就摆在首页右上角：没登录时它自己就是入口
+                        val loggedIn = vm.cloud.loggedIn
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (loggedIn) Ink.Gold.copy(alpha = 0.10f) else Color.Transparent)
+                                .border(
+                                    1.dp,
+                                    if (loggedIn) Ink.Gold.copy(alpha = 0.42f) else Ink.Line,
+                                    RoundedCornerShape(999.dp)
+                                )
+                                .clickable { onOpenCloud() }
+                                .padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CloudGlyph(if (loggedIn) Ink.Gold else Ink.TextDim, Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (loggedIn) "云端" else "登录",
+                                style = TextStyle(
+                                    fontFamily = Body,
+                                    fontSize = 11.sp,
+                                    color = if (loggedIn) Ink.Gold else Ink.TextDim
+                                ),
+                                maxLines = 1
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .border(1.dp, Ink.Line, CircleShape)
+                                .clickable { onOpenSettings() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            com.airoleplay.app.ui.components.NavGlyph(
+                                com.airoleplay.app.ui.components.NavKind.Settings,
+                                Ink.TextDim
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(22.dp))
@@ -206,6 +237,30 @@ fun HomeScreen(
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun CloudGlyph(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val p = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.26f, h * 0.78f)
+            cubicTo(w * 0.05f, h * 0.78f, w * 0.04f, h * 0.48f, w * 0.24f, h * 0.48f)
+            cubicTo(w * 0.28f, h * 0.20f, w * 0.62f, h * 0.14f, w * 0.68f, h * 0.42f)
+            cubicTo(w * 0.90f, h * 0.36f, w * 1.00f, h * 0.62f, w * 0.86f, h * 0.78f)
+            close()
+        }
+        drawPath(
+            p,
+            color,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = 1.4.dp.toPx(),
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
+        )
     }
 }
 

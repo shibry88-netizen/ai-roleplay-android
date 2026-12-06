@@ -147,6 +147,52 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
+                // 账号放在最上面：登录入口不该藏在第三个标签里
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Ink.Surface)
+                        .border(
+                            1.dp,
+                            if (vm.cloud.loggedIn) Ink.Gold.copy(alpha = 0.38f) else Ink.Line,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .clickable {
+                            if (vm.cloud.loggedIn) {
+                                tab = 2
+                                scope.launch { listState.scrollToItem(0) }
+                            } else {
+                                onOpenAuth()
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (vm.cloud.loggedIn) (vm.cloud.me?.email ?: "已登录") else "登录 / 注册",
+                            style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            if (vm.cloud.loggedIn) "云端已连接 · 点这里看额度和同步" else "登录后角色与对话换设备不丢",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (vm.cloud.loggedIn) "›" else "去登录 ›",
+                        style = TextStyle(
+                            fontFamily = Body,
+                            fontSize = 11.5.sp,
+                            color = if (vm.cloud.loggedIn) Ink.TextFaint else Ink.Gold
+                        ),
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -244,7 +290,10 @@ fun SettingsScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Text(
                                     if (vm.modelProbeStat.isNotBlank()) vm.modelProbeStat else "读取接口的能力字段",
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 14.sp),
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             error?.let {
@@ -545,7 +594,10 @@ fun SettingsScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Text(
                                     vm.imageModelStat.ifBlank { "从上游接口读取，不用手敲模型名" },
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 14.sp),
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             imageError?.let {
@@ -678,7 +730,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        AboutRow("版本", "境 3.1.0 · 原生 Kotlin")
+                        AboutRow("版本", "境 3.1.1 · 原生 Kotlin")
                         AboutRow("对话数据", if (vm.cloud.loggedIn) "本机 + 云端（已登录）" else "仅保存在本机")
                         AboutRow("密钥", if (vm.cloud.syncSecrets) "已开启随云端备份" else "仅本机，不上云")
                         AboutRow("生成的画面", "保存在应用目录，随聊天记录一起删除")
@@ -1274,8 +1326,21 @@ private fun ModelRow(
 @Composable
 private fun AboutRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Text(label, style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint))
-        Spacer(Modifier.weight(1f))
-        Text(value, style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim))
+        Text(
+            label,
+            style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint),
+            modifier = Modifier.weight(0.9f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            value,
+            style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim),
+            modifier = Modifier.weight(1.4f),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

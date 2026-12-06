@@ -69,7 +69,10 @@ class SettingsModelsShot {
         rule.onNodeWithText("展开全部").performScrollTo().performClick()
         rule.waitForIdle()
 
-        rule.onNodeWithText("claude-sonnet-4-5").performScrollTo()
+        // 顶部多了账号卡，模型区被推下去；先滚到列表区再断言，否则节点还没组合
+        rule.onNode(hasScrollAction()).performScrollToIndex(3)
+        rule.waitForIdle()
+        rule.onNodeWithText("claude-sonnet-4-5").assertExists()
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/12-settings-models.png")
 

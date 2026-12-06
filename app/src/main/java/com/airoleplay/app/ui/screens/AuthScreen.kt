@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -83,7 +85,7 @@ fun AuthScreen(
     }
 
     Backdrop {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
             ScreenHeader(
                 title = if (register) "注册" else "登录",
                 subtitle = "境 · 云端",
@@ -118,7 +120,7 @@ fun AuthScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Box(
                                     Modifier
-                                        .height(50.dp)
+                                        .heightIn(min = 50.dp)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(if (countdown == 0 && email.isNotBlank()) Ink.SurfaceMax else Ink.SurfaceHi)
                                         .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
@@ -234,11 +236,11 @@ private fun Field(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(50.dp)
+                .heightIn(min = 50.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Ink.SurfaceHi)
                 .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             if (value.isEmpty()) {

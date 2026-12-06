@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -108,7 +109,9 @@ fun Label(text: String, color: Color = Ink.TextFaint, modifier: Modifier = Modif
             fontWeight = FontWeight.Medium,
             color = color
         ),
-        maxLines = 1
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Clip
     )
 }
 
@@ -244,11 +247,12 @@ fun PrimaryButton(
 ) {
     Box(
         modifier
-            .height(50.dp)
+            .heightIn(min = 50.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(if (enabled) Ink.Gold else Ink.SurfaceMax)
-            .clickable(enabled = enabled) { onClick() },
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -272,11 +276,12 @@ fun GhostButton(
 ) {
     Box(
         modifier
-            .height(50.dp)
+            .heightIn(min = 50.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .border(1.dp, Ink.Line, RoundedCornerShape(16.dp))
-            .clickable { onClick() },
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -303,7 +308,13 @@ fun JingField(
             Label(label)
             if (hint != null) {
                 Spacer(Modifier.width(8.dp))
-                Text(hint, style = TextStyle(fontSize = 10.sp, color = Ink.TextFaint, fontFamily = Body))
+                Text(
+                    hint,
+                    style = TextStyle(fontSize = 10.sp, color = Ink.TextFaint, fontFamily = Body),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
         Spacer(Modifier.height(8.dp))

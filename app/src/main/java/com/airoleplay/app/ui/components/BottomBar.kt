@@ -136,7 +136,9 @@ fun JingBottomBar(current: NavKind, onSelect: (NavKind) -> Unit, bottomInset: In
                             letterSpacing = 1.sp,
                             color = if (active) Ink.Gold else Ink.TextFaint,
                             fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
-                        )
+                        ),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

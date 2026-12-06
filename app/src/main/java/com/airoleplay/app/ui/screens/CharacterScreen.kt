@@ -147,6 +147,9 @@ fun CharacterScreen(
             if (character.example.isNotBlank()) {
                 item { TextBlock("对话示例", character.example) }
             }
+            if (character.supplement.isNotBlank()) {
+                item { TextBlock("补充设定", character.supplement) }
+            }
 
             item {
                 val worlds = character.worldRefs.mapNotNull { ref -> data.worlds.find { it.id == ref } }

@@ -323,6 +323,11 @@ class AppViewModel @JvmOverloads constructor(
             ?.filter { it.second.isNotBlank() }
             ?.toMap()
             .orEmpty()
+        val memberSupplements = group?.memberIds
+            ?.mapNotNull { id -> store.character(id)?.let { it.name to it.supplement } }
+            ?.filter { it.second.isNotBlank() }
+            ?.toMap()
+            .orEmpty()
         val system = Prompt.build(
             name = character?.name ?: group?.name ?: "角色",
             desc = character?.desc ?: group?.desc.orEmpty(),
@@ -336,7 +341,9 @@ class AppViewModel @JvmOverloads constructor(
             isGroup = ownerIsGroup,
             memberNames = memberNames,
             appearance = character?.appearance.orEmpty(),
-            looks = memberLooks
+            looks = memberLooks,
+            supplement = character?.supplement.orEmpty(),
+            supplements = memberSupplements
         )
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }

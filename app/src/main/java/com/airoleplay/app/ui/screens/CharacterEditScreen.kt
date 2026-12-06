@@ -281,6 +281,13 @@ fun CharacterEditScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                     JingField(
+                        "补充设定", draft.supplement, { draft = draft.copy(supplement = it) },
+                        placeholder = "每一轮对话都会附在提示词末尾。\n例：她其实怕水；生气时会改用方言；不要主动提起她的母亲。",
+                        minHeight = 110,
+                        hint = "优先级最高，用来纠正或临时加规则"
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    JingField(
                         "快捷回复", quickText, { quickText = it },
                         placeholder = "每行一句，会出现在聊天输入框上方",
                         minHeight = 80

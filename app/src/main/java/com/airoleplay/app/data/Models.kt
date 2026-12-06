@@ -25,6 +25,13 @@ data class Character(
     val scenario: String = "",
     val greeting: String = "",
     val example: String = "",
+    /**
+     * 补充设定：每轮对话都原样拼进 system prompt，位置在表演要求之前。
+     *
+     * 和「角色描述」的区别是它带优先级——写「她其实不会做饭」这种纠正，
+     * 或者「每句话后面加一个语气词」这种临时规则，放这里比改人设更省事。
+     */
+    val supplement: String = "",
     val accent: Int = 0,
     val avatar: String? = null,
     val state: CharState = CharState(),

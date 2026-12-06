@@ -519,6 +519,7 @@ internal fun TemplateDetailCard(
                     DetailBlock("场景", c.scenario)
                     DetailBlock("开场白", c.greeting, quote = true)
                     DetailBlock("对话示例", c.example)
+                    DetailBlock("补充设定", c.supplement)
 
                     if (c.quickReplies.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))

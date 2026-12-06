@@ -70,7 +70,9 @@ object Prompt {
         isGroup: Boolean,
         memberNames: List<String> = emptyList(),
         appearance: String = "",
-        looks: Map<String, String> = emptyMap()
+        looks: Map<String, String> = emptyMap(),
+        supplement: String = "",
+        supplements: Map<String, String> = emptyMap()
     ): String = buildString {
         appendLine("你正在参与一场沉浸式中文角色扮演。不得跳出角色，不得提及自己是 AI、模型或程序，不得解释设定。")
         if (isGroup) {
@@ -120,6 +122,18 @@ object Prompt {
         if (memories.isNotEmpty()) {
             appendLine("【记忆】（你们之间已经发生过的事，不要重复询问）")
             memories.takeLast(8).forEach { appendLine("- ${it.text}") }
+            appendLine()
+        }
+
+        // 补充设定放在靠后的位置：模型对末尾指令更敏感，用户想压过的旧设定才压得住
+        if (supplement.isNotBlank()) {
+            appendLine("【补充设定】（用户追加，优先级高于上面的描述；两者冲突时以此为准）")
+            appendLine(supplement.trim())
+            appendLine()
+        }
+        if (isGroup && supplements.isNotEmpty()) {
+            appendLine("【各人补充设定】（优先级高于上面各自的描述）")
+            supplements.forEach { (who, s) -> appendLine("《$who》：${s.trim()}") }
             appendLine()
         }
 

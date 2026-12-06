@@ -222,4 +222,28 @@ class FlowTest {
         assertTrue(chat.messages.last().text.contains("在"))
         assertEquals(3, chat.messages.size)
     }
+
+    /** 补充设定不是「开场白附赠」，而是每一轮都要重新拼进 system prompt。 */
+    @Test
+    fun supplementRidesAlongOnEveryTurn() {
+        val reply = "<state>{\"m\":1,\"d\":0,\"de\":0,\"shame\":0}</state>\n「嗯。」"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply)))
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply)))
+
+        val c = vm.store.character("c_livia")!!
+        vm.store.upsertCharacter(c.copy(supplement = "她其实怕水，别写她游泳。"))
+
+        vm.startChat("c_livia", "莉薇娅")
+        vm.sendMessage("去海边吧")
+        assertTrue(pumpUntil { !vm.generating })
+        vm.sendMessage("那算了，回去")
+        assertTrue(pumpUntil { !vm.generating })
+
+        repeat(2) { round ->
+            val body = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+            assertTrue("第 ${round + 1} 轮 prompt 缺【补充设定】", body.contains("【补充设定】"))
+            assertTrue("第 ${round + 1} 轮丢了补充设定的正文", body.contains("她其实怕水，别写她游泳。"))
+            assertTrue("补充设定应排在表演要求之前", body.indexOf("【补充设定】") < body.indexOf("【表演要求】"))
+        }
+    }
 }

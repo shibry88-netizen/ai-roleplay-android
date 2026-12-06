@@ -162,4 +162,46 @@ class PromptTest {
         assertTrue(text.contains("- 沈夜：灰毛衣，手指有薄茧"))
         assertTrue(text.contains("- 阿岚：护目镜挂脖子"))
     }
+
+    @Test
+    fun supplementSitsRightBeforePerformanceRules() {
+        val text = Prompt.build(
+            name = "朱玉莹", desc = "妹妹", persona = "嘴硬心软", scenario = "家里",
+            greeting = "", example = "", state = com.airoleplay.app.data.CharState(),
+            worlds = emptyList(), memories = emptyList(), isGroup = false,
+            supplement = "她其实怕水，别写她游泳。"
+        )
+
+        assertTrue(text.contains("【补充设定】"))
+        assertTrue(text.contains("她其实怕水，别写她游泳。"))
+        // 用户在补充设定里写的东西要能压过前面的旧设定，位置必须靠后
+        assertTrue(text.indexOf("【补充设定】") > text.indexOf("【角色设定】"))
+        assertTrue(text.indexOf("【补充设定】") < text.indexOf("【表演要求】"))
+        assertTrue(text.contains("优先级高于上面的描述"))
+    }
+
+    @Test
+    fun blankSupplementAddsNoSection() {
+        val text = Prompt.build(
+            name = "某人", desc = "", persona = "", scenario = "", greeting = "", example = "",
+            state = com.airoleplay.app.data.CharState(), worlds = emptyList(),
+            memories = emptyList(), isGroup = false
+        )
+        assertFalse(text.contains("【补充设定】"))
+    }
+
+    @Test
+    fun groupPromptListsEveryMemberSupplement() {
+        val text = Prompt.build(
+            name = "夜航船", desc = "三个人困在船上", persona = "", scenario = "",
+            greeting = "", example = "", state = com.airoleplay.app.data.CharState(),
+            worlds = emptyList(), memories = emptyList(), isGroup = true,
+            memberNames = listOf("沈夜", "阿岚"),
+            supplements = mapOf("沈夜" to "左手有旧伤", "阿岚" to "一紧张就哼歌")
+        )
+
+        assertTrue(text.contains("【各人补充设定】"))
+        assertTrue(text.contains("《沈夜》：左手有旧伤"))
+        assertTrue(text.contains("《阿岚》：一紧张就哼歌"))
+    }
 }

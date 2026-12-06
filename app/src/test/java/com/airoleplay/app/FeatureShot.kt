@@ -51,6 +51,28 @@ class FeatureShot {
     }
 
     @Test
+    fun characterSupplement() {
+        val model = vm()
+        val origin = model.store.character("c_livia")!!
+        model.store.upsertCharacter(
+            origin.copy(supplement = "她其实怕水，别写她游泳。\n生气的时候会改用方言，句子变短。")
+        )
+        try {
+            rule.setContent {
+                JingTheme { CharacterEditScreen(model, "c_livia", null, {}, {}) }
+            }
+            rule.waitForIdle()
+            // 滚到输入框里的正文，保证标题、提示和框体同屏
+            rule.onNodeWithText("她其实怕水", substring = true).performScrollTo()
+            rule.waitForIdle()
+            rule.onRoot().captureRoboImage("build/shots/53-character-supplement.png")
+        } finally {
+            // 别把测试内容留在内置角色里，后面的流程测试会读到它
+            model.store.upsertCharacter(origin)
+        }
+    }
+
+    @Test
     fun settingsImageTab() {
         val model = vm()
         rule.setContent { JingTheme { SettingsScreen(model) } }

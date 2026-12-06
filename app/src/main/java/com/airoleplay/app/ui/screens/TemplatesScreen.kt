@@ -111,6 +111,12 @@ fun TemplatesScreen(
         }
     }
 
+    // 账号可能在后台被提成管理员，进页面刷一次身份，长按入口才不会缺席。
+    // 失败（离线、token 过期）不影响浏览：列表本身是公开接口。
+    LaunchedEffect(Unit) {
+        if (vm.cloud.loggedIn) vm.cloud.refreshMe()
+    }
+
     LaunchedEffect(tick) {
         if (preview != null) {
             loading = false

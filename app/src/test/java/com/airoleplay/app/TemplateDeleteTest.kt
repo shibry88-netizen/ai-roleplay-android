@@ -84,6 +84,10 @@ class TemplateDeleteTest {
                            "quota":10737418240,"used":0,"name":"管理员","created_at":1796000000}}"""
                     )
                     path.startsWith("/api/v1/templates?") -> json(listJson)
+                    path == "/api/v1/me" -> json(
+                        """{"user":{"id":9,"email":"153999885@qq.com","role":"admin",
+                           "quota":10737418240,"used":0,"name":"管理员","created_at":1796000000}}"""
+                    )
                     req.method == "DELETE" && path == "/api/v1/admin/templates/1" -> {
                         deleteHits.incrementAndGet()
                         json("""{"ok":true}""")

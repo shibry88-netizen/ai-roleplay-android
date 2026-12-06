@@ -99,6 +99,9 @@ App 轮询用的 `ticket`、邮件正文里的 6 位 `code`，库里只存后两
 | POST | `/api/v1/admin/templates` | 管理员，multipart：`meta` / `payload` / `cover` |
 | DELETE | `/api/v1/admin/templates/{id}` | 下架（软删） |
 
+下架后 `status` 置 0：列表、详情、封面三个入口同时失效，已取用到本机的角色不受影响。
+客户端入口是模板页长按卡片（仅 `role=admin` 的账号有），先弹确认再发请求。
+
 ### 管理
 
 `/api/v1/admin/users`（列表 / 改额度改角色 / 删号）、`/api/v1/admin/invites`（生成 / 列表 / 作废）。

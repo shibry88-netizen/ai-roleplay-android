@@ -1,5 +1,8 @@
 package com.airoleplay.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,13 +11,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,7 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -33,7 +43,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImage
 import com.airoleplay.app.AppViewModel
+import com.airoleplay.app.data.Character
+import com.airoleplay.app.data.ImageStore
 import com.airoleplay.app.net.AdminUser
 import com.airoleplay.app.net.InviteItem
 import com.airoleplay.app.ui.components.GhostButton
@@ -49,6 +62,7 @@ import com.airoleplay.app.ui.theme.Ink
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -454,22 +468,79 @@ private fun UploadTemplateDialog(
     onDismiss: () -> Unit,
     onResult: (Boolean, String) -> Unit
 ) {
+    Dialog(onDismissRequest = onDismiss) {
+        UploadTemplateSheet(vm, onDismiss, onResult)
+    }
+}
+
+/**
+ * 发布表单本体。抽出来不带 Dialog，测试里能直接渲染截图。
+ *
+ * 选择角色用 id 而不是对象引用：角色列表每次重组都会重新过滤一遍，
+ * 拿旧对象比较容易看起来「点了没反应」，早先版本就栽在这上面。
+ */
+@Composable
+internal fun UploadTemplateSheet(
+    vm: AppViewModel,
+    onDismiss: () -> Unit,
+    onResult: (Boolean, String) -> Unit
+) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val chars = vm.data.value.characters.filterNot { it.builtIn }
-    var picked by remember { mutableStateOf(chars.firstOrNull()) }
-    var title by remember { mutableStateOf(picked?.name ?: "") }
-    var summary by remember { mutableStateOf(picked?.tagline ?: "") }
+
+    var pickedId by remember { mutableStateOf(chars.firstOrNull()?.id) }
+    val picked = chars.firstOrNull { it.id == pickedId } ?: chars.firstOrNull()
+
+    var title by remember { mutableStateOf(chars.firstOrNull()?.name ?: "") }
+    var summary by remember { mutableStateOf(chars.firstOrNull()?.tagline ?: "") }
     var tag by remember { mutableStateOf("人物") }
+
+    var coverPath by remember { mutableStateOf<String?>(null) }
+    var coverBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var picking by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    lateinit var launchPicker: () -> Unit
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        picking = true
+        // import 会压到 1080px、JPEG 88，一般三五百 KB，远在服务端 2MB 之下
+        val path = ImageStore.import(context, uri)
+        val bytes = path?.let { runCatching { File(it).readBytes() }.getOrNull() }
+        when {
+            path == null || bytes == null -> err = "这张图读不出来，换一张试试"
+            bytes.size > 2 * 1024 * 1024 -> err = "照片超过 2 MB，换一张小一点的"
+            else -> {
+                coverPath = path
+                coverBytes = bytes
+                err = null
+            }
+        }
+        picking = false
+    }
+    launchPicker = {
+        err = null
+        runCatching {
+            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+        Unit
+    }
+
+    val maxH = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxH)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Ink.Surface)
+            .border(1.dp, Ink.Line, RoundedCornerShape(22.dp))
+    ) {
         Column(
             Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(Ink.Surface)
-                .border(1.dp, Ink.Line, RoundedCornerShape(22.dp))
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp)
         ) {
             Text("发布为模板", style = TextStyle(fontFamily = Display, fontSize = 19.sp, color = Ink.Text))
@@ -478,48 +549,123 @@ private fun UploadTemplateDialog(
                 "选一个自己写的角色。内置角色不建议发布。",
                 style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
             )
-            Spacer(Modifier.height(14.dp))
 
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .width(58.dp)
+                        .height(74.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Ink.SurfaceMax)
+                        .clickable { launchPicker() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    val cp = coverPath
+                    if (cp != null) {
+                        AsyncImage(
+                            model = File(cp),
+                            contentDescription = "模板封面",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text("角", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.GoldDeep))
+                    }
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(Ink.Gold),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("＋", style = TextStyle(fontSize = 11.sp, color = Ink.OnGold))
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("封面", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        if (coverPath == null) "可以传一张照片，不传就用左边的「角」字"
+                        else "已选好，发布后显示在模板左侧",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 15.sp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SmallPill(if (picking) "读取中…" else if (coverPath == null) "选照片" else "换一张") {
+                            if (!picking) launchPicker()
+                        }
+                        if (coverPath != null) {
+                            SmallPill("去掉") {
+                                coverPath = null
+                                coverBytes = null
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
             if (chars.isEmpty()) {
                 Text(
                     "本机还没有自建角色",
                     style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
                 )
             } else {
-                Column(Modifier.fillMaxWidth().height(150.dp)) {
-                    androidx.compose.foundation.lazy.LazyColumn {
-                        items(chars.size) { i ->
-                            val c = chars[i]
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (c.id == picked?.id) Ink.SurfaceMax else Ink.SurfaceHi)
-                                    .clickable {
-                                        picked = c
-                                        if (title.isBlank() || title == chars.getOrNull(i)?.name) title = c.name
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(c.emoji, fontSize = 15.sp)
-                                Spacer(Modifier.width(10.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(c.name, style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
-                                    if (c.tagline.isNotBlank()) {
-                                        Text(
-                                            c.tagline,
-                                            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint),
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                                        )
+                Text(
+                    "选择角色 · 已选 ${picked?.name ?: "—"}",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint),
+                    modifier = Modifier.padding(bottom = 7.dp)
+                )
+                Column(Modifier.fillMaxWidth()) {
+                    chars.forEach { c ->
+                        val on = c.id == picked?.id
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (on) Ink.SurfaceMax else Ink.SurfaceHi)
+                                .border(1.dp, if (on) Ink.Gold else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    if (!on) {
+                                        val prev = picked
+                                        pickedId = c.id
+                                        if (title.isBlank() || title == prev?.name) title = c.name
+                                        if (summary.isBlank() || summary == prev?.tagline) summary = c.tagline
                                     }
                                 }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(c.emoji, fontSize = 15.sp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    c.name,
+                                    style = TextStyle(
+                                        fontFamily = Body, fontSize = 13.sp,
+                                        color = if (on) Ink.Gold else Ink.Text,
+                                        fontWeight = if (on) FontWeight.Medium else FontWeight.Normal
+                                    )
+                                )
+                                if (c.tagline.isNotBlank()) {
+                                    Text(
+                                        c.tagline,
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                            Spacer(Modifier.height(4.dp))
+                            if (on) {
+                                Text("已选", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
+                            }
                         }
+                        Spacer(Modifier.height(5.dp))
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(9.dp))
                 JingField("标题", title, { title = it }, singleLine = true, hint = "最多 40 字")
                 Spacer(Modifier.height(10.dp))
                 JingField("一句话简介", summary, { summary = it }, singleLine = true)
@@ -537,15 +683,19 @@ private fun UploadTemplateDialog(
                 Box(Modifier.weight(1f)) { GhostButton("取消") { onDismiss() } }
                 Box(Modifier.weight(1.2f)) {
                     PrimaryButton(
-                        text = if (busy) "上传中…" else "发布",
-                        enabled = !busy && picked != null && title.isNotBlank()
+                        text = when {
+                            busy -> "上传中…"
+                            picking -> "读取照片…"
+                            else -> "发布"
+                        },
+                        enabled = !busy && !picking && picked != null && title.isNotBlank()
                     ) {
                         val c = picked ?: return@PrimaryButton
                         busy = true
                         err = null
                         scope.launch {
-                            val payload = tplJson.encodeToString(com.airoleplay.app.data.Character.serializer(), c.copy(builtIn = false))
-                            vm.cloud.uploadTemplate(title, summary, tag, payload, null)
+                            val payload = tplJson.encodeToString(Character.serializer(), c.copy(builtIn = false))
+                            vm.cloud.uploadTemplate(title.trim(), summary.trim(), tag.trim(), payload, coverBytes)
                                 .onSuccess { onResult(true, "已发布，模板页可以看到") }
                                 .onFailure { err = it.message; busy = false }
                         }
@@ -553,5 +703,18 @@ private fun UploadTemplateDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SmallPill(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .border(1.dp, Ink.Line, RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 11.dp, vertical = 6.dp)
+    ) {
+        Text(text, style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim))
     }
 }

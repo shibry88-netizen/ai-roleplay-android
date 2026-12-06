@@ -246,4 +246,19 @@ class FlowTest {
             assertTrue("补充设定应排在表演要求之前", body.indexOf("【补充设定】") < body.indexOf("【表演要求】"))
         }
     }
+
+    /** 旁白规则必须真的进了发给模型的请求体，而不是只存在于 Prompt.build 里。 */
+    @Test
+    fun narrationRuleReachesTheModel() {
+        val reply = "<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0}</state>\n「回来了。」"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply)))
+
+        vm.startChat("c_livia", "莉薇娅")
+        vm.sendMessage("（推门进来，外套还在滴水）我回来了")
+        assertTrue(pumpUntil { !vm.generating })
+
+        val body = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertTrue("请求体里没有旁白规则", body.contains("圆括号（）里的内容一律是旁白"))
+        assertTrue("编号应顺延到 3", body.contains("3. 回复 2-5 句"))
+    }
 }

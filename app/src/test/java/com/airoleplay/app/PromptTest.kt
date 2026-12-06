@@ -164,6 +164,37 @@ class PromptTest {
     }
 
     @Test
+    fun parenthesesAreNarration() {
+        val text = Prompt.build(
+            name = "朱玉莹", desc = "妹妹", persona = "", scenario = "", greeting = "", example = "",
+            state = com.airoleplay.app.data.CharState(), worlds = emptyList(),
+            memories = emptyList(), isGroup = false
+        )
+
+        assertTrue(text.contains("圆括号（）里的内容一律是旁白"))
+        // 这条规则挤在第 1 条之后，后面的编号必须整体顺延，不能出现两个「4.」
+        assertTrue(text.contains("2. 圆括号"))
+        assertTrue(text.contains("3. 回复 2-5 句"))
+        assertTrue(text.contains("5. 玩家的言行"))
+        assertEquals(1, Regex("(?m)^4\\. ").findAll(text).count())
+    }
+
+    @Test
+    fun ruleNumbersStaySequentialWithOptionalRules() {
+        val text = Prompt.build(
+            name = "夜航船", desc = "", persona = "", scenario = "", greeting = "", example = "",
+            state = com.airoleplay.app.data.CharState(), worlds = emptyList(),
+            memories = emptyList(), isGroup = true, memberNames = listOf("沈夜"),
+            appearance = "灰毛衣"
+        )
+
+        val numbers = Regex("(?m)^(\\d+)\\. ").findAll(text).map { it.groupValues[1].toInt() }.toList()
+        assertEquals("表演要求的编号应从 1 起连续", (1..numbers.size).toList(), numbers)
+        assertTrue(text.contains("描写可以落在具体的身体细节上"))
+        assertTrue(text.contains("多人场景：只让本次应当回应的人说话"))
+    }
+
+    @Test
     fun supplementSitsRightBeforePerformanceRules() {
         val text = Prompt.build(
             name = "朱玉莹", desc = "妹妹", persona = "嘴硬心软", scenario = "家里",

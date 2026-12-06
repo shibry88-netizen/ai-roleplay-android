@@ -113,6 +113,139 @@ class FlowTest {
         assertEquals(before.m + 6, reloaded.store.save(saveId)!!.state.m)
     }
 
+    /**
+     * 跨日结算：剧情推进到第二天，羞耻度砍半。
+     *
+     * 用真 ViewModel + 真存档跑，不是给 DaySkip 单独喂参数——要证的是
+     * 「提交链路里真的接上了」，包括状态卡增量有没有跟着合并。
+     */
+    @Test
+    fun nextDayHalvesShameOncePerJump() {
+        // 第一轮：玩家叙述推进到第二天，模型再给 +2
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                sseOf(
+                    "<state>{\"m\":1,\"d\":0,\"de\":0,\"shame\":2,\"reason\":\"隔了一夜\"}</state>\n" +
+                        "第二天早上，她端着一杯温水站在门口。\n「醒了就起来。」"
+                )
+            )
+        )
+        // 第二轮：模型自己复述「第二天」，不能再砍一次
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                sseOf("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0}</state>\n第二天，她还是站在那儿。")
+            )
+        )
+        // 第三轮：又过了一天，可以再次结算
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                sseOf("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":-2}</state>\n次日清晨，窗户结着霜。")
+            )
+        )
+
+        val chatId = vm.startChat("c_livia", "莉薇娅")
+        val saveId = vm.store.chat(chatId)!!.saveId!!
+        val before = vm.store.save(saveId)!!.state.shame
+
+        vm.sendMessage("第二天早上，我推开房门")
+        assertTrue("第一轮未结束", pumpUntil { !vm.generating })
+
+        // 先加 2 再砍半：46 -> 48 -> 24
+        val afterFirst = vm.store.save(saveId)!!.state.shame
+        assertEquals((before + 2) / 2, afterFirst)
+        val cardOne = vm.store.chat(chatId)!!.messages.last().card!!
+        assertEquals(afterFirst, cardOne.shame)
+        // 减半必须并进卡片增量，否则旁边还写着 +2
+        assertEquals(afterFirst - before, cardOne.dshame)
+
+        vm.sendMessage("后来呢")
+        assertTrue("第二轮未结束", pumpUntil { !vm.generating })
+
+        // 相邻轮复述「第二天」，不再结算
+        assertEquals(afterFirst, vm.store.save(saveId)!!.state.shame)
+
+        vm.sendMessage("再后来呢")
+        assertTrue("第三轮未结束", pumpUntil { !vm.generating })
+
+        // 隔了一轮，再次结算：(24-2)/2 = 11
+        assertEquals((afterFirst - 2) / 2, vm.store.save(saveId)!!.state.shame)
+    }
+
+    /**
+     * 前瞻记忆全链路：第 1 天说「后天去露营」→ 第 2 天轻提 → 第 3 天置顶强提 → 当天不再复读。
+     *
+     * 这条用例同时盯两件事：计划有没有真的存进存档，以及注入时机对不对
+     * （「次日清晨」这一轮就得按新的一天写 prompt，不能等下一轮）。
+     */
+    @Test
+    fun planCountsDownAndIsAnnouncedOnDueDay() {
+        fun reply(state: String, text: String = "「嗯。」") = MockResponse()
+            .setHeader("Content-Type", "text/event-stream")
+            .setBody(sseOf("<state>$state</state>\n$text"))
+
+        val neutral = "{\"m\":0,\"d\":0,\"de\":0,\"shame\":0}"
+        repeat(4) { server.enqueue(reply(neutral)) }
+
+        val chatId = vm.startChat("c_livia", "莉薇娅")
+        val saveId = vm.store.chat(chatId)!!.saveId!!
+
+        vm.sendMessage("后天我们去露营吧")
+        assertTrue(pumpUntil { !vm.generating })
+        server.takeRequest(2, TimeUnit.SECONDS)
+
+        val day1 = vm.store.save(saveId)!!
+        assertEquals(1, day1.day)
+        assertEquals(1, day1.plans.size)
+        assertEquals("去露营", day1.plans[0].text)
+        assertEquals(3, day1.plans[0].dueDay)
+
+        vm.sendMessage("第二天早上，我醒来")
+        assertTrue(pumpUntil { !vm.generating })
+        val req2 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertTrue("提前一天应轻提", req2.contains("【明天】") && req2.contains("去露营"))
+        assertEquals(2, vm.store.save(saveId)!!.day)
+
+        vm.sendMessage("次日清晨，我收拾背包")
+        assertTrue(pumpUntil { !vm.generating })
+        val req3 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertTrue("当天应置顶", req3.contains("【今天】") && req3.contains("去露营"))
+        assertTrue("当天首轮应强提", req3.contains("必须主动提起"))
+        assertEquals(3, vm.store.save(saveId)!!.day)
+
+        vm.sendMessage("你还记得今天要做什么吗")
+        assertTrue(pumpUntil { !vm.generating })
+        val req4 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertTrue("当天之后仍要知道", req4.contains("【今天】"))
+        assertFalse("同一天不该反复强提", req4.contains("必须主动提起"))
+    }
+
+    @Test
+    fun retryDoesNotAdvanceDayTwice() {
+        val neutral = "{\"m\":0,\"d\":0,\"de\":0,\"shame\":0}"
+        repeat(3) {
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream")
+                    .setBody(sseOf("<state>$neutral</state>\n「嗯。」"))
+            )
+        }
+
+        val chatId = vm.startChat("c_livia", "莉薇娅")
+        val saveId = vm.store.chat(chatId)!!.saveId!!
+
+        vm.sendMessage("后天我们去露营吧")
+        assertTrue(pumpUntil { !vm.generating })
+
+        vm.sendMessage("第二天早上，我醒来")
+        assertTrue(pumpUntil { !vm.generating })
+        assertEquals(2, vm.store.save(saveId)!!.day)
+
+        // 重发同一轮：rounds 没变，不能再加一天，也不能重复建计划
+        vm.retryLast()
+        assertTrue(pumpUntil { !vm.generating })
+        assertEquals("重试不该再推一天", 2, vm.store.save(saveId)!!.day)
+        assertEquals(1, vm.store.save(saveId)!!.plans.size)
+    }
+
     @Test
     fun groupTurn() {
         val reply = "<state>{\"m\":2,\"d\":1,\"de\":0,\"shame\":0,\"reason\":\"气氛缓和\"}</state>\n" +

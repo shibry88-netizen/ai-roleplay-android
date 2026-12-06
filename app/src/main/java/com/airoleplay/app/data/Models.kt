@@ -100,6 +100,27 @@ data class StateCard(
 )
 
 /**
+ * 一个还没发生的约定，比如「后天去露营」。
+ *
+ * 刻意不放进 [MemoryNode]：记忆池会被「最近 6 条」淘汰、会被摘要压掉，
+ * 而计划恰恰是越久越不能丢的那类信息。到期后转成一条普通记忆（没去成也是剧情）。
+ */
+@Serializable
+data class Plan(
+    val id: String,
+    /** 事件本身，只存短语，如「去露营」。 */
+    val text: String,
+    /** 游戏内到期日，口径同 [SaveSlot.day]。 */
+    val dueDay: Int,
+    val createdDay: Int = 1,
+    val createdAt: Long = 0L,
+    /** active = 还没到；missed = 到期了但剧情没去成。 */
+    val status: String = "active",
+    /** 最后一次被强提的游戏日，防止同一天每轮复读。 */
+    val noticedDay: Int = 0
+)
+
+/**
  * 一份存档：某个角色（或多人对话）的一次游玩。
  *
  * 模板和存档刻意分成两套数据：
@@ -119,6 +140,10 @@ data class SaveSlot(
     val title: String = "存档",
     /** 游玩进度。模板里的 state 是初始值，这里才是会变的那份。 */
     val state: CharState = CharState(),
+    /** 游戏内第几天。只由剧情跨日推进，和真实日期无关。 */
+    val day: Int = 1,
+    /** 还没发生的约定。独立于记忆池，不参与淘汰，也不进摘要。 */
+    val plans: List<Plan> = emptyList(),
     /** 设定快照：单聊只有本人，群聊是全部成员。 */
     val characters: List<Character> = emptyList(),
     /** 群聊存档才有。 */
@@ -322,5 +347,8 @@ data class StateDelta(
     val shame: Int = 0,
     val reason: String = "",
     val scene: String? = null,
-    val thought: String? = null
+    val thought: String? = null,
+    /** 本轮提到的新约定，模型给了就用；没给走本地正则兜底。 */
+    val planWhen: String? = null,
+    val planWhat: String? = null
 )

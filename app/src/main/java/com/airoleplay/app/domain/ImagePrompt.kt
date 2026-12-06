@@ -7,10 +7,12 @@ import com.airoleplay.app.data.ChatMessage
 /**
  * 把「她长什么样 + 此刻什么状态 + 刚才发生了什么」拼成一段生图提示词。
  *
- * 三条原则：
+ * 四条原则：
  * 1. 外貌单独成段，放在最前面 —— 生图模型对开头几十个 token 最敏感，脸和衣服必须在那儿定死；
  * 2. 情绪只翻译成「表情 / 姿势 / 距离」，不把 [m][d] 这些代号丢给模型，它不认识；
- * 3. 明确禁止文字。gpt-image 这类模型很爱在画面里加标题，一旦渲染出中文就是乱码。
+ * 3. 这一轮到底在做什么，要当**画面内容**写进去，不能降权成「仅作气氛」——
+ *    那样等于告诉模型别画，出来的图自然跟对话无关；
+ * 4. 明确禁止文字。gpt-image 这类模型很爱在画面里加标题，一旦渲染出中文就是乱码。
  */
 object ImagePrompt {
 
@@ -42,6 +44,32 @@ object ImagePrompt {
 
     fun styleOf(key: String): Style = styles.firstOrNull { it.key == key } ?: styles.first()
 
+    /**
+     * 界面按钮发出去的话，不是剧情。
+     *
+     * 原来这两条会原样进提示词，所以点一次「继续」，画面里就只剩「继续」两个字可画。
+     */
+    private val controls = setOf(
+        "继续", "继续吧", "继续啊", "继续呀", "继续说",
+        "换个话题", "换个话题吧", "换话题", "换一个话题", "换个",
+        "你在想什么", "你想什么", "然后呢", "说下去",
+        "再来", "再来一次", "重新生成", "重来", "下一句"
+    )
+
+    /**
+     * 出现这些词，说明这一帧里至少有两个人。
+     *
+     * 只收明确指向「两个人」的说法：抱膝盖、抱着外套都是单人，不能算。
+     */
+    private val together = listOf(
+        "牵手", "牵住", "牵起", "牵着", "十指相扣", "十指",
+        "抱住", "拥抱", "拥进", "搂住", "搂着", "怀里",
+        "并肩", "并排", "依偎", "擦肩", "吻"
+    )
+
+    /** 夜景要暖光，白天要自然光；原来一律写死 night interior，白天的戏也画成夜里。 */
+    private val nightWords = listOf("夜", "晚", "凌晨", "月光", "星光", "黄昏", "傍晚", "烛")
+
     fun build(
         character: Character,
         state: CharState,
@@ -58,8 +86,9 @@ object ImagePrompt {
         val beat = recent
             .filter { it.image == null && !it.failed }
             .map { it.text.replace("\n", " ").trim() }
-            .filter { it.isNotEmpty() }
+            .filter { it.isNotEmpty() && !isControl(it) }
             .takeLast(2)
+        val twoShot = beat.any { line -> together.any { line.contains(it) } }
 
         return buildString {
             appendLine(style.tags + ", single frame, 35mm photography.")
@@ -76,15 +105,44 @@ object ImagePrompt {
             appendLine("Setting: ${setting.take(300)}")
             appendLine("Expression and body language: ${emotion(state)}")
             if (beat.isNotEmpty()) {
-                appendLine("Story mood (for atmosphere only, never render as text): ${beat.joinToString(" / ") { it.take(90) }}")
+                // 这一段是「画什么」，不是「什么气氛」。措辞上不能再出现
+                // 「仅作氛围」「不要画出来」之类的降权说法。
+                appendLine("This frame — the moment to depict: ${beat.joinToString(" / ") { it.take(110) }}")
             }
             if (suffix.isNotBlank()) appendLine("Extra direction: ${suffix.trim().take(300)}")
             appendLine()
-            appendLine("Composition: medium close-up, eye level, subject slightly off-centre, room for shadow around her.")
-            appendLine("Lighting: warm tungsten key light, deep falloff, night interior, rim light on the hair.")
-            appendLine("Absolutely no text, no letters, no watermark, no logo, no caption, no border, no UI. One person only.")
+            appendLine(composition(twoShot))
+            appendLine("Lighting: ${lighting(setting)}, rim light on her hair.")
+            appendLine("Absolutely no text, no letters, no watermark, no logo, no caption, no border, no UI.")
         }.trim()
     }
+
+    /** 点「继续」这类按钮不算剧情，不能当成画面内容。 */
+    private fun isControl(text: String): Boolean =
+        text.trim().trim('。', '！', '？', '!', '?', '…', '~', ' ').let { it in controls }
+
+    /**
+     * 构图跟着剧情走。
+     *
+     * 原来写死 medium close-up + one person only，双人牵手永远画不出来。
+     * 现在只在真的出现双人动作时才用 two-shot，其余仍是单人——但没有硬性人数限制，
+     * 免得模型为了守规矩把旁边的人删掉。
+     */
+    private fun composition(twoShot: Boolean): String =
+        if (twoShot) {
+            "Composition: medium shot, two figures in frame sharing the same space, " +
+                "eye level, natural distance between them, shallow depth of field."
+        } else {
+            "Composition: medium shot, single subject, eye level, slightly off-centre, " +
+                "environment visible behind her, shallow depth of field."
+        }
+
+    private fun lighting(setting: String): String =
+        if (nightWords.any { setting.contains(it) }) {
+            "warm tungsten key light, deep falloff"
+        } else {
+            "soft directional daylight, gentle falloff"
+        }
 
     /** 数值 → 可被画出来的表情与肢体。代号本身对生图模型没有意义。 */
     fun emotion(state: CharState): String {

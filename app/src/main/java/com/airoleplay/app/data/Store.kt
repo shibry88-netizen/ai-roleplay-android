@@ -350,6 +350,16 @@ class Store(context: Context) {
         d.copy(saves = d.saves.map { if (it.id == saveId) it.copy(state = state, updatedAt = System.currentTimeMillis()) else it })
     }
 
+    /** 状态值、游戏内天数、计划一次写回：拆成三次会多存三次盘，也可能写到一半被杀。 */
+    fun updateSaveProgress(saveId: String, state: CharState, day: Int, plans: List<Plan>) = update { d ->
+        d.copy(saves = d.saves.map {
+            if (it.id == saveId) it.copy(
+                state = state, day = day, plans = plans,
+                updatedAt = System.currentTimeMillis()
+            ) else it
+        })
+    }
+
     /** 写剧情摘要。[summarizedCount] 记录压到第几条记忆，下次只压新增部分。 */
     fun updateSaveSummary(saveId: String, summary: String, summarizedCount: Int) = update { d ->
         d.copy(saves = d.saves.map {

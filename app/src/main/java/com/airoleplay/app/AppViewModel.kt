@@ -22,15 +22,19 @@ import com.airoleplay.app.data.ModelCatalog
 import com.airoleplay.app.data.ModelMeta
 import com.airoleplay.app.data.ModelOption
 import com.airoleplay.app.data.PlayerProfile
+import com.airoleplay.app.data.Plan
 import com.airoleplay.app.data.RawModel
 import com.airoleplay.app.data.SaveSlot
 import com.airoleplay.app.data.StateCard
+import com.airoleplay.app.data.StateDelta
 import com.airoleplay.app.data.Store
 import com.airoleplay.app.data.SummaryConfig
 import com.airoleplay.app.data.World
 import com.airoleplay.app.data.newId
+import com.airoleplay.app.domain.DaySkip
 import com.airoleplay.app.domain.ImagePrompt
 import com.airoleplay.app.domain.MemoryPick
+import com.airoleplay.app.domain.PlanBook
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.StateText
 import com.airoleplay.app.domain.Summary
@@ -410,6 +414,16 @@ class AppViewModel @JvmOverloads constructor(
         store.upsertChat(base)
 
         val save = store.save(chat.saveId)
+        // 玩家自己把时间推到第二天时，这一轮的 prompt 就该按新的一天写。
+        // 若等到 commit 里才 +1，「次日清晨」这一轮反而还在用昨天的日程。
+        val promptDay = run {
+            val today = save?.day ?: 1
+            val rounds = base.messages.count { it.role == "user" }
+            val settled = daySettledAt[chat.id]
+            // 这一轮已经结算过（重试 / 中止后重发）就不再预判，否则会按明天写 prompt 却只加一天
+            val already = settled != null && rounds <= settled
+            if (!already && DaySkip.hit(text)) today + 1 else today
+        }
         val ownerIsGroup = save?.isGroup == true || store.group(chat.ownerId) != null
         // 设定一律取存档快照；万一这条对话没有存档（极旧的脏数据），退回模板
         val character = save?.character(chat.ownerId) ?: store.character(chat.ownerId)
@@ -454,7 +468,12 @@ class AppViewModel @JvmOverloads constructor(
             supplements = memberSupplements,
             player = store.profile.value,
             preDoc = store.preDocText(),
-            summary = save?.summary.orEmpty()
+            summary = save?.summary.orEmpty(),
+            // 计划按游戏内天数注入，不进记忆池：池子会淘汰，计划越久越不能丢。
+            // 各取 3 条封顶：同一天堆七八个约定只会稀释注意力。
+            plansToday = PlanBook.today(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
+            planStrong = PlanBook.strongToday(save?.plans.orEmpty(), promptDay).isNotEmpty(),
+            plansTomorrow = PlanBook.tomorrow(save?.plans.orEmpty(), promptDay).take(3).map { it.text }
         )
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
@@ -596,6 +615,22 @@ class AppViewModel @JvmOverloads constructor(
         }
     }
 
+    /**
+     * 上次跨日结算时的玩家轮次，按 chat 记。
+     *
+     * 只活在内存里：重启后最坏情况是同一段剧情多减一次半，不值得为它改存档结构。
+     */
+    private val daySettledAt = mutableMapOf<String, Int>()
+
+    /** 模型在状态块里给的约定；时间词不认识、事件太长、或推到一个月以外，都丢掉。 */
+    private fun planFrom(delta: StateDelta): PlanBook.Found? {
+        val whenText = delta.planWhen ?: return null
+        val what = PlanBook.normalize(delta.planWhat ?: return null) ?: return null
+        val offset = PlanBook.offsetOf(whenText) ?: return null
+        if (offset > PlanBook.MAX_OFFSET) return null
+        return PlanBook.Found(whenText, what, offset)
+    }
+
     private fun commit(chatId: String, userText: String, raw: String, isGroup: Boolean, partial: Boolean = false) {
         val chat = store.chat(chatId) ?: return
         if (raw.isBlank()) return
@@ -608,14 +643,76 @@ class AppViewModel @JvmOverloads constructor(
         val group = save?.group ?: store.group(ownerId)
         val state = save?.state ?: character?.state ?: group?.state ?: CharState()
         val delta = parsed ?: Prompt.fallbackDelta(userText, state)
-        val newState = Prompt.apply(state, delta)
+        var newState = Prompt.apply(state, delta)
+        var shameDelta = delta.shame
+
+        val dayBefore = save?.day ?: 1
+        var day = dayBefore
+        var plans = save?.plans.orEmpty()
+
+        // 剧情跨到第二天：羞耻度砍半，游戏内天数 +1。
+        // 玩家自己写「第二天 / 次日」就是真的翻篇，连着两轮各推一天也照算；
+        // 只有模型单方面复述「第二天早上」时才按相邻轮去重，否则 40 会一路掉到 10。
+        val byUser = DaySkip.hit(userText)
+        val rounds = chat.messages.count { it.role == "user" }
+        val last = daySettledAt[chat.id]
+        // 同一轮只结算一次：重试、中止后重发时 rounds 没变，不能再加一天
+        val already = last != null && rounds <= last
+        val crossed = !already && (byUser || (DaySkip.hit(visible) && DaySkip.shouldSettle(rounds, last)))
+        // prompt 是 startTurn 按「当时的天数」构建的。模型单方面推进的那一轮，
+        // 强提示并没有真的注入过，所以 noticedDay 必须按 promptDay 记，
+        // 否则到期提醒会在没人看见的情况下被标成「已提过」。
+        val promptDay = if (!already && byUser) dayBefore + 1 else dayBefore
+        if (crossed) {
+            val (settled, change) = DaySkip.settle(newState)
+            newState = settled
+            shameDelta += change
+            daySettledAt[chat.id] = rounds
+            day += 1
+        }
+
+        // 新约定：模型给了就用，没给走本地正则兜底。兜底只认字面时间词，宁可漏。
+        val found = planFrom(delta) ?: PlanBook.extract(userText) ?: PlanBook.extract(visible)
+        if (found != null) {
+            plans = PlanBook.add(
+                plans,
+                Plan(
+                    id = newId("plan_"),
+                    text = found.what,
+                    dueDay = day + found.offset,
+                    createdDay = day,
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+        }
+
+        // 到期没去成 → 转成一条普通记忆，角色以后还能提起这次爽约
+        val (afterTick, missed) = PlanBook.tick(plans, day)
+        plans = afterTick
+        missed.forEach { p ->
+            store.addMemory(
+                MemoryNode(
+                    id = newId("mem_"), ownerId = chat.ownerId, chatId = chat.id, saveId = chat.saveId,
+                    text = PlanBook.missedMemory(p), ts = System.currentTimeMillis()
+                )
+            )
+        }
+
+        // 这一轮已经把「今天要做什么」强提过了，当天不再重复强提。
+        // 用 promptDay 而不是 day：模型单方面推进的那一轮并没有真正注入过强提示。
+        val strong = PlanBook.strongToday(plans, promptDay)
+        if (strong.isNotEmpty()) {
+            val ids = strong.map { it.id }.toHashSet()
+            plans = plans.map { if (it.id in ids) it.copy(noticedDay = promptDay) else it }
+        }
+
         // 进度只写存档。模板的初始状态永远不变，所以模板随时能拿去发布。
-        if (save != null) store.updateSaveState(save.id, newState)
+        if (save != null) store.updateSaveProgress(save.id, newState, day, plans)
 
         val now = System.currentTimeMillis()
         val card = StateCard(
             m = newState.m, d = newState.d, de = newState.de, shame = newState.shame,
-            dm = delta.m, dd = delta.d, dde = delta.de, dshame = delta.shame,
+            dm = delta.m, dd = delta.d, dde = delta.de, dshame = shameDelta,
             reason = delta.reason.ifBlank { "这一轮的情绪变化" },
             scene = newState.scene,
             thought = newState.thought

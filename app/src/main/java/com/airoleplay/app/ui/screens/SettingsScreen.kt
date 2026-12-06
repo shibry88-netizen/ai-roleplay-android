@@ -912,9 +912,22 @@ fun SettingsScreen(
                         Column(Modifier.padding(16.dp)) {
                             PromptStep("01", "风格", "电影感 / 写实 / 动画 / 水墨 / 胶片")
                             PromptStep("02", "外貌特征", "角色编辑里的「外貌特征」原样带入；没填就用角色描述")
-                            PromptStep("03", "场景", "状态卡里的当前场景，其次角色设定里的场景")
+                            PromptStep("03", "场景", "状态卡里的当前场景，换场时必须更新，没变才沿用上一轮")
                             PromptStep("04", "表情与距离", "由 [m] [d] [de] [shame] 翻译成表情、姿势、站得多近")
-                            PromptStep("05", "剧情气氛", "最近两轮对话，只影响氛围，明确禁止把文字画进画面")
+                            PromptStep("05", "这一幕", "最近两轮对话里正在发生的事，作为画面主体")
+                            PromptStep("06", "构图", "默认单人半身；出现牵手、拥抱、并肩时自动切双人")
+                            val lookSubject = vm.chatOf(vm.activeChatId)?.let { vm.speakerOf(it) }
+                            if (lookSubject != null && lookSubject.appearance.isBlank()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "「${lookSubject.name}」还没单独填外貌，出图只能拿角色描述凑，" +
+                                        "脸会每张都不一样。去角色编辑的「外貌特征」补一句（发型、眼睛、常穿什么）会稳很多。",
+                                    style = TextStyle(
+                                        fontFamily = Body, fontSize = 10.sp,
+                                        color = Ink.Gold, lineHeight = 15.sp
+                                    )
+                                )
+                            }
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 "末尾固定加 no text / no watermark，避免模型在画面里写字。",

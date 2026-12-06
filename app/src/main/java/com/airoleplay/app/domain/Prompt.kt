@@ -78,7 +78,13 @@ object Prompt {
         /** 用户上传的前置文档，拼在所有内容最前面。 */
         preDoc: String = "",
         /** 折叠后的剧情主线，比单条记忆更早、更完整。 */
-        summary: String = ""
+        summary: String = "",
+        /** 今天到期的事，如「去露营」。 */
+        plansToday: List<String> = emptyList(),
+        /** 今天第一轮为 true：必须主动提；之后降为背景。 */
+        planStrong: Boolean = false,
+        /** 明天到期的事，只轻提一句。 */
+        plansTomorrow: List<String> = emptyList()
     ): String = buildString {
         // 前置文档放最前：用户上传它是为了压过一切默认行为，排在后面就失去意义了。
         if (preDoc.isNotBlank()) {
@@ -120,6 +126,23 @@ object Prompt {
         if (isGroup && looks.isNotEmpty()) {
             appendLine("【各人外貌】（写谁就让谁的样子对上，不要串）")
             looks.forEach { (who, look) -> appendLine("- $who：$look") }
+            appendLine()
+        }
+
+        // 约定排在状态值之前：它比「此刻什么心情」更该被她记住。
+        // 计划不放进记忆池（会被最近 6 条挤掉、会被摘要压掉），只在这里按天注入。
+        if (plansToday.isNotEmpty()) {
+            val what = plansToday.joinToString("、")
+            appendLine("【今天】（最高优先级）")
+            if (planStrong) {
+                appendLine("今天是你们约好「$what」的日子。她一直记着，这一轮必须主动提起——自然地问一句，不要生硬复述，更不能当成没发生过。")
+            } else {
+                appendLine("今天是你们约好「$what」的日子。她知道这件事，按情境自然带出，不要每句都提。")
+            }
+            appendLine()
+        }
+        if (plansTomorrow.isNotEmpty()) {
+            appendLine("【明天】你们约好明天「${plansTomorrow.joinToString("、")}」。她可以顺口提一句，不用展开。")
             appendLine()
         }
 
@@ -193,8 +216,14 @@ object Prompt {
 
         appendLine("【输出格式】")
         appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
-        appendLine("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"scene\":\"当前场景，可留空\",\"thought\":\"一句没说完的心里话\",\"reason\":\"用一句话说明本轮数值变化的依据\"}</state>")
+        appendLine("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null}</state>")
         appendLine("四项均为**本轮增量**，整数，范围 -8 到 8，没有变化写 0。")
+        // scene 直接决定出图的背景。原来写「可留空」，模型就一路留空，画面永远停在角色卡的初始地点。
+        appendLine("scene 写这一轮结束时人在哪、周围什么样（地点、光线、两人的位置），会直接用于出图。换场了必须写；只有完全没挪地方、也没换时间才留空。")
+        // 减半由 DaySkip 在代码里结算（见 AppViewModel.commit）。这里只交代「别重复扣」，
+        // 否则模型再给一笔负增量，一夜之间会掉两遍。
+        appendLine("若本轮推进到第二天/次日（隔夜），羞耻度会由系统自动减半；你只需演出这个变化，不要为此额外扣减 shame。")
+        appendLine("若这一轮两人约定了以后要做的事（例如「后天去露营」），把 plan 写成 {\"when\":\"后天\",\"what\":\"去露营\"}；没有约定就写 null。when 只用 明天 / 后天 / 大后天 / N天后 这几种说法。")
         appendLine("状态块之后换行，再输出角色台词。")
     }
 
@@ -304,6 +333,12 @@ object Prompt {
             fun s(key: String): String? = obj[key]?.jsonPrimitive?.contentOrNull
                 ?.takeIf { it.isNotBlank() }
                 ?.let { TextRepair.fix(it) }
+            // plan 可能是 null、缺字段、或写成字符串，三种都别让解析炸掉
+            val planObj = obj["plan"] as? JsonObject
+            fun planStr(key: String): String? = runCatching {
+                planObj?.get(key)?.jsonPrimitive?.contentOrNull
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+
             StateDelta(
                 m = v("m").coerceIn(-8, 8),
                 d = v("d").coerceIn(-8, 8),
@@ -311,7 +346,9 @@ object Prompt {
                 shame = v("shame").coerceIn(-8, 8),
                 reason = s("reason") ?: "",
                 scene = s("scene"),
-                thought = s("thought")
+                thought = s("thought"),
+                planWhen = planStr("when"),
+                planWhat = planStr("what")
             )
         } catch (t: Throwable) {
             null

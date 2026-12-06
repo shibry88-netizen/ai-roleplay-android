@@ -90,7 +90,7 @@ class ImagePromptTest {
     }
 
     @Test
-    fun recentDialogueOnlyUsedForMood() {
+    fun recentDialogueBecomesTheMomentToDepict() {
         val recent = listOf(
             ChatMessage(id = "1", role = "user", text = "外面雨更大了"),
             ChatMessage(id = "2", role = "ai", text = "「那就多留一会儿。」"),
@@ -98,9 +98,54 @@ class ImagePromptTest {
         )
         val p = build(recent = recent)
         assertTrue(p.contains("外面雨更大了"))
-        assertTrue(p.contains("for atmosphere only"))
+        // 剧情要当画面内容，不能再降权成「仅作气氛、不要画出来」
+        assertTrue(p.contains("This frame"))
+        assertFalse(p.contains("for atmosphere only"))
+        assertFalse(p.contains("never render as text"))
         // 画面消息不该被当成台词
         assertFalse(p.contains("/tmp/x.jpg"))
+    }
+
+    @Test
+    fun controlRepliesAreNotScenery() {
+        // 「继续」这种按钮词不是剧情，不能占掉画面描述的位置
+        val recent = listOf(
+            ChatMessage(id = "1", role = "ai", text = "她把湿外套挂到炉边，回头看你一眼。"),
+            ChatMessage(id = "2", role = "ai", text = "继续")
+        )
+        val p = build(recent = recent)
+        assertTrue(p.contains("湿外套"))
+        assertFalse(p.contains("继续 /"))
+        assertFalse(p.contains("This frame — the moment to depict: 继续"))
+    }
+
+    @Test
+    fun singleShotIsNotHardCappedToOnePerson() {
+        val p = build()
+        // 默认单人，但不能再写 One person only——那句会让双人剧情永远画不出来
+        assertTrue(p.contains("single subject"))
+        assertFalse(p.contains("One person only"))
+    }
+
+    @Test
+    fun twoPersonActionSwitchesToTwoShot() {
+        val recent = listOf(
+            ChatMessage(id = "1", role = "user", text = "我伸手牵住她，十指扣在一起。")
+        )
+        val p = build(recent = recent)
+        assertTrue(p.contains("two figures in frame"))
+        assertFalse(p.contains("single subject"))
+    }
+
+    @Test
+    fun daylightSceneIsNotLitLikeNight() {
+        // Setting 写的是白天，灯就不能再写死 night interior
+        val day = build(CharState(scene = "午后的咖啡馆，窗边"))
+        assertTrue(day.contains("soft directional daylight"))
+        assertFalse(day.contains("night interior"))
+
+        val night = build(CharState(scene = "深夜的旧书店，只亮着一盏台灯"))
+        assertTrue(night.contains("warm tungsten"))
     }
 
     @Test

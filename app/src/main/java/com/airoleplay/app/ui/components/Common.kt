@@ -58,9 +58,9 @@ fun Backdrop(content: @Composable () -> Unit) {
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    0f to Color(0xFF0B0A0C),
+                    0f to Ink.BgGlow,
                     0.42f to Ink.Bg,
-                    1f to Color(0xFF050506)
+                    1f to Ink.Bg
                 )
             )
     ) {
@@ -69,7 +69,7 @@ fun Backdrop(content: @Composable () -> Unit) {
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(Color(0x1FD7B57C), Color(0x00000000)),
+                        colors = listOf(Ink.Gold.copy(alpha = 0.10f), Color(0x00000000)),
                         center = Offset(0f, 0f),
                         radius = 900f
                     )
@@ -229,7 +229,7 @@ fun Pill(
                 fontFamily = Body,
                 fontSize = 12.5.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) Color(0xFF171207) else Ink.TextDim
+                color = if (selected) Ink.OnGold else Ink.TextDim
             )
         )
     }
@@ -257,7 +257,7 @@ fun PrimaryButton(
                 fontFamily = Body,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (enabled) Color(0xFF171207) else Ink.TextFaint,
+                color = if (enabled) Ink.OnGold else Ink.TextFaint,
                 letterSpacing = 1.sp
             )
         )

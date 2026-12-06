@@ -29,6 +29,8 @@ import com.airoleplay.app.domain.ImagePrompt
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.StateText
 import com.airoleplay.app.domain.TextRepair
+import com.airoleplay.app.data.CloudSync
+import com.airoleplay.app.net.CloudClient
 import com.airoleplay.app.net.ImageClient
 import com.airoleplay.app.net.LlmClient
 import kotlinx.coroutines.CancellationException
@@ -36,6 +38,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -45,6 +48,106 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val store = Store(app)
     val data: StateFlow<AppData> = store.data
+
+    // ---------- 云端 ----------
+
+    val cloud = CloudClient(app)
+    private val cloudSync = CloudSync(store, cloud, app)
+
+    var syncing by mutableStateOf(false)
+        private set
+    var cloudMsg by mutableStateOf<String?>(null)
+        private set
+    var lastSyncAt by mutableStateOf(cloud.lastSync)
+        private set
+
+    init {
+        // 连续改动只在停手 8 秒后推一次，避免每敲一个字都发请求
+        viewModelScope.launch {
+            store.data.collectLatest {
+                if (!cloud.loggedIn || !cloud.autoSync) return@collectLatest
+                kotlinx.coroutines.delay(8000)
+                syncNow(silent = true)
+            }
+        }
+        viewModelScope.launch {
+            if (cloud.loggedIn) {
+                cloud.refreshMe().onSuccess { lastSyncAt = cloud.lastSync }
+            }
+        }
+    }
+
+    fun sendCode(email: String, done: (Result<Int>) -> Unit) {
+        viewModelScope.launch { done(cloud.sendCode(email)) }
+    }
+
+    fun login(email: String, password: String, done: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            val r = cloud.login(email, password).map { }
+            if (r.isSuccess) {
+                // 登录后先拉一次用量，再决定要不要自动推
+                cloud.refreshMe()
+                lastSyncAt = cloud.lastSync
+                if (cloud.autoSync) syncNow(silent = true)
+            }
+            done(r)
+        }
+    }
+
+    fun register(
+        email: String, code: String, password: String, invite: String,
+        done: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val r = cloud.register(email, code, password, invite).map { }
+            if (r.isSuccess) {
+                cloud.refreshMe()
+                if (cloud.autoSync) syncNow(silent = true)
+            }
+            done(r)
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            cloud.logout()
+            lastSyncAt = 0
+            cloudMsg = "已退出云端账号"
+        }
+    }
+
+    fun syncNow(silent: Boolean = false) {
+        if (!cloud.loggedIn || syncing) return
+        viewModelScope.launch {
+            syncing = true
+            val r = cloudSync.push()
+            syncing = false
+            if (r.error == null) {
+                cloud.markSynced()
+                lastSyncAt = cloud.lastSync
+                if (!silent) cloudMsg = "已同步 " + r.uploaded + " 项" + if (r.deleted > 0) "，删除 " + r.deleted + " 项" else ""
+            } else if (!silent) {
+                cloudMsg = r.error
+            }
+        }
+    }
+
+    fun restoreFromCloud(done: (Result<Int>) -> Unit) {
+        viewModelScope.launch {
+            syncing = true
+            val r = cloudSync.pull()
+            syncing = false
+            if (r.error == null) {
+                cloud.markSynced()
+                lastSyncAt = cloud.lastSync
+                done(Result.success(r.uploaded))
+            } else {
+                done(Result.failure(Exception(r.error)))
+            }
+        }
+    }
+
+    fun clearCloudMsg() { cloudMsg = null }
 
     private val llm = LlmClient()
     private val painter = ImageClient()

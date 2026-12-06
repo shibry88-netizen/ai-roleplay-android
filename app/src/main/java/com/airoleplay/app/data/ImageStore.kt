@@ -29,6 +29,20 @@ object ImageStore {
         }
     }
 
+    /** 从云端恢复头像：按角色 id 命名，重复恢复会覆盖同一张。 */
+    fun saveAvatar(context: Context, charId: String, bytes: ByteArray): String? {
+        if (bytes.isEmpty()) return null
+        return try {
+            val dir = File(context.filesDir, "avatars").apply { mkdirs() }
+            val safe = charId.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+            val file = File(dir, "r_$safe.jpg")
+            FileOutputStream(file).use { it.write(bytes) }
+            file.absolutePath
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
     /**
      * 存一张模型生成的画面。手机屏幕用不到原图，压到 1440 以内既省空间又不糊。
      * 解不出来说明上游返回的不是图片（常见于网关把错误页当 200 返回），这里返回 null 让上层报错。

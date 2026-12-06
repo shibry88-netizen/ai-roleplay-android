@@ -92,7 +92,7 @@ fun WorldEditScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
                     ) {
                         Text(
                             "保存",
-                            style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Color(0xFF171207), fontWeight = FontWeight.SemiBold)
+                            style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.OnGold, fontWeight = FontWeight.SemiBold)
                         )
                     }
                 }
@@ -194,7 +194,7 @@ fun WorldEditScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
                     ) {
                         Text(
                             if (isNew) "创建世界" else "保存修改",
-                            style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Color(0xFF171207), fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                            style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.OnGold, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
                         )
                     }
                     Spacer(Modifier.height(12.dp))

@@ -124,7 +124,7 @@ fun CharacterEditScreen(
                     ) {
                         Text(
                             "保存",
-                            style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Color(0xFF171207), fontWeight = FontWeight.SemiBold)
+                            style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.OnGold, fontWeight = FontWeight.SemiBold)
                         )
                     }
                 }
@@ -154,7 +154,7 @@ fun CharacterEditScreen(
                                     .background(Ink.Gold),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("＋", style = TextStyle(fontSize = 14.sp, color = Color(0xFF171207)))
+                                Text("＋", style = TextStyle(fontSize = 14.sp, color = Ink.OnGold))
                             }
                         }
                         Spacer(Modifier.width(16.dp))
@@ -207,7 +207,7 @@ fun CharacterEditScreen(
                                     }
                                     .padding(horizontal = 13.dp, vertical = 7.dp)
                             ) {
-                                Text("空白", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Color(0xFF171207)))
+                                Text("空白", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.OnGold))
                             }
                             data.characters.take(4).forEach { tpl ->
                                 Box(
@@ -392,7 +392,7 @@ fun CharacterEditScreen(
                     ) {
                         Text(
                             if (isNew) "创建角色" else "保存修改",
-                            style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Color(0xFF171207), fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                            style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.OnGold, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
                         )
                     }
                     Spacer(Modifier.height(14.dp))

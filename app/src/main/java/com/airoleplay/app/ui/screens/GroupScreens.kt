@@ -245,7 +245,7 @@ fun GroupEditScreen(vm: AppViewModel, id: String?, onBack: () -> Unit, onSaved: 
                             }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
-                        Text("保存", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Color(0xFF171207), fontWeight = FontWeight.SemiBold))
+                        Text("保存", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.OnGold, fontWeight = FontWeight.SemiBold))
                     }
                 }
             )
@@ -293,7 +293,7 @@ fun GroupEditScreen(vm: AppViewModel, id: String?, onBack: () -> Unit, onSaved: 
                                 .border(1.dp, if (checked) Ink.Gold else Ink.Line, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (checked) Text("✓", style = TextStyle(fontSize = 12.sp, color = Color(0xFF171207)))
+                            if (checked) Text("✓", style = TextStyle(fontSize = 12.sp, color = Ink.OnGold))
                         }
                     }
                 }
@@ -321,7 +321,7 @@ fun GroupEditScreen(vm: AppViewModel, id: String?, onBack: () -> Unit, onSaved: 
                     ) {
                         Text(
                             if (isNew) "创建" else "保存修改",
-                            style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Color(0xFF171207), fontWeight = FontWeight.SemiBold)
+                            style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.OnGold, fontWeight = FontWeight.SemiBold)
                         )
                     }
                     Spacer(Modifier.height(30.dp))

@@ -302,7 +302,7 @@ private fun Hero(c: Character, onBack: () -> Unit) {
                 .size(38.dp)
                 .clip(CircleShape)
                 .background(Color(0x66000000))
-                .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                .border(1.dp, Ink.Glass, CircleShape)
                 .clickable { onBack() },
             contentAlignment = Alignment.Center
         ) {
@@ -339,7 +339,7 @@ private fun StatChip(code: String, value: Int) {
     Row(
         Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(Color(0x33FFFFFF))
+            .background(Ink.Glass)
             .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

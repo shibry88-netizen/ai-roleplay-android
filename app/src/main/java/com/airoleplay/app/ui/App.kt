@@ -46,7 +46,10 @@ import com.airoleplay.app.ui.screens.GroupScreen
 import com.airoleplay.app.ui.screens.HistoryScreen
 import com.airoleplay.app.ui.screens.HomeScreen
 import com.airoleplay.app.ui.screens.MemoryScreen
+import com.airoleplay.app.ui.screens.AuthScreen
 import com.airoleplay.app.ui.screens.SettingsScreen
+import com.airoleplay.app.ui.screens.TemplatesScreen
+import com.airoleplay.app.ui.screens.ThemeScreen
 import com.airoleplay.app.ui.screens.WorldEditScreen
 import com.airoleplay.app.ui.screens.WorldsScreen
 import com.airoleplay.app.ui.theme.Ink
@@ -55,7 +58,10 @@ sealed interface Route {
     data object Home : Route
     data object Chats : Route
     data object Worlds : Route
+    data object Template : Route
     data object Settings : Route
+    data object Auth : Route
+    data object Theme : Route
     data class Character(val id: String) : Route
     data class CharacterEdit(val id: String, val templateId: String? = null) : Route
     data class Chat(val chatId: String) : Route
@@ -85,11 +91,13 @@ fun JingApp(vm: AppViewModel = viewModel()) {
 
     BackHandler(enabled = stack.size > 1) { stack = stack.dropLast(1) }
 
-    val isRoot = current is Route.Home || current is Route.Chats || current is Route.Worlds || current is Route.Settings
+    val isRoot = current is Route.Home || current is Route.Chats || current is Route.Worlds ||
+        current is Route.Template || current is Route.Settings
     val navKind = when (current) {
         is Route.Home -> NavKind.Home
         is Route.Chats -> NavKind.Chat
         is Route.Worlds -> NavKind.World
+        is Route.Template -> NavKind.Template
         is Route.Settings -> NavKind.Settings
         else -> NavKind.Home
     }
@@ -112,6 +120,7 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                                 NavKind.Home -> Route.Home
                                 NavKind.Chat -> Route.Chats
                                 NavKind.World -> Route.Worlds
+                                NavKind.Template -> Route.Template
                                 NavKind.Settings -> Route.Settings
                             }
                         )
@@ -184,7 +193,24 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                         onNewWorld = { push(Route.WorldEdit("new")) }
                     )
 
-                    is Route.Settings -> SettingsScreen(vm = vm)
+                    is Route.Template -> TemplatesScreen(
+                        vm = vm,
+                        onOpenCharacter = { push(Route.Character(it)) }
+                    )
+
+                    is Route.Settings -> SettingsScreen(
+                        vm = vm,
+                        onOpenAuth = { push(Route.Auth) },
+                        onOpenTheme = { push(Route.Theme) }
+                    )
+
+                    is Route.Auth -> AuthScreen(
+                        vm = vm,
+                        onBack = { pop() },
+                        onDone = { pop() }
+                    )
+
+                    is Route.Theme -> ThemeScreen(onBack = { pop() })
 
                     is Route.Character -> CharacterScreen(
                         vm = vm,

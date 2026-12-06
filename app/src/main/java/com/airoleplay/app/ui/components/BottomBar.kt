@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.sp
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Ink
 
-enum class NavKind { Home, Chat, World, Settings }
+enum class NavKind { Home, Chat, World, Template, Settings }
 
 @Composable
 fun NavGlyph(kind: NavKind, color: Color, modifier: Modifier = Modifier) {
@@ -67,6 +67,24 @@ fun NavGlyph(kind: NavKind, color: Color, modifier: Modifier = Modifier) {
                 )
                 drawLine(color, Offset(w * 0.5f, h * 0.14f), Offset(w * 0.5f, h * 0.86f), strokeWidth = 1.dp.toPx())
             }
+            NavKind.Template -> {
+                // 一叠纸：两张错开的圆角矩形，后面那张只露一条边
+                val r = androidx.compose.ui.geometry.CornerRadius(w * 0.12f, w * 0.12f)
+                drawRoundRect(
+                    color,
+                    topLeft = Offset(w * 0.18f, h * 0.12f),
+                    size = Size(w * 0.58f, h * 0.68f),
+                    cornerRadius = r,
+                    style = Stroke(width = 1.1.dp.toPx())
+                )
+                drawRoundRect(
+                    color,
+                    topLeft = Offset(w * 0.3f, h * 0.26f),
+                    size = Size(w * 0.58f, h * 0.68f),
+                    cornerRadius = r,
+                    style = stroke
+                )
+            }
             NavKind.Settings -> {
                 listOf(0.28f, 0.5f, 0.72f).forEachIndexed { i, y ->
                     drawLine(color, Offset(w * 0.1f, h * y), Offset(w * 0.9f, h * y), strokeWidth = 1.2.dp.toPx(), cap = StrokeCap.Round)
@@ -83,7 +101,7 @@ fun JingBottomBar(current: NavKind, onSelect: (NavKind) -> Unit, bottomInset: In
     Column(
         Modifier
             .fillMaxWidth()
-            .background(Color(0xF20A0A0C))
+            .background(Ink.Bar)
     ) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
         Row(
@@ -97,6 +115,7 @@ fun JingBottomBar(current: NavKind, onSelect: (NavKind) -> Unit, bottomInset: In
                 Triple(NavKind.Home, "境", "首页"),
                 Triple(NavKind.Chat, "语", "对话"),
                 Triple(NavKind.World, "界", "世界"),
+                Triple(NavKind.Template, "册", "模板"),
                 Triple(NavKind.Settings, "设", "设置")
             )
             items.forEach { (kind, glyph, name) ->
@@ -105,7 +124,7 @@ fun JingBottomBar(current: NavKind, onSelect: (NavKind) -> Unit, bottomInset: In
                     Modifier
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { onSelect(kind) }
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     NavGlyph(kind, if (active) Ink.Gold else Ink.TextFaint)

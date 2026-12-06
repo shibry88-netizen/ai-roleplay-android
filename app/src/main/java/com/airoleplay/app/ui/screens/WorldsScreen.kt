@@ -69,7 +69,7 @@ fun WorldsScreen(vm: AppViewModel, onOpenWorld: (String) -> Unit, onNewWorld: ()
                     ) {
                         Text(
                             "＋ 新建",
-                            style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Color(0xFF171207))
+                            style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.OnGold)
                         )
                     }
                 }
@@ -107,7 +107,7 @@ fun WorldsScreen(vm: AppViewModel, onOpenWorld: (String) -> Unit, onNewWorld: ()
                                 Box(
                                     Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0x33FFFFFF))
+                                        .background(Ink.Glass)
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
                                     Text(

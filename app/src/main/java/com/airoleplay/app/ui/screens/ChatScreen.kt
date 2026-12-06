@@ -346,7 +346,7 @@ private fun MessageRow(
                         Modifier
                             .clip(RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
                             .then(if (failed) Modifier.clickable { vm.retryLast() } else Modifier)
-                            .background(if (failed) Color(0x1ACE7C6C) else Color(0xFF141419))
+                            .background(if (failed) Color(0x1ACE7C6C) else Ink.Bubble)
                             .border(
                                 1.dp,
                                 if (failed) Color(0x55CE7C6C) else Ink.LineSoft,
@@ -403,7 +403,7 @@ private fun ImageBubble(speaker: Character?, name: String?, path: String, onOpen
                     .fillMaxWidth(0.88f)
                     .heightIn(min = 90.dp, max = 460.dp)
                     .clip(shape)
-                    .background(Color(0xFF141419))
+                    .background(Ink.Bubble)
                     .border(1.dp, Ink.Line, shape)
                     .clickable { onOpen(path) }
             ) {
@@ -468,7 +468,7 @@ private fun DevelopingRow(character: Character?, group: GroupChat?) {
 
 @Composable
 private fun StateCardView(card: StateCard) {
-    GlassCard(Modifier.fillMaxWidth(), color = Color(0xFF101015), corner = 16) {
+    GlassCard(Modifier.fillMaxWidth(), color = Ink.Card, corner = 16) {
         Column(Modifier.padding(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label("状态变化", Ink.GoldDeep)
@@ -532,7 +532,7 @@ private fun TypingRow(character: Character?, group: GroupChat?) {
         Box(
             Modifier
                 .clip(RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
-                .background(Color(0xFF141419))
+                .background(Ink.Bubble)
                 .padding(horizontal = 16.dp, vertical = 13.dp)
         ) {
             Text(
@@ -560,7 +560,7 @@ private fun StreamingRow(vm: AppViewModel, character: Character?, group: GroupCh
             Box(
                 Modifier
                     .clip(RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
-                    .background(Color(0xFF141419))
+                    .background(Ink.Bubble)
                     .border(1.dp, Ink.LineSoft, RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
                     .padding(horizontal = 14.dp, vertical = 11.dp)
             ) {
@@ -586,7 +586,7 @@ private fun InputBar(
     Column(
         Modifier
             .fillMaxWidth()
-            .background(Color(0xF20A0A0C))
+            .background(Ink.Bar)
     ) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
         Row(
@@ -657,7 +657,7 @@ private fun InputBar(
                 } else {
                     Text(
                         "↑",
-                        style = TextStyle(fontSize = 19.sp, color = if (value.isBlank()) Ink.TextFaint else Color(0xFF171207), fontWeight = FontWeight.Bold)
+                        style = TextStyle(fontSize = 19.sp, color = if (value.isBlank()) Ink.TextFaint else Ink.OnGold, fontWeight = FontWeight.Bold)
                     )
                 }
             }

@@ -184,7 +184,7 @@ fun HistoryScreen(
                     ) {
                         Text(
                             "＋ 开始新对话",
-                            style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, color = Color(0xFF171207), fontWeight = FontWeight.SemiBold)
+                            style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, color = Ink.OnGold, fontWeight = FontWeight.SemiBold)
                         )
                     }
                     Spacer(Modifier.height(18.dp))

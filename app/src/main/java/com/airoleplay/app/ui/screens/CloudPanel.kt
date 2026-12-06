@@ -1,0 +1,555 @@
+package com.airoleplay.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.airoleplay.app.AppViewModel
+import com.airoleplay.app.net.AdminUser
+import com.airoleplay.app.net.InviteItem
+import com.airoleplay.app.ui.components.GhostButton
+import com.airoleplay.app.ui.components.GlassCard
+import com.airoleplay.app.ui.components.HLine
+import com.airoleplay.app.ui.components.JingField
+import com.airoleplay.app.ui.components.Label
+import com.airoleplay.app.ui.components.PrimaryButton
+import com.airoleplay.app.ui.components.SectionTitle
+import com.airoleplay.app.ui.theme.Body
+import com.airoleplay.app.ui.theme.Display
+import com.airoleplay.app.ui.theme.Ink
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun fmtSize(b: Long): String = when {
+    b >= 1L shl 30 -> String.format("%.1f GB", b / (1.0 * (1L shl 30)))
+    b >= 1L shl 20 -> String.format("%.1f MB", b / (1.0 * (1L shl 20)))
+    b >= 1 shl 10 -> String.format("%.0f KB", b / 1024.0)
+    else -> "$b B"
+}
+
+private fun fmtTime(ts: Long): String {
+    if (ts <= 0) return "还没同步过"
+    val f = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+    return f.format(Date(ts * 1000))
+}
+
+/**
+ * 设置页的「云端」标签。
+ *
+ * 未登录时只有一张卡；登录后是账号、用量、同步三块，管理员再多两块。
+ */
+@Composable
+fun CloudPanel(vm: AppViewModel, onLogin: () -> Unit) {
+    val cloud = vm.cloud
+    val scope = rememberCoroutineScope()
+    var adminUsers by remember { mutableStateOf<List<AdminUser>>(emptyList()) }
+    var invites by remember { mutableStateOf<List<InviteItem>>(emptyList()) }
+    var newCodes by remember { mutableStateOf<List<String>>(emptyList()) }
+    var uploading by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val clip = LocalClipboardManager.current
+
+    Column(Modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(14.dp))
+
+        if (!cloud.loggedIn) {
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp)) {
+                    Text("云端", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.Text))
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "登录后角色、对话、世界书与设置都会存在服务器上，换手机不丢。普通账号 500 MB，管理员 10 GB。",
+                        style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim, lineHeight = 20.sp)
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    PrimaryButton("登录 / 注册") { onLogin() }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            return@Column
+        }
+
+        val me = cloud.me
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Ink.SurfaceMax)
+                            .border(1.dp, Ink.Gold.copy(alpha = 0.5f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            (me?.name?.takeIf { it.isNotBlank() } ?: me?.email ?: "?").take(1).uppercase(),
+                            style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Gold)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            me?.name?.takeIf { it.isNotBlank() } ?: me?.email.orEmpty(),
+                            style = TextStyle(fontFamily = Body, fontSize = 14.5.sp, color = Ink.Text, fontWeight = FontWeight.Medium),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            me?.email.orEmpty(),
+                            style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (me?.isAdmin == true) Ink.Gold.copy(alpha = 0.16f) else Ink.SurfaceMax)
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            if (me?.isAdmin == true) "管理员" else "普通",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = if (me?.isAdmin == true) Ink.Gold else Ink.TextDim)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+                val used = me?.used ?: 0
+                val quota = (me?.quota ?: 1).coerceAtLeast(1)
+                val ratio = (used.toFloat() / quota).coerceIn(0f, 1f)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Label("云存储")
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${fmtSize(used)} / ${fmtSize(quota)}",
+                        style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = if (ratio > 0.9f) Ink.Rose else Ink.TextDim)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Ink.SurfaceMax)
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(ratio.coerceAtLeast(0.01f))
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(if (ratio > 0.9f) Ink.Rose else Ink.Gold)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "上次同步 " + fmtTime(vm.lastSyncAt),
+                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                )
+            }
+        }
+
+        if (vm.cloudMsg != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                vm.cloudMsg!!,
+                style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim)
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) {
+                PrimaryButton(
+                    text = if (vm.syncing) "同步中…" else "立即同步",
+                    enabled = !vm.syncing
+                ) { vm.syncNow() }
+            }
+            Box(Modifier.weight(1f)) {
+                GhostButton("从云端恢复") {
+                    uploading = true
+                    vm.restoreFromCloud { r ->
+                        uploading = false
+                        msg = r.fold({ "恢复了 $it 项" }, { it.message ?: "恢复失败" })
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                ToggleRow(
+                    "自动同步",
+                    "停手几秒后自动把改动推上去",
+                    cloud.autoSync
+                ) { cloud.autoSync = it }
+                Spacer(Modifier.height(12.dp))
+                HLine()
+                Spacer(Modifier.height(12.dp))
+                ToggleRow(
+                    "同时备份 API 密钥",
+                    "关闭时只备份地址与模型名，密钥留在本机",
+                    cloud.syncSecrets
+                ) { cloud.syncSecrets = it }
+            }
+        }
+
+        if (msg != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(msg!!, style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim))
+        }
+
+        if (me?.isAdmin == true) {
+            Spacer(Modifier.height(26.dp))
+            SectionTitle("管理员", "邀请码、用户额度、模板上传")
+
+            Spacer(Modifier.height(12.dp))
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("邀请码", style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, color = Ink.Text))
+                            Text(
+                                "注册必填，一码一用",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Ink.Gold.copy(alpha = 0.14f))
+                                .clickable {
+                                    scope.launch {
+                                        vm.cloud.createInvites(1, 1, 30, "").onSuccess { newCodes = it + newCodes }
+                                            .onFailure { msg = it.message }
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text("生成一个", style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Gold))
+                        }
+                    }
+
+                    if (newCodes.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        newCodes.forEach { c ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Ink.SurfaceHi)
+                                    .clickable {
+                                        clip.setText(AnnotatedString(c))
+                                        msg = "已复制 $c"
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(c, style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.Text, letterSpacing = 2.sp))
+                                Spacer(Modifier.weight(1f))
+                                Text("点按复制", style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint))
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                scope.launch {
+                                    vm.cloud.invites().onSuccess { invites = it }.onFailure { msg = it.message }
+                                }
+                            }
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Text("查看已生成的邀请码", style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold))
+                    }
+
+                    if (invites.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        invites.take(8).forEach { it ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                Text(it.code, style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Text))
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    "${it.uses}/${it.maxUses} 已用",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("用户", style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, color = Ink.Text))
+                        Spacer(Modifier.weight(1f))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    scope.launch {
+                                        vm.cloud.adminUsers().onSuccess { adminUsers = it }.onFailure { msg = it.message }
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text("刷新", style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold))
+                        }
+                    }
+                    if (adminUsers.isEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "点「刷新」读取用户列表",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                        )
+                    }
+                    adminUsers.forEach { u ->
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    u.name.ifBlank { u.email },
+                                    style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${fmtSize(u.used)} / ${fmtSize(u.quota)} · ${u.objects} 个对象",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                )
+                            }
+                            if (u.role != "admin") {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Ink.SurfaceMax)
+                                        .clickable {
+                                            scope.launch {
+                                                vm.cloud.updateUser(u.id, quota = 2L * (1 shl 30))
+                                                    .onSuccess { msg = "已把 ${u.email} 调到 2 GB" }
+                                                    .onFailure { msg = it.message }
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
+                                    Text("给 2G", style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextDim))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            GlassCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("模板", style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, color = Ink.Text))
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "把本机的角色发布到「模板」页，所有人可一键取用",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    GhostButton("选择一个角色上传") { uploading = true }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { vm.logout() }
+                .padding(vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("退出登录", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Rose))
+        }
+        Spacer(Modifier.height(30.dp))
+    }
+
+    if (uploading) {
+        UploadTemplateDialog(vm, onDismiss = { uploading = false }) { ok, text ->
+            uploading = false
+            msg = text
+            if (ok) newCodes = newCodes
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(title: String, caption: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+            Text(caption, style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 15.sp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier
+                .width(44.dp)
+                .height(26.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(if (value) Ink.Gold else Ink.SurfaceMax)
+                .clickable { onChange(!value) },
+            contentAlignment = if (value) Alignment.CenterEnd else Alignment.CenterStart
+        ) {
+            Box(
+                Modifier
+                    .padding(horizontal = 3.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(if (value) Ink.OnGold else Ink.TextFaint)
+            )
+        }
+    }
+}
+
+private val tplJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = false }
+
+@Composable
+private fun UploadTemplateDialog(
+    vm: AppViewModel,
+    onDismiss: () -> Unit,
+    onResult: (Boolean, String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val chars = vm.data.value.characters.filterNot { it.builtIn }
+    var picked by remember { mutableStateOf(chars.firstOrNull()) }
+    var title by remember { mutableStateOf(picked?.name ?: "") }
+    var summary by remember { mutableStateOf(picked?.tagline ?: "") }
+    var tag by remember { mutableStateOf("人物") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(Ink.Surface)
+                .border(1.dp, Ink.Line, RoundedCornerShape(22.dp))
+                .padding(20.dp)
+        ) {
+            Text("发布为模板", style = TextStyle(fontFamily = Display, fontSize = 19.sp, color = Ink.Text))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "选一个自己写的角色。内置角色不建议发布。",
+                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
+            )
+            Spacer(Modifier.height(14.dp))
+
+            if (chars.isEmpty()) {
+                Text(
+                    "本机还没有自建角色",
+                    style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
+                )
+            } else {
+                Column(Modifier.fillMaxWidth().height(150.dp)) {
+                    androidx.compose.foundation.lazy.LazyColumn {
+                        items(chars.size) { i ->
+                            val c = chars[i]
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (c.id == picked?.id) Ink.SurfaceMax else Ink.SurfaceHi)
+                                    .clickable {
+                                        picked = c
+                                        if (title.isBlank() || title == chars.getOrNull(i)?.name) title = c.name
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(c.emoji, fontSize = 15.sp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(c.name, style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+                                    if (c.tagline.isNotBlank()) {
+                                        Text(
+                                            c.tagline,
+                                            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint),
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                JingField("标题", title, { title = it }, singleLine = true, hint = "最多 40 字")
+                Spacer(Modifier.height(10.dp))
+                JingField("一句话简介", summary, { summary = it }, singleLine = true)
+                Spacer(Modifier.height(10.dp))
+                JingField("标签", tag, { tag = it }, singleLine = true)
+            }
+
+            if (err != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(err!!, style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose))
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) { GhostButton("取消") { onDismiss() } }
+                Box(Modifier.weight(1.2f)) {
+                    PrimaryButton(
+                        text = if (busy) "上传中…" else "发布",
+                        enabled = !busy && picked != null && title.isNotBlank()
+                    ) {
+                        val c = picked ?: return@PrimaryButton
+                        busy = true
+                        err = null
+                        scope.launch {
+                            val payload = tplJson.encodeToString(com.airoleplay.app.data.Character.serializer(), c.copy(builtIn = false))
+                            vm.cloud.uploadTemplate(title, summary, tag, payload, null)
+                                .onSuccess { onResult(true, "已发布，模板页可以看到") }
+                                .onFailure { err = it.message; busy = false }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

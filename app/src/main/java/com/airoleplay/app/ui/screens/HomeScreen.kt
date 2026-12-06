@@ -249,7 +249,7 @@ private fun ContinueCard(vm: AppViewModel, chat: ChatSession, onClick: () -> Uni
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0x33FFFFFF))
+                        .background(Ink.Glass)
                         .padding(horizontal = 9.dp, vertical = 4.dp)
                 ) {
                     Text(

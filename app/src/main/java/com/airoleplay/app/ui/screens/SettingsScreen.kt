@@ -73,8 +73,13 @@ import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
 
 @Composable
-fun SettingsScreen(vm: AppViewModel) {
-    var tab by remember { mutableStateOf(0) }
+fun SettingsScreen(
+    vm: AppViewModel,
+    onOpenAuth: () -> Unit = {},
+    onOpenTheme: () -> Unit = {},
+    initialTab: Int = 0
+) {
+    var tab by remember { mutableStateOf(initialTab) }
     var cfg by remember { mutableStateOf(vm.store.config.value) }
     var imageCfg by remember { mutableStateOf(vm.store.imageConfig.value) }
     var models by remember { mutableStateOf(vm.modelCache) }
@@ -141,10 +146,34 @@ fun SettingsScreen(vm: AppViewModel) {
                         scope.launch { listState.scrollToItem(0) }
                     }
                 }
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Ink.Surface)
+                        .border(1.dp, Ink.Line, RoundedCornerShape(14.dp))
+                        .clickable { onOpenTheme() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("外观", style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+                        Text(
+                            "当前：" + com.airoleplay.app.ui.theme.Ink.current().name + " · 共 8 套",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                        )
+                    }
+                    Text("›", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.TextFaint))
+                }
+                Spacer(Modifier.height(20.dp))
             }
 
-            if (tab == 0) {
+            if (tab == 2) {
+                item {
+                    CloudPanel(vm = vm, onLogin = onOpenAuth)
+                }
+            } else if (tab == 0) {
                 item {
                     SectionTitle("对话模型", "密钥只存在这台手机的应用私有目录")
                     Spacer(Modifier.height(12.dp))
@@ -419,7 +448,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 item {
                     SectionTitle("状态引擎", "她为什么会变")
                     Spacer(Modifier.height(12.dp))
-                    GlassCard(Modifier.fillMaxWidth(), color = Color(0xFF101015)) {
+                    GlassCard(Modifier.fillMaxWidth(), color = Ink.Card) {
                         Column(Modifier.padding(16.dp)) {
                             Text(
                                 "每次回复，模型先输出一个状态块：",
@@ -582,7 +611,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 item {
                     SectionTitle("提示词怎么拼", "外貌在最前面，因为它最容易被画错")
                     Spacer(Modifier.height(12.dp))
-                    GlassCard(Modifier.fillMaxWidth(), color = Color(0xFF101015)) {
+                    GlassCard(Modifier.fillMaxWidth(), color = Ink.Card) {
                         Column(Modifier.padding(16.dp)) {
                             PromptStep("01", "风格", "电影感 / 写实 / 动画 / 水墨 / 胶片")
                             PromptStep("02", "外貌特征", "角色编辑里的「外貌特征」原样带入；没填就用角色描述")
@@ -650,8 +679,8 @@ fun SettingsScreen(vm: AppViewModel) {
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
                         AboutRow("版本", "境 3.1.0 · 原生 Kotlin")
-                        AboutRow("对话数据", "仅保存在本机，不上传")
-                        AboutRow("密钥", "应用私有存储，不做云端同步")
+                        AboutRow("对话数据", if (vm.cloud.loggedIn) "本机 + 云端（已登录）" else "仅保存在本机")
+                        AboutRow("密钥", if (vm.cloud.syncSecrets) "已开启随云端备份" else "仅本机，不上云")
                         AboutRow("生成的画面", "保存在应用目录，随聊天记录一起删除")
                         AboutRow("离线", "无网络时可浏览角色，不能生成")
                     }
@@ -926,7 +955,7 @@ private fun TabSwitch(tab: Int, onChange: (Int) -> Unit) {
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        listOf("对话模型", "生图模型").forEachIndexed { i, label ->
+        listOf("对话模型", "生图模型", "云端").forEachIndexed { i, label ->
             val selected = tab == i
             Box(
                 Modifier
@@ -1010,7 +1039,7 @@ private fun ToggleRow(label: String, desc: String, checked: Boolean, onChange: (
                     .padding(horizontal = 3.dp)
                     .size(17.dp)
                     .clip(CircleShape)
-                    .background(if (checked) Color(0xFF171207) else Ink.TextFaint)
+                    .background(if (checked) Ink.OnGold else Ink.TextFaint)
             )
         }
     }

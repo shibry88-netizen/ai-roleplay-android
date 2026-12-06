@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,7 +49,10 @@ import com.airoleplay.app.net.TemplateItem
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.EmptyState
 import com.airoleplay.app.ui.components.GlassCard
+import com.airoleplay.app.ui.components.HLine
 import com.airoleplay.app.ui.components.JingField
+import com.airoleplay.app.ui.components.Label
+import com.airoleplay.app.ui.components.StateBars
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
@@ -313,29 +320,40 @@ internal fun TemplateDetailCard(
         if (t.payload.isBlank()) null
         else runCatching { tplJson.decodeFromString(Character.serializer(), t.payload) }.getOrNull()
     }
+    val maxH = (LocalConfiguration.current.screenHeightDp * 0.84f).dp
+
     Column(
         Modifier
             .fillMaxWidth()
+            .heightIn(max = maxH)
             .clip(RoundedCornerShape(24.dp))
             .background(Ink.Surface)
             .border(1.dp, Ink.Line, RoundedCornerShape(24.dp))
-            .padding(22.dp)
     ) {
+        // 标题固定，下面的角色内容单独滚动——人设往往几千字，不能把按钮顶出屏幕
+        Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 12.dp)) {
             Text(t.title, style = TextStyle(fontFamily = Display, fontSize = 21.sp, color = Ink.Text))
             Spacer(Modifier.height(4.dp))
             Text(
                 "${t.author} · ${t.downloads} 次取用",
                 style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
             )
-            Spacer(Modifier.height(14.dp))
+        }
 
+        HLine(Modifier.padding(horizontal = 22.dp))
+
+        Column(
+            Modifier
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(start = 22.dp, end = 22.dp, bottom = 8.dp)
+        ) {
             when {
-                loading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "正在取回角色内容…",
-                        style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextFaint)
-                    )
-                }
+                loading -> Text(
+                    "正在取回角色内容…",
+                    style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextFaint),
+                    modifier = Modifier.padding(vertical = 6.dp)
+                )
                 error != null -> Column {
                     Text(
                         error,
@@ -354,27 +372,73 @@ internal fun TemplateDetailCard(
                 }
                 c != null -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(c.emoji, fontSize = 26.sp)
-                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            Modifier
+                                .width(56.dp)
+                                .height(70.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Ink.SurfaceMax),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(c.emoji, fontSize = 28.sp)
+                        }
+                        Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
                                 c.name,
-                                style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.Text, fontWeight = FontWeight.Medium)
+                                style = TextStyle(fontFamily = Display, fontSize = 17.sp, color = Ink.Text)
                             )
                             if (c.tagline.isNotBlank()) {
-                                Text(c.tagline, style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint))
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    c.tagline,
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
+                                )
                             }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        c.desc.ifBlank { c.persona }.ifBlank { t.summary },
-                        style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim, lineHeight = 20.sp),
-                        maxLines = 6, overflow = TextOverflow.Ellipsis
-                    )
+
+                    DetailBlock("简介", c.desc)
+                    DetailBlock("外貌", c.appearance)
+                    DetailBlock("性格", c.persona)
+                    DetailBlock("场景", c.scenario)
+                    DetailBlock("开场白", c.greeting, quote = true)
+                    DetailBlock("对话示例", c.example)
+
+                    if (c.quickReplies.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        Label("快捷回复")
+                        Spacer(Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            c.quickReplies.take(8).forEach { q ->
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Ink.SurfaceHi)
+                                        .border(1.dp, Ink.LineSoft, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                                ) {
+                                    Text(q, style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim))
+                                }
+                            }
+                        }
+                    }
+
+                    val hasState = c.state.m != 50 || c.state.d != 20 || c.state.de != 10 || c.state.shame != 40
+                    if (hasState) {
+                        Spacer(Modifier.height(14.dp))
+                        Label("初始状态")
+                        Spacer(Modifier.height(10.dp))
+                        StateBars(c.state, showScene = false)
+                    }
+
+                    Spacer(Modifier.height(6.dp))
                 }
                 else -> {
-                    Text(t.summary, style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim, lineHeight = 20.sp))
+                    Text(
+                        t.summary,
+                        style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim, lineHeight = 20.sp)
+                    )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "这个模板的内容读不出来，可能发布时出了错。",
@@ -382,18 +446,38 @@ internal fun TemplateDetailCard(
                     )
                 }
             }
+        }
 
-            Spacer(Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.weight(1f)) {
-                    com.airoleplay.app.ui.components.GhostButton("关闭") { onDismiss() }
-                }
-                Box(Modifier.weight(1.3f)) {
-                    com.airoleplay.app.ui.components.PrimaryButton(
-                        "取用这个角色",
-                        enabled = c != null && !loading
-                    ) { onUse() }
-                }
+        Row(
+            Modifier.padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 22.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(Modifier.weight(1f)) {
+                com.airoleplay.app.ui.components.GhostButton("关闭") { onDismiss() }
             }
+            Box(Modifier.weight(1.3f)) {
+                com.airoleplay.app.ui.components.PrimaryButton(
+                    "取用这个角色",
+                    enabled = c != null && !loading
+                ) { onUse() }
+            }
+        }
     }
+}
+
+@Composable
+private fun DetailBlock(title: String, body: String, quote: Boolean = false) {
+    if (body.isBlank()) return
+    Spacer(Modifier.height(14.dp))
+    Label(title)
+    Spacer(Modifier.height(7.dp))
+    Text(
+        body,
+        style = TextStyle(
+            fontFamily = if (quote) Display else Body,
+            fontSize = if (quote) 14.sp else 12.5.sp,
+            lineHeight = if (quote) 24.sp else 21.sp,
+            color = if (quote) Ink.Text else Ink.TextDim
+        )
+    )
 }

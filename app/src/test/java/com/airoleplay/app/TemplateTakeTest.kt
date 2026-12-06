@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.airoleplay.app.net.CloudClient
@@ -59,7 +60,15 @@ class TemplateTakeTest {
 
     private val characterJson = """
         {"id":"c_t1","name":"朱玉莹","emoji":"🌙","tagline":"朱玉莹是我的亲妹妹，俏皮，外冷内热",
-         "desc":"她总在放学后等我回家，嘴上嫌弃，手里却拎着两杯奶茶。","builtIn":false}
+         "desc":"她总在放学后等我回家，嘴上嫌弃，手里却拎着两杯奶茶。",
+         "appearance":"栗色短发，齐刘海，常穿宽大的校服外套，左手腕系着一根红绳。",
+         "persona":"嘴硬心软。越是在意越要装作不在意，被戳穿会红着耳朵岔开话题。",
+         "scenario":"周五傍晚，家里没人，她抱着一袋零食踹开了你的房门。",
+         "greeting":"「哥，你又在写那个破代码？」她把奶茶往桌上一放，吸管已经插好了。",
+         "example":"你：今天怎么这么晚？\n她：……关你什么事。",
+         "quickReplies":["先喝口奶茶","摸摸头","问她今天怎么了"],
+         "state":{"m":62,"d":35,"de":12,"shame":48},
+         "builtIn":false}
     """.trimIndent()
 
     @Before
@@ -174,5 +183,60 @@ class TemplateTakeTest {
         }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/50-template-detail.png")
+    }
+
+    /** 模板列表：普通用户未登录看到的样子。 */
+    @Test
+    fun listShot() {
+        Ink.apply(app, Palettes[0])
+        val vm = AppViewModel(app, CloudClient(app, server.url("/").toString().trimEnd('/')))
+        val item = TemplateItem(
+            id = 1,
+            title = "朱玉莹",
+            summary = "朱玉莹是我的亲妹妹，俏皮，外冷内热",
+            tag = "人物",
+            downloads = 0,
+            cover = "",
+            author = "153999885@qq.com",
+            createdAt = 1796535294,
+            payload = ""
+        )
+        rule.setContent {
+            JingTheme {
+                TemplatesScreen(vm = vm, onOpenCharacter = {}, preview = listOf(item))
+            }
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/51-template-list.png")
+    }
+
+    /** 内容区滚到底：开场白之后的状态条也要正常。 */
+    @Test
+    fun detailCardBottom() {
+        Ink.apply(app, Palettes[0])
+        val item = TemplateItem(
+            id = 1,
+            title = "朱玉莹",
+            summary = "朱玉莹是我的亲妹妹，俏皮，外冷内热",
+            tag = "人物",
+            downloads = 0,
+            cover = "",
+            author = "153999885@qq.com",
+            createdAt = 1796535294,
+            payload = characterJson
+        )
+        rule.setContent {
+            JingTheme {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.fillMaxSize().background(Ink.Bg).padding(20.dp)
+                ) {
+                    TemplateDetailCard(item, false, null, {}, {}, {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("羞耻度").performScrollTo()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/51-template-detail-bottom.png")
     }
 }

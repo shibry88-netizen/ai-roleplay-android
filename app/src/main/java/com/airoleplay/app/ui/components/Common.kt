@@ -3,6 +3,7 @@ package com.airoleplay.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,6 +81,7 @@ fun Backdrop(content: @Composable () -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
@@ -87,13 +89,23 @@ fun GlassCard(
     corner: Int = 22,
     borderColor: Color = Ink.Line,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
+    val shape = RoundedCornerShape(corner.dp)
     val base = modifier
-        .clip(RoundedCornerShape(corner.dp))
+        .clip(shape)
         .background(color)
-        .border(1.dp, borderColor, RoundedCornerShape(corner.dp))
-        .let { if (onClick != null) it.clickable { onClick() } else it }
+        .border(1.dp, borderColor, shape)
+        .let {
+            when {
+                // 有长按才用 combinedClickable：普通点击的 ripple 与语义不变，长按方只是多一个手势
+                onClick != null && onLongClick != null ->
+                    it.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                onClick != null -> it.clickable { onClick() }
+                else -> it
+            }
+        }
     Box(base) { content() }
 }
 

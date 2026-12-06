@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +83,10 @@ fun TemplatesScreen(
     var detailErr by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableStateOf(0) }
     var toast by remember { mutableStateOf<String?>(null) }
+    var delTarget by remember { mutableStateOf<TemplateItem?>(null) }
+    var deleting by remember { mutableStateOf(false) }
+    // me 是快照状态，登录/退出会触发重组；普通用户拿不到长按，服务端也会再拦一道
+    val isAdmin = vm.cloud.me?.isAdmin == true
     val scope = rememberCoroutineScope()
 
     // 列表接口只给摘要，正文要在点开时单独拉一次；不然 payload 为空，按钮永远是灰的。
@@ -152,6 +157,14 @@ fun TemplatesScreen(
                         Text("搜索", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
                     }
                 }
+                // 长按是隐藏手势，给管理员留一行说明，不然没人会去试
+                if (isAdmin) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "管理员：长按任意模板可删除",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                    )
+                }
             }
 
             when {
@@ -174,7 +187,13 @@ fun TemplatesScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(items, key = { it.id }) { t ->
-                        TemplateCard(t) { openDetail(t) }
+                        TemplateCard(
+                            t = t,
+                            onClick = { openDetail(t) },
+                            onLongClick = if (isAdmin) {
+                                { delTarget = t }
+                            } else null
+                        )
                     }
                 }
             }
@@ -209,6 +228,33 @@ fun TemplatesScreen(
         )
     }
 
+    delTarget?.let { t ->
+        DeleteTemplateDialog(
+            t = t,
+            busy = deleting,
+            onDismiss = { if (!deleting) delTarget = null },
+            onConfirm = {
+                if (!deleting) {
+                    deleting = true
+                    scope.launch {
+                        vm.cloud.deleteTemplate(t.id)
+                            .onSuccess {
+                                items = items.filterNot { it.id == t.id }
+                                if (detail?.id == t.id) {
+                                    detail = null
+                                    detailErr = null
+                                }
+                                delTarget = null
+                                toast = "已删除《${t.title}》"
+                            }
+                            .onFailure { toast = it.message ?: "删除失败" }
+                        deleting = false
+                    }
+                }
+            }
+        )
+    }
+
     if (toast != null) {
         Box(
             Modifier
@@ -230,8 +276,8 @@ fun TemplatesScreen(
 }
 
 @Composable
-private fun TemplateCard(t: TemplateItem, onClick: () -> Unit) {
-    GlassCard(Modifier.fillMaxWidth(), onClick = onClick) {
+private fun TemplateCard(t: TemplateItem, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+    GlassCard(Modifier.fillMaxWidth(), onClick = onClick, onLongClick = onLongClick) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
@@ -286,6 +332,69 @@ private fun TemplateCard(t: TemplateItem, onClick: () -> Unit) {
                         style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint),
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 长按模板后的删除确认。
+ *
+ * 云端删除是软删除（status 置 0），但对外就是「撤下」——别人再搜不到、也点不开，
+ * 已取用过的角色仍留在对方本机。文案要把这层说清楚，管理员才不会以为误删了别人的角色。
+ */
+@Composable
+private fun DeleteTemplateDialog(
+    t: TemplateItem,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .testTag("template-delete-dialog")
+                .clip(RoundedCornerShape(24.dp))
+                .background(Ink.Surface)
+                .border(1.dp, Ink.Line, RoundedCornerShape(24.dp))
+                .padding(22.dp)
+        ) {
+            Text("删除模板", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.Text))
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "《${t.title}》会从云端模板库撤下，其他人就搜不到、也取不到了。" +
+                    "已经取用过的角色保存在对方本机，不受影响。",
+                style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim, lineHeight = 20.sp)
+            )
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) {
+                    com.airoleplay.app.ui.components.GhostButton("取消") { if (!busy) onDismiss() }
+                }
+                Box(Modifier.weight(1f)) {
+                    Box(
+                        Modifier
+                            .heightIn(min = 50.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (busy) Ink.SurfaceMax else Ink.Rose)
+                            .clickable(enabled = !busy) { onConfirm() }
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (busy) "删除中…" else "删除",
+                            style = TextStyle(
+                                fontFamily = Body,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (busy) Ink.TextFaint else Ink.OnGold,
+                                letterSpacing = 1.sp
+                            )
+                        )
+                    }
                 }
             }
         }

@@ -1,14 +1,22 @@
 package com.airoleplay.app.domain
 
 import java.io.ByteArrayOutputStream
+import java.nio.charset.Charset
 
 /**
- * 修复「UTF-8 字节被当作 Windows-1252 解码」造成的乱码。
+ * 修复「多字节字节流被当作单字节代码页解码」造成的乱码。
  *
- * 现象：`她抬了下眼` 变成 `å¥¹æŠ¬äº†ä¸‹çœ¼`。
- * 成因多半在网关侧（把响应体按系统默认代码页解码后再以 UTF-8 发出），
- * 客户端收到的就已经是这串「合法但错误」的字符，只能反向还原：
- * 编回字节，再按 UTF-8 解码。
+ * 现象：`她抬了下眼` 变成 `å¥¹æŠ¬äº†ä¸‹çœ¼`（UTF-8 字节被当 cp1252 读），
+ * 或者变成 `ËýÇáÇáºô³ö`（GBK 字节被当 Latin-1 读）。
+ *
+ * 成因多半在网关侧：它把响应体按某个单字节代码页解码，再以 UTF-8 发出来。
+ * 客户端拿到的已经是「合法但错误」的字符，只能反向还原 —— 编回字节，再按正确的编码解码。
+ *
+ * 三条硬规矩，违反任何一条都宁可不修：
+ *  1. 只动「整段都能用单字节表示」的文本。汉字、假名、emoji 混在里面说明是正常文本，不碰。
+ *  2. 候选解码必须让文本变短（多字节还原成单字符），且丢字节不能太多。
+ *  3. 最终结果必须真的含汉字。否则就算中间某层「看起来有进展」，也整体放弃 —— 宁可留着乱码，
+ *     也不能把正常文本改成另一种乱码。
  *
  * 注意 cp1252 的 0x81 / 0x8D / 0x8F / 0x90 / 0x9D 五个位置是未定义的，
  * 网关若用 `errors=replace` 解码，这几个字节会变成 U+FFFD —— 那部分信息确实丢了，
@@ -29,30 +37,26 @@ object TextRepair {
 
     private const val LOST = '\uFFFD'
 
+    /** 网关可能套了两三层，按顺序剥。 */
+    private const val MAX_LAYERS = 3
+
+    /** 单个字符能否编回一个字节。 */
+    private fun representable(c: Char): Boolean {
+        if (c.code <= 0xFF) return c.code >= 0x20 || c == '\n' || c == '\t'
+        return c == LOST || c in CP1252_REVERSE
+    }
+
     /** 整段都由「单字节可表示」的字符构成，才有还原的可能。 */
     private fun allRepresentable(s: String): Boolean {
-        for (c in s) {
-            if (c.code <= 0xFF) {
-                if (c.code < 0x20 && c != '\n' && c != '\t') return false
-            } else if (c != LOST && c !in CP1252_REVERSE) {
-                // 汉字、假名、emoji、全角标点 —— 说明正常文本混在里面，不动
-                return false
-            }
-        }
+        for (c in s) if (!representable(c)) return false
         return true
     }
 
     fun looksBroken(s: String): Boolean {
         if (s.length < 3) return false
+        if (!allRepresentable(s)) return false
         var high = 0
-        for (c in s) {
-            if (c.code <= 0xFF) {
-                if (c.code < 0x20 && c != '\n' && c != '\t') return false
-                if (c.code >= 0x80) high++
-            } else if (c != LOST && c !in CP1252_REVERSE) {
-                return false
-            }
-        }
+        for (c in s) if (c.code in 0x80..0xFF) high++
         return high >= 3
     }
 
@@ -69,27 +73,78 @@ object TextRepair {
         return out.toByteArray()
     }
 
+    private fun cjkCount(s: String): Int =
+        s.count { it.code in 0x3000..0x9FFF || it.code in 0xFF00..0xFFEF }
+
+    private fun gbk(): Charset? = runCatching { Charset.forName("GBK") }.getOrNull()
+    private fun gb18030(): Charset? = runCatching { Charset.forName("GB18030") }.getOrNull()
+
+    /**
+     * 剥一层。UTF-8 优先（绝大多数网关是这种），
+     * 只有它解不出汉字时才退到 GBK —— GBK 解码器很宽松，乱试会把 UTF-8 乱码改成另一种乱码，
+     * 所以给它加了「零丢字节 + 汉字过半」的硬门槛。
+     */
+    private fun stepOnce(s: String): String? {
+        if (!looksBroken(s)) return null
+        val bytes = toBytes(s) ?: return null
+
+        runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()?.let { out ->
+            if (out.length < s.length && out.count { it == LOST } <= s.length / 3) return out
+        }
+
+        for (cs in listOfNotNull(gbk(), gb18030())) {
+            val out = runCatching { String(bytes, cs) }.getOrNull() ?: continue
+            if (out.length >= s.length) continue
+            if (out.any { it == LOST }) continue
+            if (cjkCount(out) * 5 < out.length * 3) continue
+            return out
+        }
+        return null
+    }
+
     fun fix(s: String): String {
         if (s.isEmpty()) return s
         if (s.any { it.isSurrogate() }) return s
-        if (!allRepresentable(s)) return s
-        if (!looksBroken(s)) return s
 
-        val bytes = toBytes(s) ?: return s
-        val out = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull() ?: return s
-        if (out.length >= s.length) return s
+        var cur = s
+        var fixed: String? = null
+        for (layer in 0 until MAX_LAYERS) {
+            val next = stepOnce(cur) ?: break
+            cur = next
+            if (cjkCount(cur) > 0) {
+                fixed = cur
+                break
+            }
+        }
+        // 剥完仍然没有汉字，说明判断错了，原样还回去
+        return fixed ?: s
+    }
 
-        val cjk = out.count { it.code in 0x3000..0x9FFF || it.code in 0xFF00..0xFFEF }
-        if (cjk == 0) return s
-        // 丢字节太多说明判断错了，保持原样
-        val lost = out.count { it == LOST }
-        if (lost > s.length / 3) return s
-        return out
+    /**
+     * 一段文本里可能只有一部分坏了（比如中文正文后面跟着一段乱码）。
+     * 按「连续的单字节可表示字符」切段，逐段单独尝试，正常的部分原样保留。
+     */
+    fun fixRuns(s: String): String {
+        if (s.isEmpty()) return s
+        if (!s.any { it.code in 0x80..0xFF || it.code > 0xFF && it in CP1252_REVERSE }) return s
+        val sb = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            if (!representable(s[i])) {
+                sb.append(s[i]); i++; continue
+            }
+            var j = i
+            while (j < s.length && representable(s[j])) j++
+            val run = s.substring(i, j)
+            sb.append(if (run.length >= 4) fix(run) else run)
+            i = j
+        }
+        return sb.toString()
     }
 
     /** 一段文本里可能只坏了一部分（比如中英混排），按行逐段尝试。 */
     fun fixLines(s: String): String {
-        if (!s.contains('\n')) return fix(s)
-        return s.split('\n').joinToString("\n") { fix(it) }
+        if (!s.contains('\n')) return fixRuns(s)
+        return s.split('\n').joinToString("\n") { fixRuns(it) }
     }
 }

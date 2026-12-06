@@ -39,7 +39,25 @@ data class Character(
     val quickReplies: List<String> = emptyList(),
     val builtIn: Boolean = false,
     val createdAt: Long = 0L
-)
+) {
+    /**
+     * 发布成云端模板时用的副本：只留「人物详情」，把本机的存档痕迹全部抹掉。
+     *
+     * 必须抹掉的三样：
+     *  - state：游玩进度。m/d/de/shame 会随对话变化，scene/thought 更是上一轮的剧情与内心独白，
+     *    传上去等于把「我玩到哪了」公开给所有取用的人。恢复成初始值。
+     *  - avatar：本机文件路径（如 /data/user/0/...），对方设备上不存在，传了只会变成空白。
+     *  - worldRefs：本机世界书 id，对方没有对应世界书，引用会悬空。
+     *
+     * 对话记录与记忆不在 Character 里，本来就不会随模板上传。
+     */
+    fun forTemplate(): Character = copy(
+        state = CharState(),
+        avatar = null,
+        worldRefs = emptyList(),
+        builtIn = false
+    )
+}
 
 @Serializable
 data class World(

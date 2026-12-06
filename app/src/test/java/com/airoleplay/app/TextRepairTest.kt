@@ -97,4 +97,64 @@ class TextRepairTest {
         assertTrue(raw.contains("\"m\":-5"))
         assertEquals("你伤了她", TextRepair.fix(mojibake("你伤了她")))
     }
+
+    /** 网关把响应按 GBK 编码、客户端按 Latin-1 读，就会长这样。 */
+    private fun mojibakeGbk(original: String): String =
+        String(original.toByteArray(charset("GBK")), Charsets.ISO_8859_1)
+
+    @Test
+    fun restoresChineseFromGbkMojibake() {
+        val origin = "她轻轻呼出一口气，试图让自己的声音听起来平稳冷淡。"
+        val broken = mojibakeGbk(origin)
+        assertTrue("前置条件：样本确实是 GBK 乱码", broken.any { it.code in 0x80..0xFF })
+        assertEquals(origin, TextRepair.fix(broken))
+    }
+
+    @Test
+    fun restoresGbkQuotedLine() {
+        assertEquals("「你管得太多了，快点吃饭。」", TextRepair.fix(mojibakeGbk("「你管得太多了，快点吃饭。」")))
+    }
+
+    @Test
+    fun gbkPathLeavesAccentedLatinAlone() {
+        // GBK 解码器很宽松，这些字节它也解得动，必须靠「汉字过半 + 零丢字节」拦住
+        for (s in listOf("naïve café résumé", "Ünïcödé tëxt", "àéîõü àéîõü àéîõü", "Ärger über Öl")) {
+            assertEquals("不该被误修：$s", s, TextRepair.fix(s))
+        }
+    }
+
+    @Test
+    fun repairsGbkRunInsideNormalChinese() {
+        // 正文正常、后面跟着一段坏掉的：只有那一段该被还原
+        val input = "她背过身去。\n" + mojibakeGbk("但手指因为用力而指节泛白。")
+        val out = TextRepair.fixLines(input)
+        assertTrue("正常正文应保留", out.contains("她背过身去。"))
+        assertTrue("坏掉的那段应还原", out.contains("但手指因为用力而指节泛白。"))
+    }
+
+    @Test
+    fun repairsUtf8RunInsideNormalChinese() {
+        val input = "她背过身去。\n" + mojibake("但手指因为用力而指节泛白。")
+        val out = TextRepair.fixLines(input)
+        assertTrue("正常正文应保留", out.contains("她背过身去。"))
+        assertTrue("坏掉的那段应还原", out.contains("但手指因为用力而指节泛白。"))
+    }
+
+    @Test
+    fun doubleMojibakeIsUnwound() {
+        // 网关套了两层：先按 Latin-1 读，再整体当 UTF-8 发一次。
+        // 用 Latin-1 而不是 cp1252 —— cp1252 有未定义字节，首层就会丢字节，救不回来。
+        val origin = "她轻轻呼出一口气"
+        val once = String(origin.toByteArray(Charsets.UTF_8), Charsets.ISO_8859_1)
+        val twice = String(once.toByteArray(Charsets.UTF_8), Charsets.ISO_8859_1)
+        assertTrue("前置条件：确实是两层乱码", twice.contains("Ã"))
+        assertEquals(origin, TextRepair.fix(twice))
+    }
+
+    @Test
+    fun neverInventsChineseFromNonChinese() {
+        // 剥完仍然没有汉字时必须原样返回，宁可留着乱码也不能改成另一种乱码
+        val s = "Ã§ã ¿Á¦Á¦ À¦Á¦ Á¤Ã¦"
+        assertEquals(s, TextRepair.fix(s))
+    }
 }

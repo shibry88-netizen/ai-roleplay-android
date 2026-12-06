@@ -694,7 +694,7 @@ internal fun UploadTemplateSheet(
                         busy = true
                         err = null
                         scope.launch {
-                            val payload = tplJson.encodeToString(Character.serializer(), c.copy(builtIn = false))
+                            val payload = tplJson.encodeToString(Character.serializer(), c.forTemplate())
                             vm.cloud.uploadTemplate(title.trim(), summary.trim(), tag.trim(), payload, coverBytes)
                                 .onSuccess { onResult(true, "已发布，模板页可以看到") }
                                 .onFailure { err = it.message; busy = false }

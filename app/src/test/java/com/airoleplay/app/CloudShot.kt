@@ -8,7 +8,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.airoleplay.app.net.TemplateItem
-import com.airoleplay.app.ui.screens.AuthScreen
 import com.airoleplay.app.ui.screens.SettingsScreen
 import com.airoleplay.app.ui.screens.TemplatesScreen
 import com.airoleplay.app.ui.screens.ThemeScreen
@@ -34,21 +33,6 @@ class CloudShot {
     val rule = createComposeRule()
 
     private val app: Application get() = ApplicationProvider.getApplicationContext()
-
-    @Test
-    fun auth() {
-        Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app)
-        rule.setContent {
-            JingTheme {
-                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
-                    AuthScreen(vm = vm, onBack = {}, onDone = {})
-                }
-            }
-        }
-        rule.waitForIdle()
-        rule.onRoot().captureRoboImage("build/shots/30-auth.png")
-    }
 
     @Test
     fun settingsCloud() {

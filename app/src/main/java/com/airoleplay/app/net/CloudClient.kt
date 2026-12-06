@@ -109,6 +109,20 @@ private data class MeResp(val user: CloudUser)
 private data class CodeResp(val ok: Boolean = true, val ttl: Int = 600)
 
 @Serializable
+data class VerifyStart(
+    val ok: Boolean = true,
+    @SerialName("ttl") val ttl: Int = 900,
+    val ticket: String = ""
+)
+
+@Serializable
+private data class VerifyStatus(
+    val ok: Boolean = true,
+    val verified: Boolean = false,
+    val email: String = ""
+)
+
+@Serializable
 private data class TemplateList(val items: List<TemplateItem> = emptyList())
 
 @Serializable
@@ -269,11 +283,36 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
         json.decodeFromString(CodeResp.serializer(), text).ttl
     }
 
-    suspend fun register(email: String, code: String, password: String, invite: String): Result<CloudSession> = io {
+    /** 发确认邮件。返回的 ticket 用来轮询「用户点了没有」。 */
+    suspend fun startVerify(email: String): Result<VerifyStart> = io {
+        val body = """{"email":${json.encodeToString(String.serializer(), email)}}"""
+            .toRequestBody("application/json".toMediaType())
+        json.decodeFromString(VerifyStart.serializer(), exec(build("POST", "/api/v1/auth/verify/start", body, auth = false)))
+    }
+
+    suspend fun verifyStatus(ticket: String): Result<Boolean> = io {
+        val body = """{"ticket":${json.encodeToString(String.serializer(), ticket)}}"""
+            .toRequestBody("application/json".toMediaType())
+        json.decodeFromString(VerifyStatus.serializer(), exec(build("POST", "/api/v1/auth/verify/status", body, auth = false))).verified
+    }
+
+    /** App 内直接输 6 位码，不等用户去点邮件里的按钮。 */
+    suspend fun confirmVerify(email: String, code: String): Result<Unit> = io {
         val body = buildString {
             append("{")
             append("\"email\":").append(json.encodeToString(String.serializer(), email)).append(",")
-            append("\"code\":").append(json.encodeToString(String.serializer(), code)).append(",")
+            append("\"code\":").append(json.encodeToString(String.serializer(), code))
+            append("}")
+        }.toRequestBody("application/json".toMediaType())
+        exec(build("POST", "/api/v1/auth/verify/confirm", body, auth = false))
+        Unit
+    }
+
+    /** 注册。邮箱必须先确认过，服务端会拦。 */
+    suspend fun register(email: String, password: String, invite: String): Result<CloudSession> = io {
+        val body = buildString {
+            append("{")
+            append("\"email\":").append(json.encodeToString(String.serializer(), email)).append(",")
             append("\"password\":").append(json.encodeToString(String.serializer(), password)).append(",")
             append("\"invite\":").append(json.encodeToString(String.serializer(), invite))
             append("}")

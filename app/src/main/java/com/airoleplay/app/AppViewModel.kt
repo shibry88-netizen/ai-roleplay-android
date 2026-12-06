@@ -94,12 +94,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun startVerify(email: String, done: (Result<com.airoleplay.app.net.VerifyStart>) -> Unit) {
+        viewModelScope.launch { done(cloud.startVerify(email)) }
+    }
+
+    /** 轮询用，挂在 Compose 的 LaunchedEffect 里。 */
+    suspend fun verifyStatus(ticket: String): Result<Boolean> = cloud.verifyStatus(ticket)
+
+    fun confirmVerify(email: String, code: String, done: (Result<Unit>) -> Unit) {
+        viewModelScope.launch { done(cloud.confirmVerify(email, code)) }
+    }
+
     fun register(
-        email: String, code: String, password: String, invite: String,
+        email: String, password: String, invite: String,
         done: (Result<Unit>) -> Unit
     ) {
         viewModelScope.launch {
-            val r = cloud.register(email, code, password, invite).map { }
+            val r = cloud.register(email, password, invite).map { }
             if (r.isSuccess) {
                 cloud.refreshMe()
                 if (cloud.autoSync) syncNow(silent = true)

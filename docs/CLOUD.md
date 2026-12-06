@@ -54,14 +54,24 @@ curl -s https://roleplay.lucifer.yoga/healthz
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/v1/auth/code` | 发验证码，仅 qq.com / foxmail.com / vip.qq.com；同邮箱 60 秒一次，同 IP 10 分钟 6 次 |
-| POST | `/api/v1/auth/register` | `{email, code, password, invite}`；管理员邮箱免邀请码 |
+| POST | `/api/v1/auth/verify/start` | `{email}` → 发确认信，返回 `ticket` 供 App 轮询；同邮箱 60 秒一次，同 IP 10 分钟 6 次 |
+| POST | `/api/v1/auth/verify/status` | `{ticket}` → `{verified}`，App 每 3 秒问一次 |
+| POST | `/api/v1/auth/verify/confirm` | `{email, code}` → App 内直接输 6 位码，幂等 |
+| GET | `/verify?t=<token>` | 邮件里按钮打开这个地址，一次性 token，15 分钟有效 |
+| POST | `/api/v1/auth/register` | `{email, password, invite, code?}`；邮箱必须确认过，管理员邮箱免邀请码 |
+| POST | `/api/v1/auth/code` | 旧客户端的验证码接口，保留兼容；新流程不再使用 |
 | POST | `/api/v1/auth/login` | 返回 access（2h）+ refresh（30d） |
 | POST | `/api/v1/auth/refresh` | 轮换，旧 refresh 立即失效 |
 | POST | `/api/v1/auth/logout` | 作废 refresh |
 | GET | `/api/v1/me` | 用户与实时用量 |
 
 口令 PBKDF2-HMAC-SHA256，12 万次迭代，16 字节随机盐。
+
+**邮箱确认**（3.2.0 起）：注册前置。`verify/start` 生成三样东西——邮件链接用的 `token`、
+App 轮询用的 `ticket`、邮件正文里的 6 位 `code`，库里只存后两者的 HMAC。确认状态在
+`email_verify` 表里，`verified_at` 置位后 30 分钟内必须完成注册，注册成功即删除。
+邮件链接可以重复点开（显示「已确认」而不是「已失效」），但过期后一律拒绝。
+旧的 `codes` 表仍保留，`/auth/code` 发出的码在注册时同样能用，照顾 3.1.0 的老客户端。
 
 ### 云存储
 

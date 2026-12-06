@@ -576,12 +576,19 @@ class AppViewModel @JvmOverloads constructor(
             return
         }
         val img = store.imageConfig.value
+        // 这一轮到底发生了什么，只有状态卡的 reason 说得清：
+        // 消息气泡往往是「……刚才，谢谢你。」这种对白，既没有地点也没有动作。
+        val lastCard = chat.messages.lastOrNull { it.role == "ai" && it.card != null }?.card
+        val moment = lastCard?.reason.orEmpty()
+            .takeIf { it.isNotBlank() && it != Prompt.FALLBACK_REASON }
+            ?: lastCard?.thought.orEmpty()
         val prompt = ImagePrompt.build(
             character = who,
             state = store.save(chat.saveId)?.state ?: who.state,
             recent = chat.messages,
             styleKey = img.style,
-            suffix = listOf(img.suffix, extra).filter { it.isNotBlank() }.joinToString("，")
+            suffix = listOf(img.suffix, extra).filter { it.isNotBlank() }.joinToString("，"),
+            moment = moment
         )
         lastImagePrompt = prompt
         imaging = true
@@ -713,7 +720,7 @@ class AppViewModel @JvmOverloads constructor(
         val card = StateCard(
             m = newState.m, d = newState.d, de = newState.de, shame = newState.shame,
             dm = delta.m, dd = delta.d, dde = delta.de, dshame = shameDelta,
-            reason = delta.reason.ifBlank { "这一轮的情绪变化" },
+            reason = delta.reason.ifBlank { Prompt.FALLBACK_REASON },
             scene = newState.scene,
             thought = newState.thought
         )

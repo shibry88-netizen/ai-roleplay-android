@@ -63,12 +63,12 @@ jobs:
           echo "APK: $APK"
           "$SIGNER" verify --print-certs "$APK"
           mkdir -p dist
-          cp "$APK" "dist/jing-3.10.0-${{ github.run_number }}.apk"
+          cp "$APK" "dist/jing-3.10.1-${{ github.run_number }}.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: jing-3.10.0-${{ github.run_number }}
+          name: jing-3.10.1-${{ github.run_number }}
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -77,14 +77,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v3.10.0-build${{ github.run_number }}"
-          NOTES="境 3.10.0：剧情推进到第二天/次日时，羞耻度自动减半；新增前瞻记忆——你说「后天去露营」，她到了那天会主动提起，没去成会变成一段回忆；出图改为跟剧情走，双人场景能画两个人、这一轮正在发生的事成为画面主体，「继续」「换个话题」这类按钮词不再混进提示词，场景也会随剧情更新；跨日判定收窄，回忆里的「第二天」不再误触发。"
+          TAG="v3.10.1-build${{ github.run_number }}"
+          NOTES="境 3.10.1：修出图跟剧情对不上的问题——上一轮明明写着「两人在超市牵手结账」，画面却只画了她的脸。现在状态卡里那句「这一轮发生了什么」会直接作为画面内容，出现牵手、拥抱时画成两个人，镜头也放宽到半身带环境，纯对白不再占画面描述的位置。另外跨日判定收窄：回忆里的「第二天」不再触发羞耻减半，「……，然后到了第二天」照常触发。"
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0
           for i in 1 2 3 4 5 6; do
             if gh release create "$TAG" dist/*.apk \
-              --title "境 3.10.0 原生版 (build ${{ github.run_number }})" \
+              --title "境 3.10.1 原生版 (build ${{ github.run_number }})" \
               --notes "$NOTES" --latest; then
               ok=1; break
             fi

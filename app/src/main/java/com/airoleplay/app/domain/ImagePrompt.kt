@@ -21,7 +21,7 @@ object ImagePrompt {
     val styles = listOf(
         Style(
             "cinematic", "电影感",
-            "cinematic film still, anamorphic lens, 35mm, shallow depth of field, " +
+            "cinematic film still, anamorphic lens, 35mm, soft depth of field, " +
                 "muted teal and amber palette, subtle film grain"
         ),
         Style(
@@ -67,28 +67,47 @@ object ImagePrompt {
         "并肩", "并排", "依偎", "擦肩", "吻"
     )
 
-    /** 夜景要暖光，白天要自然光；原来一律写死 night interior，白天的戏也画成夜里。 */
+    /** 夜景要暖光，白天要自然光；两者都不是（室内、说不清）就给中性环境光。 */
     private val nightWords = listOf("夜", "晚", "凌晨", "月光", "星光", "黄昏", "傍晚", "烛")
+    private val dayWords = listOf("午后", "清晨", "早晨", "正午", "白天", "阳光", "日出", "晴")
 
     fun build(
         character: Character,
         state: CharState,
         recent: List<ChatMessage>,
         styleKey: String,
-        suffix: String = ""
+        suffix: String = "",
+        /**
+         * 这一轮实际发生了什么，来自状态卡的 reason。
+         *
+         * 只靠最近两条消息是不够的——那两个气泡往往只是一句对白（「……刚才，谢谢你。」），
+         * 真正的地点、动作、两个人的关系都写在 reason 里。它才是最贴近画面的一句话。
+         */
+        moment: String = ""
     ): String {
         val style = styleOf(styleKey)
         val looks = character.appearance.trim()
         val fromDesc = looks.isBlank() && character.desc.isNotBlank()
+        // scene 没更新过时，至少别退回角色卡的初始地点——那一退，画面就永远停在开场。
+        val place = moment.trim().substringBefore('，').substringBefore('。').trim().take(60)
         val setting = state.scene.trim()
+            .ifBlank { place }
             .ifBlank { character.scenario.trim() }
             .ifBlank { "a dim room, single practical light" }
+        // 按行拆：一句「……刚才，谢谢你。」单独成段，对画面没有任何信息，不该占位置；
+        // 同一段里的旁白（「她低着头，声音轻得几乎要被风吹散」）恰恰是最该画的。
         val beat = recent
             .filter { it.image == null && !it.failed }
-            .map { it.text.replace("\n", " ").trim() }
-            .filter { it.isNotEmpty() && !isControl(it) }
             .takeLast(2)
-        val twoShot = beat.any { line -> together.any { line.contains(it) } }
+            .flatMap { it.text.split('\n') }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !isControl(it) && !dialogueOnly(it) }
+            .takeLast(3)
+        val thisFrame = listOf(
+            moment.trim().take(160),
+            beat.joinToString(" / ") { it.take(110) }
+        ).filter { it.isNotBlank() }.joinToString(" / ")
+        val twoShot = together.any { (moment + " " + beat.joinToString(" ")).contains(it) }
 
         return buildString {
             appendLine(style.tags + ", single frame, 35mm photography.")
@@ -103,11 +122,12 @@ object ImagePrompt {
                 appendLine("Appearance: a young adult, modern casual clothing, natural looks")
             }
             appendLine("Setting: ${setting.take(300)}")
-            appendLine("Expression and body language: ${emotion(state)}")
-            if (beat.isNotEmpty()) {
+            // 双人画面里她还朝着镜头看就很怪，把「向观看者靠近」换成「向对方靠近」
+            appendLine("Expression and body language: ${emotion(state).let { if (twoShot) it.replace("the viewer", "her partner") else it }}")
+            if (thisFrame.isNotBlank()) {
                 // 这一段是「画什么」，不是「什么气氛」。措辞上不能再出现
                 // 「仅作氛围」「不要画出来」之类的降权说法。
-                appendLine("This frame — the moment to depict: ${beat.joinToString(" / ") { it.take(110) }}")
+                appendLine("This frame — the moment to depict: $thisFrame")
             }
             if (suffix.isNotBlank()) appendLine("Extra direction: ${suffix.trim().take(300)}")
             appendLine()
@@ -121,28 +141,42 @@ object ImagePrompt {
     private fun isControl(text: String): Boolean =
         text.trim().trim('。', '！', '？', '!', '?', '…', '~', ' ').let { it in controls }
 
+    private val quoted = Regex("「[^」]*」|\"[^\"]*\"|“[^”]*”")
+
+    /** 整行只有一句台词，去掉引号就没剩什么——这种行对画面没有信息。 */
+    private fun dialogueOnly(line: String): Boolean =
+        quoted.replace(line, "").trim(' ', '，', '。', '…', '—', '、', '：', ':').length < 3
+
     /**
      * 构图跟着剧情走。
      *
      * 原来写死 medium close-up + one person only，双人牵手永远画不出来。
      * 现在只在真的出现双人动作时才用 two-shot，其余仍是单人——但没有硬性人数限制，
      * 免得模型为了守规矩把旁边的人删掉。
+     *
+     * 镜头也放宽到 medium-wide：medium shot 在多数模型里等于特写，
+     * 背景一糊就看不出「在超市」还是「在车站」。
      */
     private fun composition(twoShot: Boolean): String =
         if (twoShot) {
-            "Composition: medium shot, two figures in frame sharing the same space, " +
-                "eye level, natural distance between them, shallow depth of field."
+            "Composition: medium-wide shot, two figures in frame sharing the same space, eye level, " +
+                "both visible from the waist up, environment clearly readable behind them, soft depth of field."
         } else {
-            "Composition: medium shot, single subject, eye level, slightly off-centre, " +
-                "environment visible behind her, shallow depth of field."
+            "Composition: medium-wide shot, single subject, eye level, slightly off-centre, " +
+                "environment clearly readable behind her, soft depth of field."
         }
 
-    private fun lighting(setting: String): String =
-        if (nightWords.any { setting.contains(it) }) {
-            "warm tungsten key light, deep falloff"
-        } else {
-            "soft directional daylight, gentle falloff"
-        }
+    /**
+     * 光跟场景走：夜景暖灯、白天自然光、其余（室内、说不清）给中性环境光。
+     *
+     * 原来只有「夜 / 不是夜」两档，于是「超市收银台」这种室内场景被当成白天户外，
+     * 打了一层 directional daylight，和环境完全对不上。
+     */
+    private fun lighting(setting: String): String = when {
+        nightWords.any { setting.contains(it) } -> "warm tungsten key light, deep falloff"
+        dayWords.any { setting.contains(it) } -> "soft directional daylight, gentle falloff"
+        else -> "soft ambient light, mixed indoor sources, gentle falloff"
+    }
 
     /** 数值 → 可被画出来的表情与肢体。代号本身对生图模型没有意义。 */
     fun emotion(state: CharState): String {

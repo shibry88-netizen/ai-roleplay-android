@@ -32,10 +32,11 @@ class ImagePromptTest {
         state: CharState = CharState(m = 60, d = 40, de = 20, shame = 50),
         recent: List<ChatMessage> = emptyList(),
         appearance: Boolean = true,
-        suffix: String = ""
+        suffix: String = "",
+        moment: String = ""
     ): String {
         val c = if (appearance) livia else livia.copy(appearance = "")
-        return ImagePrompt.build(c, state, recent, "cinematic", suffix)
+        return ImagePrompt.build(c, state, recent, "cinematic", suffix, moment)
     }
 
     @Test
@@ -125,6 +126,33 @@ class ImagePromptTest {
         // 默认单人，但不能再写 One person only——那句会让双人剧情永远画不出来
         assertTrue(p.contains("single subject"))
         assertFalse(p.contains("One person only"))
+    }
+
+    @Test
+    fun storyMomentDrivesTheFrame() {
+        // 消息只有一句对白，真正的地点与动作写在状态卡的 reason 里
+        val recent = listOf(
+            ChatMessage(id = "1", role = "ai", text = "「……刚才，谢谢你。」")
+        )
+        val p = build(recent = recent, moment = "两人在超市牵手结账，表现得很亲密")
+
+        assertTrue(p.contains("超市"))
+        assertTrue(p.contains("two figures in frame"))
+        assertFalse(p.contains("single subject"))
+    }
+
+    @Test
+    fun twoShotTurnsHerTowardHim() {
+        // 双人画面里她还朝着镜头看很怪
+        val p = build(CharState(m = 90, d = 80, de = 70, shame = 20), moment = "他牵住她的手")
+        assertTrue(p.contains("her partner"))
+        assertFalse(p.contains("the viewer"))
+    }
+
+    @Test
+    fun momentAloneIsEnoughToDrawTwoPeople() {
+        val p = build(moment = "他在雨里抱住她")
+        assertTrue(p.contains("two figures in frame"))
     }
 
     @Test

@@ -46,6 +46,13 @@ object StateText {
 
 object Prompt {
 
+    /**
+     * 模型没给 reason 时的占位文案。
+     *
+     * 出图时要把它当成「这一轮没有可用信息」：这不是剧情，画出来就是一句废话。
+     */
+    const val FALLBACK_REASON = "这一轮的情绪变化"
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     // Android 的 java.util.regex 走 ICU 实现（Android 9+），未转义的 `}` 会被当成

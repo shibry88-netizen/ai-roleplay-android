@@ -80,6 +80,42 @@ fun CharacterEditScreen(
     }
     var quickText by remember(id) { mutableStateOf(draft.quickReplies.joinToString("\n")) }
     val context = LocalContext.current
+    var askingScope by remember { mutableStateOf(false) }
+
+    // 有存档时保存要问一句写到哪里；新建角色没有存档可问，直接存模板。
+    val saveCount = remember(data.saves, draft.id) { data.saves.count { s -> s.characters.any { it.id == draft.id } } }
+
+    fun commit(scope: AppViewModel.SaveScope) {
+        val name = draft.name.trim()
+        val final = draft.copy(
+            name = name,
+            tagline = draft.tagline.trim(),
+            quickReplies = quickText.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        )
+        vm.saveCharacterScoped(final, scope)
+        val tip = when {
+            isNew -> "已创建「$name」"
+            scope == AppViewModel.SaveScope.TEMPLATE_ONLY -> "已保存到模板，$saveCount 份存档未改动"
+            scope == AppViewModel.SaveScope.SAVES_ONLY -> "已写入 $saveCount 份存档，模板未改动"
+            else -> "模板与 $saveCount 份存档都已更新"
+        }
+        vm.say(tip)
+        onSaved()
+    }
+
+    fun requestSave() {
+        val name = draft.name.trim()
+        if (name.isBlank()) {
+            vm.say("先给她一个名字")
+            return
+        }
+        val dup = vm.data.value.characters.any { it.name == name && it.id != draft.id }
+        if (dup) {
+            vm.say("已经有一个叫「$name」的角色了")
+            return
+        }
+        if (saveCount > 0) askingScope = true else commit(AppViewModel.SaveScope.TEMPLATE_ONLY)
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -99,27 +135,7 @@ fun CharacterEditScreen(
                         Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(Ink.Gold)
-                            .clickable {
-                                val name = draft.name.trim()
-                                if (name.isBlank()) {
-                                    vm.say("先给她一个名字")
-                                    return@clickable
-                                }
-                                val dup = vm.data.value.characters.any { it.name == name && it.id != draft.id }
-                                if (dup) {
-                                    vm.say("已经有一个叫「$name」的角色了")
-                                    return@clickable
-                                }
-                                vm.saveCharacter(
-                                    draft.copy(
-                                        name = name,
-                                        tagline = draft.tagline.trim(),
-                                        quickReplies = quickText.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                                    )
-                                )
-                                vm.say(if (isNew) "已创建「$name」" else "已保存")
-                                onSaved()
-                            }
+                            .clickable { requestSave() }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
                         Text(
@@ -380,21 +396,7 @@ fun CharacterEditScreen(
                             .height(50.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(Ink.Gold)
-                            .clickable {
-                                val name = draft.name.trim()
-                                if (name.isBlank()) {
-                                    vm.say("先给她一个名字")
-                                    return@clickable
-                                }
-                                vm.saveCharacter(
-                                    draft.copy(
-                                        name = name,
-                                        quickReplies = quickText.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                                    )
-                                )
-                                vm.say(if (isNew) "已创建「$name」" else "已保存")
-                                onSaved()
-                            },
+                            .clickable { requestSave() },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -417,6 +419,18 @@ fun CharacterEditScreen(
                     Spacer(Modifier.height(20.dp))
                 }
             }
+
+        if (askingScope) {
+            SaveScopeDialog(
+                characterName = draft.name.trim(),
+                saveCount = saveCount,
+                onPick = { scope ->
+                    askingScope = false
+                    commit(scope)
+                },
+                onDismiss = { askingScope = false }
+            )
+        }
         }
     }
 }

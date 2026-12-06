@@ -54,7 +54,10 @@ class Store(context: Context) {
         } catch (t: Throwable) {
             Defaults.freshData()
         }
-        val fixed = repairLegacy(data)
+        // 先拆模板/存档，再洗乱码：迁移要读 state 判断玩没玩过，乱码不影响判断，
+        // 但反过来先洗乱码会让迁移把「洗过的旧数据」当成干净数据，顺序不能换。
+        val migrated = Migration.toV2(data)
+        val fixed = repairLegacy(migrated)
         if (fixed != data) {
             // 旧版本存下来的乱码，启动时一次性洗掉，避免每轮都带着脏文本喂给模型
             runCatching { file.writeText(json.encodeToString(AppData.serializer(), fixed)) }
@@ -144,6 +147,11 @@ class Store(context: Context) {
     fun world(id: String?): World? = id?.let { wid -> _data.value.worlds.find { it.id == wid } }
     fun group(id: String?): GroupChat? = id?.let { gid -> _data.value.groups.find { it.id == gid } }
     fun chat(id: String?): ChatSession? = id?.let { cid -> _data.value.chats.find { it.id == cid } }
+    fun save(id: String?): SaveSlot? = id?.let { sid -> _data.value.saves.find { it.id == sid } }
+
+    /** 某个模板名下的全部存档，新的在前。 */
+    fun savesOf(ownerId: String): List<SaveSlot> =
+        _data.value.saves.filter { it.ownerId == ownerId }.sortedByDescending { it.updatedAt }
 
     // ---------- 写入 ----------
     fun upsertCharacter(c: Character) = update { d ->
@@ -152,11 +160,36 @@ class Store(context: Context) {
     }
 
     fun deleteCharacter(id: String) = update { d ->
+        val own = d.saves.filter { it.ownerId == id }.map { it.id }.toSet()
         d.copy(
             characters = d.characters.filterNot { it.id == id },
             groups = d.groups.map { g -> g.copy(memberIds = g.memberIds.filterNot { it == id }) },
             chats = d.chats.filterNot { it.ownerId == id },
-            memories = d.memories.filterNot { it.ownerId == id }
+            memories = d.memories.filterNot { it.ownerId == id },
+            saves = d.saves.filterNot { it.ownerId == id }.map { s ->
+                // 别的存档里可能带着她的快照（群聊成员），一并清掉，否则会指向一个已不存在的角色
+                s.copy(
+                    characters = s.characters.filterNot { it.id == id },
+                    group = s.group?.copy(memberIds = s.group.memberIds.filterNot { it == id })
+                )
+            }
+        ).let { nd ->
+            // 群聊存档失去全部成员就没有意义了
+            nd.copy(saves = nd.saves.filterNot { it.id !in own && it.isGroup && it.characters.isEmpty() })
+        }
+    }
+
+    fun upsertSave(s: SaveSlot) = update { d ->
+        val exists = d.saves.any { it.id == s.id }
+        d.copy(saves = if (exists) d.saves.map { if (it.id == s.id) s else it } else d.saves + s)
+    }
+
+    /** 删存档：连带这一局的对话与记忆一起走，模板不受影响。 */
+    fun deleteSave(id: String) = update { d ->
+        d.copy(
+            saves = d.saves.filterNot { it.id == id },
+            chats = d.chats.filterNot { it.saveId == id },
+            memories = d.memories.filterNot { it.saveId == id }
         )
     }
 
@@ -181,7 +214,8 @@ class Store(context: Context) {
         d.copy(
             groups = d.groups.filterNot { it.id == id },
             chats = d.chats.filterNot { it.ownerId == id },
-            memories = d.memories.filterNot { it.ownerId == id }
+            memories = d.memories.filterNot { it.ownerId == id },
+            saves = d.saves.filterNot { it.ownerId == id }
         )
     }
 
@@ -200,10 +234,18 @@ class Store(context: Context) {
 
     fun clearMemories(ownerId: String) = update { d -> d.copy(memories = d.memories.filterNot { it.ownerId == ownerId }) }
 
-    fun updateState(ownerId: String, state: CharState) = update { d ->
-        d.copy(
-            characters = d.characters.map { if (it.id == ownerId) it.copy(state = state) else it },
-            groups = d.groups.map { if (it.id == ownerId) it.copy(state = state) else it }
-        )
+    /** 按存档清记忆。记忆属于某一局，不是属于模板。 */
+    fun clearSaveMemories(saveId: String) = update { d ->
+        d.copy(memories = d.memories.filterNot { it.saveId == saveId })
+    }
+
+    /**
+     * 写游玩进度。
+     *
+     * 3.5.0 以前这里改的是角色本身（模板），所以玩一局模板就脏一局。
+     * 现在只改存档，模板的初始状态永远不动。
+     */
+    fun updateSaveState(saveId: String, state: CharState) = update { d ->
+        d.copy(saves = d.saves.map { if (it.id == saveId) it.copy(state = state, updatedAt = System.currentTimeMillis()) else it })
     }
 }

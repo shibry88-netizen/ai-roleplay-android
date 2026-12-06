@@ -17,10 +17,12 @@ import com.airoleplay.app.data.GroupChat
 import com.airoleplay.app.data.ImageConfig
 import com.airoleplay.app.data.ImageStore
 import com.airoleplay.app.data.MemoryNode
+import com.airoleplay.app.data.Migration
 import com.airoleplay.app.data.ModelCatalog
 import com.airoleplay.app.data.ModelMeta
 import com.airoleplay.app.data.ModelOption
 import com.airoleplay.app.data.RawModel
+import com.airoleplay.app.data.SaveSlot
 import com.airoleplay.app.data.StateCard
 import com.airoleplay.app.data.Store
 import com.airoleplay.app.data.World
@@ -32,7 +34,10 @@ import com.airoleplay.app.domain.TextRepair
 import com.airoleplay.app.data.CloudSync
 import com.airoleplay.app.net.CloudClient
 import com.airoleplay.app.net.ImageClient
+import com.airoleplay.app.net.Announcement
 import com.airoleplay.app.net.LlmClient
+import com.airoleplay.app.net.UpdateClient
+import com.airoleplay.app.net.UpdateInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +57,20 @@ class AppViewModel @JvmOverloads constructor(
 
     val store = Store(app)
     val data: StateFlow<AppData> = store.data
+
+    // ---------- 更新与公告 ----------
+    val updater = UpdateClient(app)
+
+    /** 检测到的新版本。null 表示没有更新或已经提示过。 */
+    var update by mutableStateOf<UpdateInfo?>(null)
+        private set
+    var announcements by mutableStateOf<List<Announcement>>(emptyList())
+        private set
+    /** 0..1，下载进度；null 表示没在下载。 */
+    var updateProgress by mutableStateOf<Float?>(null)
+        private set
+    var updateError by mutableStateOf<String?>(null)
+        private set
 
     // ---------- 云端 ----------
     private val cloudSync = CloudSync(store, cloud, app)
@@ -75,6 +94,47 @@ class AppViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             if (cloud.loggedIn) {
                 cloud.refreshMe().onSuccess { lastSyncAt = cloud.lastSync }
+            }
+        }
+        // 打开软件就查一次更新与公告。失败静默 —— 查不到不该弹错误打断用户。
+        viewModelScope.launch {
+            updater.check().onSuccess { update = it }
+            updater.announcements().onSuccess { announcements = it }
+        }
+    }
+
+    /** 用户点了「稍后」：这个版本不再弹。 */
+    fun dismissUpdate() {
+        update?.let { updater.dismiss(it.version) }
+        update = null
+    }
+
+    fun dismissAnnouncements() {
+        updater.markAnnounceSeen(announcements.map { it.id })
+        announcements = emptyList()
+    }
+
+    fun clearUpdateError() { updateError = null }
+
+    /** 下载并拉起安装。下载失败或验签不过会把原因交给 [updateError]。 */
+    fun startUpdate() {
+        val info = update ?: return
+        if (updateProgress != null) return
+        viewModelScope.launch {
+            updateProgress = 0f
+            updateError = null
+            val r = updater.download(info) { done, total ->
+                updateProgress = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
+            }
+            updateProgress = null
+            r.onSuccess { res ->
+                if (!updater.install(res.file)) {
+                    updateError = "系统不允许安装，请在设置里打开「安装未知应用」后重试"
+                } else {
+                    update = null
+                }
+            }.onFailure {
+                updateError = it.message ?: "下载失败"
             }
         }
     }
@@ -222,9 +282,20 @@ class AppViewModel @JvmOverloads constructor(
 
     fun chatOf(id: String?): ChatSession? = store.chat(id)
 
-    fun startChat(ownerId: String, ownerName: String): String {
+    /**
+     * 开对话。
+     *
+     * [saveId] 传空表示「从全新模板开始」：现开一份存档，快照取模板当前设定。
+     * 传了存档 id 就是继续那一局 —— 进度、设定快照、对话与记忆都还是那一局的。
+     */
+    fun startChat(ownerId: String, ownerName: String, saveId: String? = null): String {
+        val target = saveId?.let { store.save(it) }
+            ?: Migration.newSaveFromTemplate(store.data.value, ownerId, nextSaveTitle(ownerId))
+            ?: return ""
+        if (store.save(target.id) == null) store.upsertSave(target)
+
         val existing = store.data.value.chats
-            .filter { it.ownerId == ownerId }
+            .filter { it.saveId == target.id }
             .maxByOrNull { it.updatedAt }
         val chat = existing ?: ChatSession(
             id = newId("ch_"),
@@ -232,9 +303,10 @@ class AppViewModel @JvmOverloads constructor(
             ownerName = ownerName,
             title = "第 1 段对话",
             createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            saveId = target.id
         ).also { c ->
-            val greeting = greetingOf(ownerId)
+            val greeting = greetingOf(target)
             val withGreeting = if (greeting.isNotBlank()) {
                 c.copy(messages = listOf(ChatMessage(id = newId("m_"), role = "ai", text = greeting, speakerId = ownerId, ts = System.currentTimeMillis())))
             } else c
@@ -244,6 +316,12 @@ class AppViewModel @JvmOverloads constructor(
         return chat.id
     }
 
+    /** 这个模板已经开过几份存档，下一份叫什么。 */
+    fun nextSaveTitle(ownerId: String): String {
+        val n = store.savesOf(ownerId).size + 1
+        return "存档 $n"
+    }
+
     fun openChat(chatId: String) { activeChatId = chatId }
 
     fun closeChat() {
@@ -251,12 +329,12 @@ class AppViewModel @JvmOverloads constructor(
         activeChatId = null
     }
 
-    private fun greetingOf(ownerId: String): String {
-        store.character(ownerId)?.let { return it.greeting }
-        return store.group(ownerId)?.let { g ->
-            val first = g.memberIds.firstOrNull()?.let { store.character(it) }
-            first?.greeting.orEmpty()
-        } ?: ""
+    /** 开场白取自存档的设定快照，而不是模板 —— 模板改了不该影响正在玩的这一局。 */
+    private fun greetingOf(save: SaveSlot): String {
+        save.primary?.let { return it.greeting }
+        val g = save.group ?: return ""
+        val first = g.memberIds.firstOrNull()?.let { save.character(it) }
+        return first?.greeting.orEmpty()
     }
 
     fun deleteChat(id: String) {
@@ -264,22 +342,36 @@ class AppViewModel @JvmOverloads constructor(
         store.deleteChat(id)
     }
 
-    fun newChatFor(ownerId: String, ownerName: String) {
-        val count = store.data.value.chats.count { it.ownerId == ownerId } + 1
+    /** 在当前存档里另起一段对话，进度接着上一段。 */
+    fun newChatFor(ownerId: String, ownerName: String, saveId: String? = null) {
+        val save = saveId?.let { store.save(it) }
+            ?: store.data.value.chats.find { it.id == activeChatId }?.saveId?.let { store.save(it) }
+            ?: Migration.newSaveFromTemplate(store.data.value, ownerId, nextSaveTitle(ownerId))
+            ?: return
+        if (store.save(save.id) == null) store.upsertSave(save)
+
+        val count = store.data.value.chats.count { it.saveId == save.id } + 1
         val chat = ChatSession(
             id = newId("ch_"),
             ownerId = ownerId,
             ownerName = ownerName,
             title = "第 $count 段对话",
             createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            saveId = save.id
         )
-        val greeting = greetingOf(ownerId)
+        val greeting = greetingOf(save)
         val withGreeting = if (greeting.isNotBlank()) {
             chat.copy(messages = listOf(ChatMessage(id = newId("m_"), role = "ai", text = greeting, speakerId = ownerId, ts = System.currentTimeMillis())))
         } else chat
         store.upsertChat(withGreeting)
         activeChatId = withGreeting.id
+    }
+
+    /** 删一份存档，连带它的对话与记忆。模板不动。 */
+    fun deleteSave(id: String) {
+        if (activeChatId != null && store.chat(activeChatId)?.saveId == id) activeChatId = null
+        store.deleteSave(id)
     }
 
     // ---------------- 生成 ----------------
@@ -312,22 +404,29 @@ class AppViewModel @JvmOverloads constructor(
         }
         store.upsertChat(base)
 
-        val ownerIsGroup = store.group(chat.ownerId) != null
-        val character = store.character(chat.ownerId)
-        val group = store.group(chat.ownerId)
-        val state = character?.state ?: group?.state ?: CharState()
+        val save = store.save(chat.saveId)
+        val ownerIsGroup = save?.isGroup == true || store.group(chat.ownerId) != null
+        // 设定一律取存档快照；万一这条对话没有存档（极旧的脏数据），退回模板
+        val character = save?.character(chat.ownerId) ?: store.character(chat.ownerId)
+        val group = save?.group ?: store.group(chat.ownerId)
+        val state = save?.state ?: character?.state ?: group?.state ?: CharState()
 
-        val memberNames = group?.memberIds?.mapNotNull { store.character(it)?.name }.orEmpty()
-        val memberLooks = group?.memberIds
-            ?.mapNotNull { id -> store.character(id)?.let { it.name to it.appearance } }
-            ?.filter { it.second.isNotBlank() }
-            ?.toMap()
-            .orEmpty()
-        val memberSupplements = group?.memberIds
-            ?.mapNotNull { id -> store.character(id)?.let { it.name to it.supplement } }
-            ?.filter { it.second.isNotBlank() }
-            ?.toMap()
-            .orEmpty()
+        val memberIds = group?.memberIds.orEmpty()
+        val memberNames = memberIds.mapNotNull { save?.character(it)?.name ?: store.character(it)?.name }
+        val memberLooks = memberIds
+            .mapNotNull { id ->
+                val c = save?.character(id) ?: store.character(id)
+                c?.let { it.name to it.appearance }
+            }
+            .filter { it.second.isNotBlank() }
+            .toMap()
+        val memberSupplements = memberIds
+            .mapNotNull { id ->
+                val c = save?.character(id) ?: store.character(id)
+                c?.let { it.name to it.supplement }
+            }
+            .filter { it.second.isNotBlank() }
+            .toMap()
         val system = Prompt.build(
             name = character?.name ?: group?.name ?: "角色",
             desc = character?.desc ?: group?.desc.orEmpty(),
@@ -336,8 +435,10 @@ class AppViewModel @JvmOverloads constructor(
             greeting = character?.greeting.orEmpty(),
             example = character?.example.orEmpty(),
             state = state,
-            worlds = worldsOf(character, group),
-            memories = store.data.value.memories.filter { it.ownerId == chat.ownerId },
+            worlds = worldsOf(character, group, save),
+            memories = store.data.value.memories.filter {
+                if (save != null) it.saveId == save.id else it.ownerId == chat.ownerId
+            },
             isGroup = ownerIsGroup,
             memberNames = memberNames,
             appearance = character?.appearance.orEmpty(),
@@ -352,7 +453,7 @@ class AppViewModel @JvmOverloads constructor(
         var promptUser = text
         if (group != null) {
             val mentioned = group.memberIds
-                .mapNotNull { store.character(it) }
+                .mapNotNull { id -> save?.character(id) ?: store.character(id) }
                 .filter { text.contains("@" + it.name) }
             if (mentioned.isNotEmpty()) {
                 promptUser += "\n\n（本轮只让 ${mentioned.joinToString("、") { it.name }} 回应，其他人保持沉默）"
@@ -412,14 +513,17 @@ class AppViewModel @JvmOverloads constructor(
     fun saveImageConfig(cfg: ImageConfig) = store.saveImageConfig(cfg)
 
     /** 这个会话里「她」是谁：单聊是角色本人，群聊取最近开口的那位。 */
+    /** 当前这句是谁说的。优先存档快照，这样出图用的外貌也是这一局的。 */
     fun speakerOf(chat: ChatSession): Character? {
-        store.character(chat.ownerId)?.let { return it }
+        val save = store.save(chat.saveId)
+        fun of(id: String?): Character? = id?.let { save?.character(it) ?: store.character(it) }
+        of(chat.ownerId)?.let { return it }
         chat.messages.lastOrNull { it.role == "ai" && it.speakerId != null && it.image == null }
             ?.speakerId
-            ?.let { store.character(it) }
+            ?.let { of(it) }
             ?.let { return it }
-        val group = store.group(chat.ownerId) ?: return null
-        return group.memberIds.firstOrNull()?.let { store.character(it) }
+        val group = save?.group ?: store.group(chat.ownerId) ?: return null
+        return group.memberIds.firstOrNull()?.let { of(it) }
     }
 
     /**
@@ -437,7 +541,7 @@ class AppViewModel @JvmOverloads constructor(
         val img = store.imageConfig.value
         val prompt = ImagePrompt.build(
             character = who,
-            state = who.state,
+            state = store.save(chat.saveId)?.state ?: who.state,
             recent = chat.messages,
             styleKey = img.style,
             suffix = listOf(img.suffix, extra).filter { it.isNotBlank() }.joinToString("，")
@@ -481,12 +585,14 @@ class AppViewModel @JvmOverloads constructor(
         if (visible.isBlank()) return
 
         val ownerId = chat.ownerId
-        val character = store.character(ownerId)
-        val group = store.group(ownerId)
-        val state = character?.state ?: group?.state ?: CharState()
+        val save = store.save(chat.saveId)
+        val character = save?.character(ownerId) ?: store.character(ownerId)
+        val group = save?.group ?: store.group(ownerId)
+        val state = save?.state ?: character?.state ?: group?.state ?: CharState()
         val delta = parsed ?: Prompt.fallbackDelta(userText, state)
         val newState = Prompt.apply(state, delta)
-        store.updateState(ownerId, newState)
+        // 进度只写存档。模板的初始状态永远不变，所以模板随时能拿去发布。
+        if (save != null) store.updateSaveState(save.id, newState)
 
         val now = System.currentTimeMillis()
         val card = StateCard(
@@ -499,7 +605,7 @@ class AppViewModel @JvmOverloads constructor(
 
         val newMessages = mutableListOf<ChatMessage>()
         if (isGroup && group != null) {
-            val segs = splitGroup(visible, group)
+            val segs = splitGroup(visible, group, save)
             segs.forEachIndexed { idx, (speaker, body) ->
                 newMessages += ChatMessage(
                     id = newId("m_"), role = "ai", text = body,
@@ -534,14 +640,14 @@ class AppViewModel @JvmOverloads constructor(
         }
         store.addMemory(
             MemoryNode(
-                id = newId("mem_"), ownerId = chat.ownerId, chatId = chat.id,
+                id = newId("mem_"), ownerId = chat.ownerId, chatId = chat.id, saveId = chat.saveId,
                 text = summary, ts = System.currentTimeMillis()
             )
         )
     }
 
-    private fun splitGroup(text: String, group: GroupChat): List<Pair<Character?, String>> {
-        val members = group.memberIds.mapNotNull { store.character(it) }
+    private fun splitGroup(text: String, group: GroupChat, save: SaveSlot? = null): List<Pair<Character?, String>> {
+        val members = group.memberIds.mapNotNull { save?.character(it) ?: store.character(it) }
         val result = mutableListOf<Pair<Character?, String>>()
         var current: Character? = null
         val buffer = StringBuilder()
@@ -570,11 +676,11 @@ class AppViewModel @JvmOverloads constructor(
         return result
     }
 
-    private fun worldsOf(character: Character?, group: GroupChat?): List<World> {
+    private fun worldsOf(character: Character?, group: GroupChat?, save: SaveSlot? = null): List<World> {
         val ids = buildSet {
             character?.worldRefs?.let { addAll(it) }
             group?.memberIds?.forEach { mid ->
-                store.character(mid)?.worldRefs?.let { addAll(it) }
+                (save?.character(mid) ?: store.character(mid))?.worldRefs?.let { addAll(it) }
             }
         }
         return ids.mapNotNull { store.world(it) }
@@ -770,6 +876,55 @@ class AppViewModel @JvmOverloads constructor(
 
     fun saveCharacter(c: Character) = store.upsertCharacter(c)
 
+    /** 这次保存要写到哪。 */
+    enum class SaveScope {
+        /** 只改模板。正在玩的存档保持它开始时的设定，互不干扰。 */
+        TEMPLATE_ONLY,
+        /** 模板和这个角色的全部存档一起改。 */
+        TEMPLATE_AND_SAVES,
+        /** 只改存档，模板保持原样 —— 只想改这一局又不想动模板时用。 */
+        SAVES_ONLY
+    }
+
+    /**
+     * 按 [scope] 保存一份角色设定。
+     *
+     * 存档里的快照是「这一局开始时的设定」，所以改模板默认不该动它；
+     * 但用户明确要「一起改」时，就把设定同步进所有存档 —— 进度和对话不动。
+     *
+     * @return 实际改动了多少份存档
+     */
+    fun saveCharacterScoped(c: Character, scope: SaveScope): Int {
+        if (scope != SaveScope.SAVES_ONLY) store.upsertCharacter(c)
+        if (scope == SaveScope.TEMPLATE_ONLY) return 0
+
+        var n = 0
+        val now = System.currentTimeMillis()
+        store.update { d ->
+            d.copy(saves = d.saves.map { s ->
+                // 只同步同名的那个角色快照；群聊存档里其他成员不动
+                if (s.characters.none { it.id == c.id }) s
+                else {
+                    n++
+                    s.copy(
+                        characters = s.characters.map { if (it.id == c.id) c else it },
+                        updatedAt = now
+                    )
+                }
+            })
+        }
+        return n
+    }
+
+    /** 把模板的最新设定灌进某一份存档（进度不动）。 */
+    fun syncTemplateIntoSave(saveId: String): Boolean {
+        val d = store.data.value
+        val s = d.saves.find { it.id == saveId } ?: return false
+        val fresh = s.characters.map { snap -> d.characters.find { it.id == snap.id } ?: snap }
+        store.upsertSave(s.copy(characters = fresh, updatedAt = System.currentTimeMillis()))
+        return true
+    }
+
     fun deleteCharacter(id: String) {
         store.deleteCharacter(id)
         if (activeChatId != null && store.chat(activeChatId)?.ownerId == id) activeChatId = null
@@ -780,17 +935,18 @@ class AppViewModel @JvmOverloads constructor(
     fun saveGroup(g: GroupChat) = store.upsertGroup(g)
     fun deleteGroup(id: String) = store.deleteGroup(id)
 
-    fun memoriesFor(ownerId: String): List<MemoryNode> =
-        store.data.value.memories.filter { it.ownerId == ownerId }.sortedBy { it.ts }
+    fun memoriesFor(ownerId: String, saveId: String? = null): List<MemoryNode> =
+        store.data.value.memories
+            .filter { if (saveId != null) it.saveId == saveId else it.ownerId == ownerId }
+            .sortedBy { it.ts }
 
     fun deleteMemory(id: String) = store.deleteMemory(id)
     fun clearMemories(ownerId: String) = store.clearMemories(ownerId)
 
-    fun resetState(ownerId: String) {
-        val ch = store.character(ownerId)
-        if (ch != null) store.updateState(ownerId, ch.state.copy(m = 50, d = 20, de = 10, shame = 40))
-        val g = store.group(ownerId)
-        if (g != null) store.updateState(ownerId, g.state.copy(m = 50, d = 20, de = 10, shame = 40))
+    /** 把一份存档的进度拨回初始档。模板的初始状态本来就没被改过，不用动。 */
+    fun resetSaveState(saveId: String) {
+        val s = store.save(saveId) ?: return
+        store.updateSaveState(saveId, s.state.copy(m = 50, d = 20, de = 10, shame = 40))
     }
 
     fun stateSummary(state: CharState): String =
@@ -804,8 +960,10 @@ class AppViewModel @JvmOverloads constructor(
         return fmt.format(Date(ts))
     }
 
-    fun chatsFor(ownerId: String): List<ChatSession> =
-        store.data.value.chats.filter { it.ownerId == ownerId }.sortedByDescending { it.updatedAt }
+    fun chatsFor(ownerId: String, saveId: String? = null): List<ChatSession> =
+        store.data.value.chats
+            .filter { if (saveId != null) it.saveId == saveId else it.ownerId == ownerId }
+            .sortedByDescending { it.updatedAt }
 }
 
 /**

@@ -99,6 +99,38 @@ data class StateCard(
     val thought: String = ""
 )
 
+/**
+ * 一份存档：某个角色（或多人对话）的一次游玩。
+ *
+ * 模板和存档刻意分成两套数据：
+ *  - 模板（[Character] / [GroupChat]）只放「她是谁」，state 是**初始状态**，永远是干净的；
+ *  - 存档放「我和她玩到哪了」——进度 state，加上开始玩那一刻的设定快照。
+ *
+ * 快照存在这里而不是每次去读模板，是为了让两者真正互不干扰：
+ * 之后改模板不会悄悄改掉正在玩的这一局，除非用户明确选「一起改」。
+ *
+ * 群聊存档的 [characters] 是全部成员的快照，[group] 是群本身的快照。
+ */
+@Serializable
+data class SaveSlot(
+    val id: String,
+    /** 模板 id：单聊是角色 id，群聊是 GroupChat id。 */
+    val ownerId: String,
+    val title: String = "存档",
+    /** 游玩进度。模板里的 state 是初始值，这里才是会变的那份。 */
+    val state: CharState = CharState(),
+    /** 设定快照：单聊只有本人，群聊是全部成员。 */
+    val characters: List<Character> = emptyList(),
+    /** 群聊存档才有。 */
+    val group: GroupChat? = null,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+) {
+    fun character(id: String): Character? = characters.find { it.id == id }
+    val primary: Character? get() = characters.firstOrNull()
+    val isGroup: Boolean get() = group != null
+}
+
 @Serializable
 data class ChatMessage(
     val id: String,
@@ -121,7 +153,9 @@ data class ChatSession(
     val title: String,
     val messages: List<ChatMessage> = emptyList(),
     val createdAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    /** 属于哪份存档。3.6.0 之前没有这个字段，迁移时会补上。 */
+    val saveId: String? = null
 )
 
 @Serializable
@@ -130,17 +164,27 @@ data class MemoryNode(
     val ownerId: String,
     val chatId: String,
     val text: String,
-    val ts: Long = 0L
+    val ts: Long = 0L,
+    /** 属于哪份存档。记忆是「这一局」的记忆，换存档不该看到上一局的。 */
+    val saveId: String? = null
 )
 
 @Serializable
 data class AppData(
-    val version: Int = 1,
+    /**
+     * 数据格式版本。
+     *  1 = 3.5.0 及以前：角色的 state 就是游玩进度，没有存档概念；
+     *  2 = 3.6.0 起：模板与存档分离。
+     */
+    val version: Int = 2,
+    /** 模板库：只有设定，state 是初始状态。 */
     val characters: List<Character> = emptyList(),
     val worlds: List<World> = emptyList(),
     val groups: List<GroupChat> = emptyList(),
     val chats: List<ChatSession> = emptyList(),
-    val memories: List<MemoryNode> = emptyList()
+    val memories: List<MemoryNode> = emptyList(),
+    /** 存档：进度 + 设定快照。 */
+    val saves: List<SaveSlot> = emptyList()
 )
 
 @Serializable

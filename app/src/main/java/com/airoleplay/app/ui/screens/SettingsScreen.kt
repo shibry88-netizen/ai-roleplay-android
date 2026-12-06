@@ -730,7 +730,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        AboutRow("版本", "境 3.5.0 · 原生 Kotlin")
+                        AboutRow("版本", "境 3.6.0 · 原生 Kotlin")
                         AboutRow("对话数据", if (vm.cloud.loggedIn) "本机 + 云端（已登录）" else "仅保存在本机")
                         AboutRow("密钥", if (vm.cloud.syncSecrets) "已开启随云端备份" else "仅本机，不上云")
                         AboutRow("生成的画面", "保存在应用目录，随聊天记录一起删除")

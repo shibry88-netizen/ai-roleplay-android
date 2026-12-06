@@ -9,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -17,7 +18,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.compose.ui.unit.dp
 import com.airoleplay.app.ui.screens.CharacterEditScreen
 import com.airoleplay.app.ui.screens.ImageModelCard
+import com.airoleplay.app.ui.screens.AnnounceDialog
+import com.airoleplay.app.ui.screens.SavePickerDialog
+import com.airoleplay.app.ui.screens.SaveScopeDialog
 import com.airoleplay.app.ui.screens.SettingsScreen
+import com.airoleplay.app.ui.screens.UpdateDialog
 import com.airoleplay.app.ui.theme.Ink
 import com.airoleplay.app.ui.theme.JingTheme
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -70,6 +75,82 @@ class FeatureShot {
             // 别把测试内容留在内置角色里，后面的流程测试会读到它
             model.store.upsertCharacter(origin)
         }
+    }
+
+    /** 存档选择弹窗：继续某一份，还是从全新模板开始。 */
+    @Test
+    fun savePicker() {
+        val model = vm()
+        model.store.update { d -> d.copy(chats = emptyList(), memories = emptyList(), saves = emptyList()) }
+        val a = model.startChat("c_livia", "莉薇娅")
+        model.store.updateSaveState(model.store.chat(a)!!.saveId!!, model.store.save(model.store.chat(a)!!.saveId)!!.state.copy(m = 72, scene = "星港 · 观星台"))
+        model.startChat("c_livia", "莉薇娅")
+        val saves = model.store.savesOf("c_livia")
+        rule.setContent {
+            JingTheme {
+                Box(Modifier.fillMaxSize().background(Ink.Bg).padding(20.dp), Alignment.Center) {
+                    SavePickerDialog(model, "c_livia", "莉薇娅", saves, {}, {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onAllNodes(isRoot())[1].captureRoboImage("build/shots/61-save-picker.png")
+    }
+
+    /** 保存设定时的写入范围选择。 */
+    @Test
+    fun saveScope() {
+        rule.setContent {
+            JingTheme {
+                Box(Modifier.fillMaxSize().background(Ink.Bg).padding(20.dp), Alignment.Center) {
+                    SaveScopeDialog("莉薇娅", 2, {}, {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onAllNodes(isRoot())[1].captureRoboImage("build/shots/62-save-scope.png")
+    }
+
+    /** 更新提示弹窗。 */
+    @Test
+    fun updateDialog() {
+        val model = vm()
+        val info = com.airoleplay.app.net.UpdateInfo(
+            version = "3.6.0", build = 37, tag = "v3.6.0-build37",
+            title = "境 3.6.0 原生版",
+            notes = "3.6.0：模板与存档彻底分离——模板只存人物设定，游玩进度单独存在存档里；云端也按这两类分开存放。",
+            apkName = "jing-3.6.0-37.apk", apkSize = 7864875,
+            urls = listOf("https://github.com/x")
+        )
+        rule.setContent {
+            JingTheme {
+                Box(Modifier.fillMaxSize().background(Ink.Bg).padding(20.dp), Alignment.Center) {
+                    UpdateDialog(model, info)
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onAllNodes(isRoot())[1].captureRoboImage("build/shots/63-update.png")
+    }
+
+    /** 云公告弹窗。 */
+    @Test
+    fun announceDialog() {
+        rule.setContent {
+            JingTheme {
+                Box(Modifier.fillMaxSize().background(Ink.Bg).padding(20.dp), Alignment.Center) {
+                    AnnounceDialog(
+                        listOf(
+                            com.airoleplay.app.net.Announcement(1, "服务器维护通知", "今晚 2 点到 4 点会短暂中断，请提前保存。", "info", false, 0, 0),
+                            com.airoleplay.app.net.Announcement(2, "模板与存档已分离", "升级后旧进度会自动搬进存档，模板恢复为初始状态。", "warn", true, 0, 0)
+                        ),
+                        {}
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onAllNodes(isRoot())[1].captureRoboImage("build/shots/64-announce.png")
     }
 
     @Test

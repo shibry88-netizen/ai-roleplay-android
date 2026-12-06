@@ -65,8 +65,10 @@ fun CharacterScreen(
     val data by vm.data.collectAsStateWithLifecycle()
     val character = data.characters.find { it.id == id }
     var confirmDelete by remember { mutableStateOf(false) }
-    val chats = remember(data.chats) { data.chats.filter { it.ownerId == id }.sortedByDescending { it.updatedAt } }
-    val memories = remember(data.memories) { data.memories.filter { it.ownerId == id } }
+    var picking by remember { mutableStateOf(false) }
+    val saves = remember(data.saves, id) { data.saves.filter { it.ownerId == id }.sortedByDescending { it.updatedAt } }
+    val chats = remember(data.chats, id) { data.chats.filter { it.ownerId == id }.sortedByDescending { it.updatedAt } }
+    val memories = remember(data.memories, id) { data.memories.filter { it.ownerId == id } }
 
     if (character == null) {
         Backdrop {
@@ -91,11 +93,15 @@ fun CharacterScreen(
                 Column(Modifier.padding(horizontal = 20.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PrimaryButton(
-                            "开始对话",
+                            if (saves.isEmpty()) "开始对话" else "开始对话",
                             Modifier.weight(1f)
                         ) {
-                            val chatId = vm.startChat(character.id, character.name)
-                            onChat(chatId)
+                            if (saves.isEmpty()) {
+                                val chatId = vm.startChat(character.id, character.name, null)
+                                if (chatId.isNotBlank()) onChat(chatId)
+                            } else {
+                                picking = true
+                            }
                         }
                         Box(Modifier.width(96.dp)) {
                             GhostButton("编辑") { onEdit() }
@@ -117,10 +123,10 @@ fun CharacterScreen(
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Label("当前状态")
+                                Label("模板初始状态")
                                 Spacer(Modifier.weight(1f))
                                 Text(
-                                    "随对话变化",
+                                    "新开存档时从这里开始",
                                     style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
                                 )
                             }
@@ -129,6 +135,63 @@ fun CharacterScreen(
                         }
                     }
                     Spacer(Modifier.height(24.dp))
+
+                    if (saves.isNotEmpty()) {
+                        Label("存档 ${saves.size}")
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "你和她的进度存在这里。改模板不会动它们，除非保存时选「一起改」。",
+                            style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            saves.forEach { sv ->
+                                val n = data.chats.count { it.saveId == sv.id }
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Ink.Surface)
+                                        .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            val chatId = vm.startChat(character.id, character.name, sv.id)
+                                            if (chatId.isNotBlank()) onChat(chatId)
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(sv.title, style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            "m ${sv.state.m} · d ${sv.state.d} · de ${sv.state.de} · shame ${sv.state.shame} · $n 段对话",
+                                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (sv.state.scene.isNotBlank()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                sv.state.scene,
+                                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        "删除",
+                                        style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable { vm.deleteSave(sv.id) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(24.dp))
+                    }
                 }
             }
 
@@ -193,9 +256,11 @@ fun CharacterScreen(
                                         .background(Ink.Surface)
                                         .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
                                         .clickable {
-                                            val chatId = vm.startChat(character.id, character.name)
-                                            vm.queueInput(q)
-                                            onChat(chatId)
+                                            val chatId = vm.startChat(character.id, character.name, saves.firstOrNull()?.id)
+                                            if (chatId.isNotBlank()) {
+                                                vm.queueInput(q)
+                                                onChat(chatId)
+                                            }
                                         }
                                         .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -254,6 +319,21 @@ fun CharacterScreen(
                 }
             }
         }
+    }
+
+    if (picking) {
+        SavePickerDialog(
+            vm = vm,
+            ownerId = character.id,
+            ownerName = character.name,
+            saves = saves,
+            onPick = { sid ->
+                picking = false
+                val chatId = vm.startChat(character.id, character.name, sid)
+                if (chatId.isNotBlank()) onChat(chatId)
+            },
+            onDismiss = { picking = false }
+        )
     }
 
     if (confirmDelete) {
@@ -333,6 +413,11 @@ private fun Hero(c: Character, onBack: () -> Unit) {
                 StatChip("de", c.state.de)
                 StatChip("shame", c.state.shame)
             }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "模板初始状态",
+                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Color(0x99FFFFFF))
+            )
         }
     }
 }

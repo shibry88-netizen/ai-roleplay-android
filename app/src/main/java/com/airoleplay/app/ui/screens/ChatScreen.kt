@@ -95,8 +95,10 @@ fun ChatScreen(
 ) {
     val data by vm.data.collectAsStateWithLifecycle()
     val chat = data.chats.find { it.id == chatId }
-    val character = chat?.let { data.characters.find { c -> c.id == it.ownerId } }
-    val group = chat?.let { data.groups.find { g -> g.id == it.ownerId } }
+    // 对话里显示的人设和进度都取自存档快照，不是模板 —— 模板改了不该动这一局
+    val save = chat?.saveId?.let { sid -> data.saves.find { it.id == sid } }
+    val character = chat?.let { c -> save?.character(c.ownerId) ?: data.characters.find { it.id == c.ownerId } }
+    val group = chat?.let { c -> save?.group ?: data.groups.find { it.id == c.ownerId } }
     var input by remember(chatId) { mutableStateOf("") }
     var viewing by remember(chatId) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
@@ -136,7 +138,7 @@ fun ChatScreen(
                 character = character,
                 group = group,
                 ownerName = character?.name ?: group?.name ?: chat.ownerName,
-                stateLine = vm.stateSummary(character?.state ?: group?.state ?: com.airoleplay.app.data.CharState()),
+                stateLine = vm.stateSummary(save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState()),
                 onBack = onBack,
                 onMemory = onMemory
             )

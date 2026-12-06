@@ -68,7 +68,9 @@ fun GroupScreen(
     val group = data.groups.find { it.id == id }
     val members = group?.memberIds?.mapNotNull { mid -> data.characters.find { it.id == mid } }.orEmpty()
     val chats = data.chats.filter { it.ownerId == id }
+    val saves = data.saves.filter { it.ownerId == id }.sortedByDescending { it.updatedAt }
     var confirmDelete by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
 
     if (group == null) {
         Backdrop {
@@ -122,8 +124,12 @@ fun GroupScreen(
                     Spacer(Modifier.height(18.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PrimaryButton("进入群聊", Modifier.weight(1f)) {
-                            val chatId = vm.startChat(group.id, group.name)
-                            onChat(chatId)
+                            if (saves.isEmpty()) {
+                                val chatId = vm.startChat(group.id, group.name, null)
+                                if (chatId.isNotBlank()) onChat(chatId)
+                            } else {
+                                picking = true
+                            }
                         }
                         Box(Modifier.width(92.dp)) { GhostButton("编辑") { onEdit() } }
                     }
@@ -137,7 +143,14 @@ fun GroupScreen(
                     Spacer(Modifier.height(22.dp))
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
-                            Label("团队状态")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Label("模板初始状态")
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    "新开存档时从这里开始",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                )
+                            }
                             Spacer(Modifier.height(14.dp))
                             StateBars(group.state)
                         }
@@ -172,6 +185,21 @@ fun GroupScreen(
                 }
             }
         }
+    }
+
+    if (picking) {
+        SavePickerDialog(
+            vm = vm,
+            ownerId = group.id,
+            ownerName = group.name,
+            saves = saves,
+            onPick = { sid ->
+                picking = false
+                val chatId = vm.startChat(group.id, group.name, sid)
+                if (chatId.isNotBlank()) onChat(chatId)
+            },
+            onDismiss = { picking = false }
+        )
     }
 
     if (confirmDelete) {

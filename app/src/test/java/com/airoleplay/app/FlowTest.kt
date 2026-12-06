@@ -81,7 +81,8 @@ class FlowTest {
         server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply)))
 
         val chatId = vm.startChat("c_livia", "莉薇娅")
-        val before = vm.store.character("c_livia")!!.state
+        val saveId = vm.store.chat(chatId)!!.saveId!!
+        val before = vm.store.save(saveId)!!.state
         vm.sendMessage("今天好累，能陪我说说话吗？")
         assertTrue("生成未结束", pumpUntil { !vm.generating })
 
@@ -90,10 +91,13 @@ class FlowTest {
         val last = chat.messages.last()
         assertNotNull(last.card)
         assertTrue(last.text.contains("坐下"))
-        val after = vm.store.character("c_livia")!!.state
+        // 进度写在存档里
+        val after = vm.store.save(saveId)!!.state
         assertEquals(before.m + 6, after.m)
         assertEquals(before.d + 3, after.d)
         assertEquals("星港 · 观星台", after.scene)
+        // 模板的初始状态一个字节都不许动 —— 这是模板不再泄露存档的根
+        assertEquals(before, vm.store.character("c_livia")!!.state)
 
         val request = server.takeRequest(2, TimeUnit.SECONDS)!!
         val bodyText = request.body.readUtf8()
@@ -102,7 +106,7 @@ class FlowTest {
 
         val reloaded = AppViewModel(ApplicationProvider.getApplicationContext())
         assertEquals(3, reloaded.store.chat(chatId)?.messages?.size)
-        assertEquals(before.m + 6, reloaded.store.character("c_livia")!!.state.m)
+        assertEquals(before.m + 6, reloaded.store.save(saveId)!!.state.m)
     }
 
     @Test

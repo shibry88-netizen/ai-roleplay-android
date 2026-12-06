@@ -57,6 +57,7 @@ class CloudSync(
         val d = store.data.value
         val out = LinkedHashMap<String, Pair<String, ByteArray>>()
 
+        // 模板：只有设定，state 是初始值。游玩进度在 save 里，不在这里。
         d.characters.filterNot { it.builtIn }.forEach { c ->
             val key = "c_" + safeId(c.id)
             out["char\u0000$key"] = key to json.encodeToString(Character.serializer(), c).toByteArray()
@@ -69,6 +70,12 @@ class CloudSync(
                     out["other\u0000$ak"] = ak to f.readBytes()
                 }
             }
+        }
+        // 存档：进度 + 设定快照 + 这一局的对话与记忆。单独一个 kind，
+        // 换设备能接着玩，但不会和模板混在一起。
+        d.saves.forEach { sv ->
+            val key = "s_" + safeId(sv.id)
+            out["save\u0000$key"] = key to json.encodeToString(SaveSlot.serializer(), sv).toByteArray()
         }
         d.worlds.filter { it.custom }.forEach { w ->
             val key = "w_" + safeId(w.id)
@@ -85,6 +92,10 @@ class CloudSync(
                 c.copy(messages = c.messages.map { if (it.image != null) it.copy(image = null) else it })
             } else c
             out["chat\u0000$key"] = key to json.encodeToString(ChatSession.serializer(), clean).toByteArray()
+        }
+        d.memories.forEach { m ->
+            val key = "n_" + safeId(m.id)
+            out["memory\u0000$key"] = key to json.encodeToString(MemoryNode.serializer(), m).toByteArray()
         }
         // 设置：默认抹掉密钥，避免把 API Key 传到云端
         val cfg = store.config.value.let { if (cloud.syncSecrets) it else it.copy(key = "") }
@@ -160,6 +171,8 @@ class CloudSync(
             val worlds = mutableListOf<World>()
             val groups = mutableListOf<GroupChat>()
             val chats = mutableListOf<ChatSession>()
+            val saves = mutableListOf<SaveSlot>()
+            val memories = mutableListOf<MemoryNode>()
             var cfg: ApiConfig? = null
 
             for (o in state.objects) {
@@ -170,6 +183,8 @@ class CloudSync(
                     "world" -> runCatching { json.decodeFromString(World.serializer(), text) }.getOrNull()?.let { worlds += it; n++ }
                     "group" -> runCatching { json.decodeFromString(GroupChat.serializer(), text) }.getOrNull()?.let { groups += it; n++ }
                     "chat" -> runCatching { json.decodeFromString(ChatSession.serializer(), text) }.getOrNull()?.let { chats += it; n++ }
+                    "save" -> runCatching { json.decodeFromString(SaveSlot.serializer(), text) }.getOrNull()?.let { saves += it; n++ }
+                    "memory" -> runCatching { json.decodeFromString(MemoryNode.serializer(), text) }.getOrNull()?.let { memories += it; n++ }
                     "settings" -> runCatching { json.decodeFromString(ApiConfig.serializer(), text) }.getOrNull()?.let { cfg = it }
                     "other" -> if (o.key.startsWith("a_")) {
                         ImageStore.saveAvatar(context, o.key.removePrefix("a_"), bytes)?.let { p -> avatars[o.key.removePrefix("a_")] = p }
@@ -196,6 +211,13 @@ class CloudSync(
                     val old = nd.chats.find { it.id == c.id }
                     nd = if (old == null) nd.copy(chats = nd.chats + c)
                     else nd.copy(chats = nd.chats.map { if (it.id == c.id) mergeChat(it, c) else it })
+                }
+                // 存档与记忆只补本地没有的：本机正在玩的那一局不能被云端旧版本覆盖
+                saves.forEach { sv ->
+                    if (nd.saves.none { it.id == sv.id }) nd = nd.copy(saves = nd.saves + sv)
+                }
+                memories.forEach { m ->
+                    if (nd.memories.none { it.id == m.id }) nd = nd.copy(memories = nd.memories + m)
                 }
                 nd
             }

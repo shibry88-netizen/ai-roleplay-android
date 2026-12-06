@@ -177,7 +177,9 @@ fun HistoryScreen(
                             .clip(RoundedCornerShape(16.dp))
                             .background(Ink.Gold)
                             .clickable {
-                                vm.newChatFor(ownerId, ownerName)
+                                // 沿用最近一份存档，另起一段对话；进度接着上一段
+                                val sid = chats.firstOrNull()?.saveId
+                                vm.newChatFor(ownerId, ownerName, sid)
                                 vm.activeChatId?.let { onOpenChat(it) }
                             },
                         contentAlignment = Alignment.Center

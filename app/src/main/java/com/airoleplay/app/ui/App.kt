@@ -52,6 +52,8 @@ import com.airoleplay.app.ui.screens.TemplatesScreen
 import com.airoleplay.app.ui.screens.ThemeScreen
 import com.airoleplay.app.ui.screens.WorldEditScreen
 import com.airoleplay.app.ui.screens.WorldsScreen
+import com.airoleplay.app.ui.screens.AnnounceDialog
+import com.airoleplay.app.ui.screens.UpdateDialog
 import com.airoleplay.app.ui.theme.Ink
 
 sealed interface Route {
@@ -83,6 +85,16 @@ fun JingApp(vm: AppViewModel = viewModel()) {
             snackbar.showSnackbar(it)
             vm.clearBanner()
         }
+    }
+
+    // 公告先弹（它是「必须知道的事」），关掉之后再弹更新提示。
+    // 两者同时出现会互相抢注意力。
+    val announce = vm.announcements
+    val update = vm.update
+    if (announce.isNotEmpty()) {
+        AnnounceDialog(announce) { vm.dismissAnnouncements() }
+    } else if (update != null) {
+        UpdateDialog(vm, update)
     }
 
     fun push(route: Route) { stack = stack + route }

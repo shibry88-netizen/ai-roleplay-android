@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.airoleplay.app.AppViewModel
+import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ChatSession
 import com.airoleplay.app.data.GroupChat
@@ -194,7 +195,9 @@ fun HomeScreen(
 
             if (tab == "characters") {
                 items(data.characters, key = { it.id }) { c ->
-                    CharacterRow(c, onClick = { onOpenCharacter(c.id) })
+                    // 卡片上的数字是「玩到哪了」，取最近一份存档；没玩过就显示模板初始状态
+                    val latest = data.saves.filter { it.ownerId == c.id }.maxByOrNull { it.updatedAt }
+                    CharacterRow(c, latest?.state, onClick = { onOpenCharacter(c.id) })
                     Spacer(Modifier.height(10.dp))
                 }
                 item {
@@ -338,7 +341,7 @@ private fun ContinueCard(vm: AppViewModel, chat: ChatSession, onClick: () -> Uni
 }
 
 @Composable
-private fun CharacterRow(c: Character, onClick: () -> Unit) {
+private fun CharacterRow(c: Character, played: CharState?, onClick: () -> Unit) {
     GlassCard(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Portrait(c.emoji, c.avatar, c.accent, Modifier.size(58.dp), corner = 16)
@@ -363,11 +366,19 @@ private fun CharacterRow(c: Character, onClick: () -> Unit) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    MiniStat("m", c.state.m, Ink.Gold)
+                    val st = played ?: c.state
+                    MiniStat("m", st.m, Ink.Gold)
                     Spacer(Modifier.width(10.dp))
-                    MiniStat("d", c.state.d, Color(0xFFB08B6A))
+                    MiniStat("d", st.d, Color(0xFFB08B6A))
                     Spacer(Modifier.width(10.dp))
-                    MiniStat("de", c.state.de, Color(0xFF9A7E9E))
+                    MiniStat("de", st.de, Color(0xFF9A7E9E))
+                    if (played == null) {
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "未开始",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                        )
+                    }
                 }
             }
             Spacer(Modifier.width(8.dp))

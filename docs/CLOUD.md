@@ -98,6 +98,22 @@ App 轮询用的 `ticket`、邮件正文里的 6 位 `code`，库里只存后两
 | GET | `/api/v1/templates/{id}/cover` | 封面 |
 | POST | `/api/v1/admin/templates` | 管理员，multipart：`meta` / `payload` / `cover` |
 | DELETE | `/api/v1/admin/templates/{id}` | 下架（软删） |
+| GET | `/api/v1/app/update?current=3.5.0` | 查有没有新版本（服务端代查 GitHub，缓存 10 分钟） |
+| GET | `/api/v1/app/download` | 服务端代理下载安装包（镜像全挂时兜底） |
+| GET | `/api/v1/announce` | 读云公告（匿名可读） |
+| POST | `/api/v1/admin/announce` | 管理员发公告 |
+| DELETE | `/api/v1/admin/announce/{id}` | 管理员撤公告 |
+
+### 存储 kind 的分界
+
+模板侧与存档侧用不同 kind，客户端按 kind 分开传，服务端白名单放行：
+
+| kind | 属于 | 内容 |
+|---|---|---|
+| `char` / `world` / `template` | 模板 | 只有设定，可以发布、可以公开 |
+| `save` | 存档 | 进度 + 设定快照 |
+| `chat` / `memory` | 存档 | 某一局的对话与记忆 |
+| `settings` / `other` | 通用 | 配置、头像文件 |
 
 下架后 `status` 置 0：列表、详情、封面三个入口同时失效，已取用到本机的角色不受影响。
 客户端入口是模板页长按卡片（仅 `role=admin` 的账号有），先弹确认再发请求。

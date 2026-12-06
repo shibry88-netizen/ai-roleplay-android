@@ -196,11 +196,16 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
             prefs.edit().putBoolean("sync_secrets", v).apply()
         }
 
-    /** 上次同步的对象哈希表，用来推断哪些被删了。 */
+    /**
+     * 上次同步的对象哈希表，用来推断哪些被删了。
+     *
+     * 必须按账号分开存：同一台手机换账号登录时，如果沿用上一个人的索引，
+     * 新账号云端里「本机没有」的对象会被当成删除项批量清掉。
+     */
     var syncIndex: String
-        get() = prefs.getString("sync_index", "").orEmpty()
+        get() = prefs.getString("sync_index_" + (me?.id ?: 0L), "").orEmpty()
         set(v) {
-            prefs.edit().putString("sync_index", v).apply()
+            prefs.edit().putString("sync_index_" + (me?.id ?: 0L), v).apply()
         }
 
     var lastSync: Long by mutableStateOf(prefs.getLong("last_sync", 0L))

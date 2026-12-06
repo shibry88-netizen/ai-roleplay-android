@@ -44,14 +44,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+class AppViewModel @JvmOverloads constructor(
+    app: Application,
+    // 测试里换成指向 MockWebServer 的实例；线上走默认地址
+    val cloud: CloudClient = CloudClient(app)
+) : AndroidViewModel(app) {
 
     val store = Store(app)
     val data: StateFlow<AppData> = store.data
 
     // ---------- 云端 ----------
-
-    val cloud = CloudClient(app)
     private val cloudSync = CloudSync(store, cloud, app)
 
     var syncing by mutableStateOf(false)

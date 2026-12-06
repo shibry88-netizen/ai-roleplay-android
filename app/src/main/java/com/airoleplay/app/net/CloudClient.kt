@@ -415,6 +415,13 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
         json.decodeFromString(TemplateItem.serializer(), exec(build("GET", "/api/v1/templates/$id", auth = false)))
     }
 
+    /** 取用计数。纯统计，失败不影响本地导入。 */
+    suspend fun takeTemplate(id: Long): Result<Unit> = io {
+        val body = "{}".toRequestBody("application/json".toMediaType())
+        exec(build("POST", "/api/v1/templates/$id/take", body, auth = false))
+        Unit
+    }
+
     suspend fun uploadTemplate(title: String, summary: String, tag: String, payload: String, cover: ByteArray?): Result<Long> = io {
         val meta = buildString {
             append("{\"title\":").append(json.encodeToString(String.serializer(), title))

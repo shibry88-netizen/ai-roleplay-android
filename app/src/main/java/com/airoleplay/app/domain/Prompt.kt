@@ -74,8 +74,19 @@ object Prompt {
         looks: Map<String, String> = emptyMap(),
         supplement: String = "",
         supplements: Map<String, String> = emptyMap(),
-        player: PlayerProfile = PlayerProfile()
+        player: PlayerProfile = PlayerProfile(),
+        /** 用户上传的前置文档，拼在所有内容最前面。 */
+        preDoc: String = "",
+        /** 折叠后的剧情主线，比单条记忆更早、更完整。 */
+        summary: String = ""
     ): String = buildString {
+        // 前置文档放最前：用户上传它是为了压过一切默认行为，排在后面就失去意义了。
+        if (preDoc.isNotBlank()) {
+            appendLine("【前置文档】")
+            appendLine(preDoc.trim())
+            appendLine()
+        }
+
         appendLine("你正在参与一场沉浸式中文角色扮演。不得跳出角色，不得提及自己是 AI、模型或程序，不得解释设定。")
         if (isGroup) {
             appendLine("你同时扮演：${memberNames.joinToString("、")}。每位角色有自己的性格、口吻与立场，彼此可以互动、分歧或沉默。")
@@ -132,9 +143,17 @@ object Prompt {
             }
         }
 
+        // 摘要在前、记忆在后：先给主线，再给碎片，模型才不会把碎片当全部。
+        if (summary.isNotBlank()) {
+            appendLine("【剧情摘要】（你们之前发生过的事，已经成立，不要说没发生过）")
+            appendLine(summary.trim())
+            appendLine()
+        }
+
         if (memories.isNotEmpty()) {
-            appendLine("【记忆】（你们之间已经发生过的事，不要重复询问）")
-            memories.takeLast(8).forEach { appendLine("- ${it.text}") }
+            appendLine("【记忆】（较近发生的事，不要重复询问）")
+            // 调用方已经挑过一轮，这里的上限只是防止异常数据把 prompt 撑爆
+            memories.takeLast(20).forEach { appendLine("- ${it.text}") }
             appendLine()
         }
 
@@ -152,7 +171,8 @@ object Prompt {
 
         appendLine("【表演要求】")
         appendLine("1. 用动作、停顿、视线和环境细节代替直白抒情；对白用「」包裹，动作描写用 *斜体* 包裹。")
-        appendLine("2. 圆括号（）里的内容一律是旁白：写场景、动作或心理，不是她说出口的话，不要再用「」包起来；玩家发的（）同样按旁白理解。")
+        appendLine("2. 圆括号（）里是旁白：镜头外的叙述、动作或心理，不是她说出口的话，不要用「」包起来。")
+        appendLine("   旁白不是她获取信息的渠道：她只知道自己在场时看得见、听得见的部分。旁白里写明她没发现、没听见，或是你背着她做的事（例如「趁她没发现，我订了两张票」），她一律不知道，之后也不得提起、暗示或据此改变态度。")
         appendLine("3. 回复 2-5 句，不要长篇独白，不要替玩家行动或决定。")
         appendLine("4. m 低时冷淡、句子变短；d 高时会主动靠近、追问；de 高时允许更近的身体距离；shame 高时口是心非、被戳穿会恼。")
         appendLine("5. 玩家的言行必须先被「感受」，再被回应；被冒犯时不要立刻原谅。")
@@ -177,6 +197,62 @@ object Prompt {
         appendLine("四项均为**本轮增量**，整数，范围 -8 到 8，没有变化写 0。")
         appendLine("状态块之后换行，再输出角色台词。")
     }
+
+    /**
+     * 给玩家消息里的旁白打标。
+     *
+     * 光在 system 里写一条规则不够：模型拿到的是「一整段 user 发言」，它天然会
+     * 把里面每个字都当成玩家告诉它的信息。所以在输入端就分开——
+     *
+     *  - 含「偷偷 / 趁 / 没发现」这类词的，标成「她无从得知」，硬性切断知情；
+     *  - 其余旁白标成「非对白」，只说「这不是说出口的话」，是否可见交给
+     *    「她在场能不能感知」来判断（推门进来她看得见，躲在门外打电话她听不见）。
+     *
+     * 只处理用户消息。角色自己写的旁白是她视角内的叙述，不能动。
+     */
+    fun annotateUser(text: String): String {
+        if (!text.contains('（') && !text.contains('(')) return text
+        return asideRe.replace(text) { m ->
+            val body = m.groupValues[2].trim()
+            when {
+                body.isEmpty() -> m.value
+                hiddenWords.any { body.contains(it) } -> "（旁白·她无从得知：$body）"
+                else -> "（旁白·非对白：$body）"
+            }
+        }
+    }
+
+    /**
+     * 记忆入库前用这个版本：把「她无从得知」的旁白整段剥掉。
+     *
+     * 这是「旁白泄露」的另一条暗道——就算当轮 prompt 标好了，只要记忆里写着
+     * 「你说：趁她没发现，我订了两张票」，下一轮她就会从【记忆】里读到这条事实。
+     * 记忆是「已经发生、她知道」的东西，所以入库前必须过滤。
+     *
+     * 其余旁白保留原文：那多半是她看得见的动作（推门、坐下），记下来是对的。
+     */
+    fun perceivedUserText(text: String): String {
+        if (!text.contains('（') && !text.contains('(')) return text
+        val kept = asideRe.replace(text) { m ->
+            val body = m.groupValues[2].trim()
+            if (body.isEmpty()) "" else if (hiddenWords.any { body.contains(it) }) "" else m.value
+        }
+        return kept.replace(Regex("[ \\t]{2,}"), " ")
+            .replace(Regex("\\n{3,}"), "\n")
+            .trim()
+    }
+
+    // 上限放到 2000 字：旁白写长了却没匹配上，就等于整段泄露给角色
+    private val asideRe = Regex("([（(])([^（）()]{1,2000})([）)])")
+
+    /**
+     * 这些词说明玩家在写「她不知道的事」。命中就把旁白标成不可知，
+     * 而不是只标「非对白」——后者对「订票」这种暗中行为约束不够。
+     */
+    private val hiddenWords = listOf(
+        "偷偷", "悄悄", "趁", "背着", "没发现", "没注意", "没看见", "没听见",
+        "不知道", "心里", "暗想", "默念", "暗自", "不动声色", "假装", "忍住", "克制"
+    )
 
     /** 从模型输出里剥离状态块，返回 [纯文本, 增量]。任何解析异常都不应中断这一轮对话。 */
     fun splitState(raw: String): Pair<String, StateDelta?> {

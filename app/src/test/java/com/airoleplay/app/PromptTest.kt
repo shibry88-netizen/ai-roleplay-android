@@ -171,7 +171,7 @@ class PromptTest {
             memories = emptyList(), isGroup = false
         )
 
-        assertTrue(text.contains("圆括号（）里的内容一律是旁白"))
+        assertTrue(text.contains("圆括号（）里是旁白"))
         // 这条规则挤在第 1 条之后，后面的编号必须整体顺延，不能出现两个「4.」
         assertTrue(text.contains("2. 圆括号"))
         assertTrue(text.contains("3. 回复 2-5 句"))

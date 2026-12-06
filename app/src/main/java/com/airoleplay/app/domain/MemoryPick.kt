@@ -1,0 +1,81 @@
+package com.airoleplay.app.domain
+
+import com.airoleplay.app.data.MemoryNode
+
+/**
+ * 记忆召回。
+ *
+ * 以前是 `takeLast(8)`：聊得越久，越早的事越容易被挤出窗口，表现就是「失忆」。
+ * 这里换成「最近必带 + 相关度补位」——近的保证连贯，远的靠关键词把它捞回来。
+ *
+ * 相关度用中文二元组（bigram）重叠算。手上没有分词器和向量模型，
+ * 二元组对「电影票」「医院」「生日」这类实体词已经够用，且完全可测、零成本。
+ * SillyTavern 的世界书也是同一套路：关键词命中才注入，只是它由用户手写关键词。
+ */
+object MemoryPick {
+
+    /** 一次注入的记忆条数上限。再多只是稀释注意力。 */
+    const val MAX = 12
+
+    /** 最近这么多条无条件带上：它们是「刚刚发生的事」，权重最高。 */
+    const val RECENT = 6
+
+    /** 至少要命中这么多个二元组才算相关，避免一个「我们」就召回一堆无关记忆。 */
+    private const val MIN_HITS = 2
+
+    /** 高频虚词组成的二元组，命中它们没有信息量。 */
+    private val STOP = setOf(
+        "我们", "你们", "他们", "她们", "什么", "这个", "那个", "不是", "就是", "还是",
+        "可以", "已经", "因为", "所以", "但是", "然后", "现在", "时候", "一个", "自己",
+        "没有", "知道", "觉得", "这样", "那样", "怎么", "如果", "只是", "真的", "好像",
+        "一样", "过来", "起来", "出来", "一下", "有点", "还有", "这里", "那里"
+    )
+
+    /**
+     * 挑出本轮要注入的记忆，按时间升序返回。
+     *
+     * @param all 这一局的全部记忆（顺序不限）
+     * @param query 本轮玩家说的话，用来算相关度
+     */
+    fun pick(all: List<MemoryNode>, query: String, max: Int = MAX, recent: Int = RECENT): List<MemoryNode> {
+        if (all.isEmpty()) return emptyList()
+        val sorted = all.sortedBy { it.ts }
+        if (sorted.size <= max) return sorted
+
+        val keepRecent = sorted.takeLast(recent.coerceIn(0, max))
+        val keepIds = keepRecent.map { it.id }.toHashSet()
+        val room = max - keepRecent.size
+        if (room <= 0) return keepRecent.sortedBy { it.ts }
+
+        val q = bigrams(query)
+        if (q.isEmpty()) return keepRecent.sortedBy { it.ts }
+
+        val extra = sorted
+            .filterNot { it.id in keepIds }
+            .map { it to hits(it.text, q) }
+            .filter { it.second >= MIN_HITS }
+            .sortedWith(compareByDescending<Pair<MemoryNode, Int>> { it.second }.thenByDescending { it.first.ts })
+            .take(room)
+            .map { it.first }
+
+        return (keepRecent + extra).sortedBy { it.ts }
+    }
+
+    /** 命中的二元组个数。 */
+    fun hits(text: String, queryBigrams: Set<String>): Int {
+        if (queryBigrams.isEmpty()) return 0
+        return bigrams(text).count { it in queryBigrams }
+    }
+
+    /** 中文/字母数字的二元组集合。标点与空白先剔掉，否则「，」会把两句话粘成一个假词。 */
+    fun bigrams(s: String): Set<String> {
+        val clean = s.filter { it.isLetterOrDigit() }
+        if (clean.length < 2) return emptySet()
+        val out = HashSet<String>(clean.length)
+        for (i in 0..clean.length - 2) {
+            val g = clean.substring(i, i + 2)
+            if (g !in STOP) out += g
+        }
+        return out
+    }
+}

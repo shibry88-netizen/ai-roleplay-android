@@ -63,12 +63,12 @@ jobs:
           echo "APK: $APK"
           "$SIGNER" verify --print-certs "$APK"
           mkdir -p dist
-          cp "$APK" "dist/jing-3.8.0-${{ github.run_number }}.apk"
+          cp "$APK" "dist/jing-3.9.0-${{ github.run_number }}.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: jing-3.8.0-${{ github.run_number }}
+          name: jing-3.9.0-${{ github.run_number }}
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -77,14 +77,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v3.8.0-build${{ github.run_number }}"
-          NOTES="境 3.8.0：更新链路改走自建主站。查更新由服务端读主站的版本清单，安装包从 dl.lucifer.yoga 下载，不再依赖 GitHub 与第三方镜像；下载后先比对 SHA-256，装前仍校验签名。主站每 3 分钟自动跟进 GitHub release，GitHub 直连与镜像保留为兜底通道。"
+          TAG="v3.9.0-build${{ github.run_number }}"
+          NOTES="境 3.9.0：修复旁白泄露——你写在（）里、她没看见没听见的事，她不再知道了（包括从记忆里得知）；记忆改为「最近必带 + 关键词召回」，并新增剧情摘要，聊得再久也不丢主线；设置页新增前置文档（排在所有 prompt 最前，可删可换）与摘要模型配置。"
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0
           for i in 1 2 3 4 5 6; do
             if gh release create "$TAG" dist/*.apk \
-              --title "境 3.8.0 原生版 (build ${{ github.run_number }})" \
+              --title "境 3.9.0 原生版 (build ${{ github.run_number }})" \
               --notes "$NOTES" --latest; then
               ok=1; break
             fi

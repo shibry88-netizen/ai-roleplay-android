@@ -26,11 +26,14 @@ import com.airoleplay.app.data.RawModel
 import com.airoleplay.app.data.SaveSlot
 import com.airoleplay.app.data.StateCard
 import com.airoleplay.app.data.Store
+import com.airoleplay.app.data.SummaryConfig
 import com.airoleplay.app.data.World
 import com.airoleplay.app.data.newId
 import com.airoleplay.app.domain.ImagePrompt
+import com.airoleplay.app.domain.MemoryPick
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.StateText
+import com.airoleplay.app.domain.Summary
 import com.airoleplay.app.domain.TextRepair
 import com.airoleplay.app.data.CloudSync
 import com.airoleplay.app.net.CloudClient
@@ -46,6 +49,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -428,6 +432,9 @@ class AppViewModel @JvmOverloads constructor(
             }
             .filter { it.second.isNotBlank() }
             .toMap()
+        val memoriesAll = store.data.value.memories.filter {
+            if (save != null) it.saveId == save.id else it.ownerId == chat.ownerId
+        }
         val system = Prompt.build(
             name = character?.name ?: group?.name ?: "角色",
             desc = character?.desc ?: group?.desc.orEmpty(),
@@ -437,22 +444,25 @@ class AppViewModel @JvmOverloads constructor(
             example = character?.example.orEmpty(),
             state = state,
             worlds = worldsOf(character, group, save),
-            memories = store.data.value.memories.filter {
-                if (save != null) it.saveId == save.id else it.ownerId == chat.ownerId
-            },
+            // 近的必带、远的按关键词捞：只 takeLast 会让聊得久的人「失忆」
+            memories = MemoryPick.pick(memoriesAll, text),
             isGroup = ownerIsGroup,
             memberNames = memberNames,
             appearance = character?.appearance.orEmpty(),
             looks = memberLooks,
             supplement = character?.supplement.orEmpty(),
             supplements = memberSupplements,
-            player = store.profile.value
+            player = store.profile.value,
+            preDoc = store.preDocText(),
+            summary = save?.summary.orEmpty()
         )
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
         val history = buildHistory(historyMessages)
         val cfgNow = store.config.value
-        var promptUser = text
+        // 玩家消息里的（）是旁白，不是对角色说的话。必须在输入端打标：
+        // 只靠 system 里的一条规则，模型仍会把旁白当成「玩家告诉她的信息」。
+        var promptUser = Prompt.annotateUser(text)
         if (group != null) {
             val mentioned = group.memberIds
                 .mapNotNull { id -> save?.character(id) ?: store.character(id) }
@@ -637,13 +647,20 @@ class AppViewModel @JvmOverloads constructor(
     }
 
     private fun maybeRemember(chat: ChatSession, userText: String, reply: String, state: CharState) {
-        val rounds = store.config.value.memoryRounds.coerceIn(2, 20)
-        val aiCount = chat.messages.count { it.role == "ai" }
-        if (aiCount % rounds != 0) return
+        val every = store.config.value.memoryRounds.coerceIn(2, 20)
+        // 按「玩家说了几句」计数，不按 ai 消息数：群聊一条回复会拆成多条气泡，
+        // 用 ai 计数会让记忆间隔忽长忽短。
+        val rounds = chat.messages.count { it.role == "user" }
+        if (rounds <= 0 || rounds % every != 0) return
+
+        // 旁白里的暗中举动不能进记忆：一旦写进【记忆】，它就成了「你知道的事」，
+        // 下一轮再怎么在 prompt 里标「她无从得知」都压不住。
+        val perceived = Prompt.perceivedUserText(userText)
+        val said = perceived.take(48).ifBlank { "（你没有开口）" }
         val summary = buildString {
-            append("第 ${aiCount} 次交谈：")
-            append("你说「${userText.take(36)}」；")
-            append("她回应「${reply.replace("\n", " ").take(40)}」。")
+            append("第 $rounds 轮：")
+            append("你说「$said」；")
+            append("她回应「${reply.replace("\n", " ").take(56)}」。")
             append("（[m]${state.m} [d]${state.d} [de]${state.de} [shame]${state.shame}）")
         }
         store.addMemory(
@@ -652,6 +669,79 @@ class AppViewModel @JvmOverloads constructor(
                 text = summary, ts = System.currentTimeMillis()
             )
         )
+        maybeSummarize(chat.saveId)
+    }
+
+    // ---------------- 记忆摘要 ----------------
+
+    /** 同一份存档同时只跑一个摘要任务，避免连续几轮重复烧 token。 */
+    private val summaryJobs = mutableMapOf<String, Job>()
+
+    fun summaryConfig(): SummaryConfig = store.summaryConfig.value
+
+    fun saveSummaryConfig(cfg: SummaryConfig) = store.saveSummaryConfig(cfg)
+
+    /**
+     * 攒够 [SummaryConfig.everyMemories] 条新记忆就压一次。
+     *
+     * 放在独立协程里跑：摘要可能要十几秒，绝不能卡住这一轮回复。
+     * 失败静默——summarizedCount 不推进，下一轮会重试，用户无感。
+     */
+    private fun maybeSummarize(saveId: String?) {
+        if (saveId == null) return
+        val cfg = store.summaryConfig.value
+        if (!cfg.enabled) return
+        if (summaryJobs[saveId]?.isActive == true) return
+        val save = store.save(saveId) ?: return
+        val all = store.data.value.memories.filter { it.saveId == saveId }.sortedBy { it.ts }
+        if (!Summary.needsSummary(all.size, save.summarizedCount, cfg.everyMemories)) return
+        val from = save.summarizedCount.coerceIn(0, all.size)
+        val pending = all.drop(from)
+        if (pending.isEmpty()) return
+
+        summaryJobs[saveId] = viewModelScope.launch {
+            runCatching { summarize(saveId, from, pending, cfg) }
+            summaryJobs.remove(saveId)
+        }
+    }
+
+    private suspend fun summarize(saveId: String, from: Int, pending: List<MemoryNode>, cfg: SummaryConfig) {
+        val chat = store.config.value
+        // 复用对话 API 时只换模型名与采样参数：温度压低，摘要要稳不要花
+        val api = if (cfg.reuseChatApi || cfg.base.isBlank() || cfg.key.isBlank()) {
+            chat.copy(
+                model = cfg.modelOr(chat.model),
+                temperature = 0.3f,
+                maxTokens = (cfg.maxChars * 2).coerceIn(300, 2000),
+                reasoningEffort = "auto"
+            )
+        } else {
+            ApiConfig(
+                base = cfg.base,
+                key = cfg.key,
+                model = cfg.modelOr(chat.model),
+                format = chat.format,
+                temperature = 0.3f,
+                maxTokens = (cfg.maxChars * 2).coerceIn(300, 2000),
+                reasoningEffort = "auto"
+            )
+        }
+        if (api.base.isBlank() || api.key.isBlank() || api.model.isBlank()) return
+
+        val old = store.save(saveId)?.summary.orEmpty()
+        val sb = StringBuilder()
+        // 没有超时的话，一次卡住的请求会永久占住「同一存档只跑一个」的名额
+        withTimeoutOrNull(SUMMARY_TIMEOUT) {
+            llm.stream(api, Summary.system(cfg.maxChars), emptyList(), Summary.user(old, pending))
+                .collect { sb.append(it) }
+        }
+        val text = Summary.clean(sb.toString(), cfg.maxChars)
+        if (text.isBlank()) return
+        // 压缩期间用户可能点了「清空记忆」：这条摘要已经过期，写回去等于清空失败
+        val alive = store.data.value.memories.count { m -> pending.any { it.id == m.id } }
+        if (alive == 0) return
+        // 记「压到第几条」，不能用当前总数：压缩期间可能又新增了记忆，那部分还没压
+        store.updateSaveSummary(saveId, text, from + pending.size)
     }
 
     private fun splitGroup(text: String, group: GroupChat, save: SaveSlot? = null): List<Pair<Character?, String>> {
@@ -701,7 +791,9 @@ class AppViewModel @JvmOverloads constructor(
             // 旧版本存下来的乱码要在这里洗一遍，否则模型会照着乱码往下写
             val body = TextRepair.fixLines(m.text).trim()
             if (body.isEmpty() || m.failed) null
-            else if (m.role == "user") "user" to body else "assistant" to body
+            // 历史里的旁白同样要打标：前面那轮她「不该知道」的事，不能到下一轮又想起来
+            else if (m.role == "user") "user" to Prompt.annotateUser(body)
+            else "assistant" to body
         }
     }
 
@@ -972,6 +1064,11 @@ class AppViewModel @JvmOverloads constructor(
         store.data.value.chats
             .filter { if (saveId != null) it.saveId == saveId else it.ownerId == ownerId }
             .sortedByDescending { it.updatedAt }
+
+    private companion object {
+        /** 摘要单次最多等这么久。超时就放弃，下一轮会再试。 */
+        const val SUMMARY_TIMEOUT = 90_000L
+    }
 }
 
 /**

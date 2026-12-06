@@ -79,7 +79,8 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
             ) {
                 item {
                     Text(
-                        "记忆不是聊天记录。每隔几轮，系统会把「你说了什么、她怎么回应、数值怎么变」压缩成一条摘要，注入之后的 prompt——她会记得，而你不必重复解释。",
+                        "记忆不是聊天记录。每隔几轮，系统会把「你说了什么、她怎么回应」压成一条摘要；" +
+                            "攒够几条再折叠成一段主线，整段注入之后的 prompt——所以聊得再久，早期的事她也不会忘。",
                         style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint, lineHeight = 19.sp)
                     )
                     Spacer(Modifier.height(20.dp))

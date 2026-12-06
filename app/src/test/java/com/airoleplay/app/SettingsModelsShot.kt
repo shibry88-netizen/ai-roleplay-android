@@ -86,8 +86,10 @@ class SettingsModelsShot {
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/13-settings-models-end.png")
 
-        // 选中即收起
+        // 选中即收起。收起后「展开全部」可能被滚出视口，先滚回去再断言。
         rule.onNodeWithText("vendor-provider/model-preview-76").performClick()
+        rule.waitForIdle()
+        rule.onNode(hasScrollAction()).performScrollToNode(hasText("展开全部"))
         rule.waitForIdle()
         rule.onNodeWithText("展开全部").assertExists()
     }

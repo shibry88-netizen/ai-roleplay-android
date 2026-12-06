@@ -123,6 +123,15 @@ data class SaveSlot(
     val characters: List<Character> = emptyList(),
     /** 群聊存档才有。 */
     val group: GroupChat? = null,
+    /**
+     * 剧情摘要：多条记忆递归压缩成的一段主线。
+     *
+     * 记忆条目是「每 N 轮一条」的碎片，聊到几十轮以后，早期碎片会被挤出召回窗口。
+     * 摘要不参与淘汰，永远整段注入，所以「她答应过什么」「你们去过哪」这类主线不会丢。
+     */
+    val summary: String = "",
+    /** 已经并进 [summary] 的记忆条数。只压新增的那部分，避免重复烧 token。 */
+    val summarizedCount: Int = 0,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
@@ -245,6 +254,29 @@ data class ImageConfig(
     /** 每次出图固定拼在提示词后面的话，例如「同一张脸，同一套衣服」 */
     val suffix: String = ""
 )
+
+/**
+ * 记忆摘要配置。
+ *
+ * 摘要和对话是两件事，模型也常常该分开：对话要发散、要入戏，摘要要克制、要准确。
+ * 默认复用对话模型（零配置就能用），想省钱可以单独指一个小模型。
+ */
+@Serializable
+data class SummaryConfig(
+    val enabled: Boolean = true,
+    /** 复用对话模型的地址与密钥，只填模型名也可以 */
+    val reuseChatApi: Boolean = true,
+    val base: String = "",
+    val key: String = "",
+    val model: String = "",
+    /** 每积累这么多条新记忆压一次；0 表示关闭 */
+    val everyMemories: Int = 4,
+    /** 摘要长度上限（字） */
+    val maxChars: Int = 600
+) {
+    /** 真正发请求前要用的模型名：留空就用对话模型。 */
+    fun modelOr(chatModel: String): String = model.ifBlank { chatModel }
+}
 
 /**
  * 一个模型的可选信息。

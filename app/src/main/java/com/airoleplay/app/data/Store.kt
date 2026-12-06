@@ -36,6 +36,9 @@ class Store(context: Context) {
     private val _imageConfig = MutableStateFlow(loadImageConfig())
     val imageConfig: StateFlow<ImageConfig> = _imageConfig.asStateFlow()
 
+    private val _summaryConfig = MutableStateFlow(loadSummaryConfig())
+    val summaryConfig: StateFlow<SummaryConfig> = _summaryConfig.asStateFlow()
+
     private val _profile = MutableStateFlow(loadProfile())
     val profile: StateFlow<PlayerProfile> = _profile.asStateFlow()
 
@@ -117,6 +120,65 @@ class Store(context: Context) {
     fun saveImageConfig(cfg: ImageConfig) {
         _imageConfig.value = cfg
         configPrefs.edit().putString("image_config", json.encodeToString(ImageConfig.serializer(), cfg)).apply()
+    }
+
+    private fun loadSummaryConfig(): SummaryConfig {
+        val raw = configPrefs.getString("summary_config", null) ?: return SummaryConfig()
+        return try {
+            json.decodeFromString<SummaryConfig>(raw)
+        } catch (t: Throwable) {
+            SummaryConfig()
+        }
+    }
+
+    fun saveSummaryConfig(cfg: SummaryConfig) {
+        _summaryConfig.value = cfg
+        configPrefs.edit().putString("summary_config", json.encodeToString(SummaryConfig.serializer(), cfg)).apply()
+    }
+
+    // ---------- 前置文档 ----------
+    // 存成独立文件而不是塞进 JSON：用户可能传几万字，混进 AppData 会让每次
+    // 改角色都重写一遍这个大字符串，也会被云同步当成角色数据推上去。
+
+    private val preDocFile = File(appContext.filesDir, "preprompt.txt")
+    private var preDocCache: String? = null
+
+    private val _preDocName = MutableStateFlow(configPrefs.getString("predoc_name", "").orEmpty())
+    val preDocName: StateFlow<String> = _preDocName.asStateFlow()
+
+    /** 前置文档正文。没传过就是空串。 */
+    fun preDocText(): String {
+        preDocCache?.let { return it }
+        val t = runCatching {
+            if (preDocFile.exists()) preDocFile.readText().take(PRE_DOC_MAX) else ""
+        }.getOrDefault("")
+        preDocCache = t
+        return t
+    }
+
+    /** 保存前置文档，超长截断；返回实际写入的字符数。 */
+    fun savePreDoc(name: String, text: String): Int {
+        val body = text.trim().take(PRE_DOC_MAX)
+        runCatching {
+            preDocFile.parentFile?.mkdirs()
+            preDocFile.writeText(body)
+        }
+        preDocCache = body
+        _preDocName.value = name.take(120)
+        configPrefs.edit().putString("predoc_name", _preDocName.value).apply()
+        return body.length
+    }
+
+    fun deletePreDoc() {
+        runCatching { if (preDocFile.exists()) preDocFile.delete() }
+        preDocCache = ""
+        _preDocName.value = ""
+        configPrefs.edit().remove("predoc_name").apply()
+    }
+
+    companion object {
+        /** 前置文档上限（字符）。三万汉字已远超任何模型的 system 预算，再多只会挤掉对话。 */
+        const val PRE_DOC_MAX = 30000
     }
 
     /**
@@ -257,11 +319,25 @@ class Store(context: Context) {
 
     fun deleteMemory(id: String) = update { d -> d.copy(memories = d.memories.filterNot { it.id == id }) }
 
-    fun clearMemories(ownerId: String) = update { d -> d.copy(memories = d.memories.filterNot { it.ownerId == ownerId }) }
+    fun clearMemories(ownerId: String) = update { d ->
+        d.copy(
+            memories = d.memories.filterNot { it.ownerId == ownerId },
+            // 摘要也是记忆。只清条目不清摘要，用户点完「清空」她还会记得，
+            // 而且 summarizedCount 不归零会让下一轮少压几条。
+            saves = d.saves.map {
+                if (it.ownerId == ownerId && it.summary.isNotEmpty()) it.copy(summary = "", summarizedCount = 0) else it
+            }
+        )
+    }
 
     /** 按存档清记忆。记忆属于某一局，不是属于模板。 */
     fun clearSaveMemories(saveId: String) = update { d ->
-        d.copy(memories = d.memories.filterNot { it.saveId == saveId })
+        d.copy(
+            memories = d.memories.filterNot { it.saveId == saveId },
+            saves = d.saves.map {
+                if (it.id == saveId && it.summary.isNotEmpty()) it.copy(summary = "", summarizedCount = 0) else it
+            }
+        )
     }
 
     /**
@@ -272,5 +348,12 @@ class Store(context: Context) {
      */
     fun updateSaveState(saveId: String, state: CharState) = update { d ->
         d.copy(saves = d.saves.map { if (it.id == saveId) it.copy(state = state, updatedAt = System.currentTimeMillis()) else it })
+    }
+
+    /** 写剧情摘要。[summarizedCount] 记录压到第几条记忆，下次只压新增部分。 */
+    fun updateSaveSummary(saveId: String, summary: String, summarizedCount: Int) = update { d ->
+        d.copy(saves = d.saves.map {
+            if (it.id == saveId) it.copy(summary = summary, summarizedCount = summarizedCount) else it
+        })
     }
 }

@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.airoleplay.app.data.ApiConfig
+import com.airoleplay.app.data.SummaryConfig
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -44,6 +45,9 @@ class FlowTest {
                 format = "openai"
             )
         )
+        // 默认关掉摘要：否则攒够记忆会自动多发一个请求，把各用例的 enqueue 队列打乱。
+        // 需要测摘要的用例自己开。
+        vm.saveSummaryConfig(SummaryConfig(enabled = false))
     }
 
     @After
@@ -262,7 +266,111 @@ class FlowTest {
         assertTrue(pumpUntil { !vm.generating })
 
         val body = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
-        assertTrue("请求体里没有旁白规则", body.contains("圆括号（）里的内容一律是旁白"))
+        assertTrue("请求体里没有旁白规则", body.contains("圆括号（）里是旁白"))
+        // 光说「这是旁白」不够：必须写明她对旁白里的暗中举动无从得知
+        assertTrue("请求体里缺少知情边界", body.contains("她一律不知道"))
         assertTrue("编号应顺延到 3", body.contains("3. 回复 2-5 句"))
+        // 旁白要在输入端就打标，不能只靠 system 里一条规则
+        assertTrue("玩家消息里的旁白没有打标", body.contains("旁白·非对白"))
+    }
+
+    /**
+     * 摘要整条链路：攒够记忆 → 后台请求 → 清洗 → 写回存档。
+     *
+     * 这里是唯一能证明「摘要真的会被触发并落盘」的地方——纯函数测试只覆盖了
+     * 判定与提示词，接线错了它们照样全绿。
+     */
+    @Test
+    fun summaryIsGeneratedAndStored() {
+        vm.saveConfig(vm.store.config.value.copy(memoryRounds = 2))
+        vm.saveSummaryConfig(
+            SummaryConfig(enabled = true, reuseChatApi = true, everyMemories = 1, maxChars = 300)
+        )
+
+        val reply = "<state>{\"m\":1,\"d\":1,\"de\":0,\"shame\":0}</state>\n「嗯。」"
+        repeat(2) {
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply))
+            )
+        }
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody(sseOf("她答应周末去看海。"))
+        )
+
+        val chatId = vm.startChat("c_livia", "莉薇娅")
+        val saveId = vm.store.chat(chatId)!!.saveId!!
+
+        vm.sendMessage("第一句")
+        assertTrue(pumpUntil { !vm.generating })
+        vm.sendMessage("第二句")
+        assertTrue(pumpUntil { !vm.generating })
+
+        // 摘要跑在独立协程里，不阻塞回复；这里等它落盘
+        assertTrue("摘要没有写回存档", pumpUntil(6000) { vm.store.save(saveId)!!.summary.isNotBlank() })
+        assertEquals("她答应周末去看海。", vm.store.save(saveId)!!.summary)
+        assertTrue("压过的条数要推进，否则会反复压同一条", vm.store.save(saveId)!!.summarizedCount >= 1)
+    }
+
+    /** 清空记忆必须连摘要一起清，否则用户点完「清空」她仍然记得。 */
+    @Test
+    fun clearingMemoriesWipesSummaryToo() {
+        vm.saveConfig(vm.store.config.value.copy(memoryRounds = 2))
+        vm.saveSummaryConfig(
+            SummaryConfig(enabled = true, reuseChatApi = true, everyMemories = 1, maxChars = 300)
+        )
+
+        val reply = "<state>{\"m\":1,\"d\":1,\"de\":0,\"shame\":0}</state>\n「嗯。」"
+        repeat(2) {
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply))
+            )
+        }
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody(sseOf("她答应周末去看海。"))
+        )
+
+        val chatId = vm.startChat("c_livia", "莉薇娅")
+        val saveId = vm.store.chat(chatId)!!.saveId!!
+        vm.sendMessage("第一句")
+        assertTrue(pumpUntil { !vm.generating })
+        vm.sendMessage("第二句")
+        assertTrue(pumpUntil { !vm.generating })
+        assertTrue(pumpUntil(6000) { vm.store.save(saveId)!!.summary.isNotBlank() })
+
+        vm.store.clearMemories("c_livia")
+
+        assertTrue("摘要没被清掉", vm.store.save(saveId)!!.summary.isBlank())
+        assertEquals(0, vm.store.save(saveId)!!.summarizedCount)
+    }
+
+    /**
+     * 旁白不能借记忆还魂。
+     *
+     * 就算当轮 prompt 标好了「她无从得知」，只要记忆里写着「你说：趁她没发现，我订了两张票」，
+     * 下一轮她就会从【记忆】里读到这条事实。这条链路必须端到端验一次。
+     */
+    @Test
+    fun secretAsideNeverEntersMemory() {
+        vm.saveConfig(vm.store.config.value.copy(memoryRounds = 2))
+        val reply = "<state>{\"m\":1,\"d\":1,\"de\":0,\"shame\":0}</state>\n「嗯。」"
+        repeat(2) {
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply))
+            )
+        }
+
+        vm.startChat("c_livia", "莉薇娅")
+        vm.sendMessage("第一句")
+        assertTrue(pumpUntil { !vm.generating })
+        // 第 2 轮正好是记忆生成轮，让旁白出现在这一轮才能验到过滤
+        vm.sendMessage("（趁她没发现，我订了两张电影票）")
+        assertTrue(pumpUntil { !vm.generating })
+
+        val mems = vm.store.data.value.memories.filter { it.ownerId == "c_livia" }
+        assertTrue("这一轮应当生成记忆", mems.isNotEmpty())
+        assertFalse("旁白里的暗中举动进了记忆", mems.any { it.text.contains("电影票") })
+        assertTrue("剥空之后应记成「你没有开口」", mems.any { it.text.contains("没有开口") })
     }
 }

@@ -1,5 +1,8 @@
 package com.airoleplay.app.ui.screens
 
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +49,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -62,7 +66,10 @@ import com.airoleplay.app.data.ImageConfig
 import com.airoleplay.app.data.ModelCatalog
 import com.airoleplay.app.data.ModelOption
 import com.airoleplay.app.data.PlayerProfile
+import com.airoleplay.app.data.Store
+import com.airoleplay.app.data.SummaryConfig
 import com.airoleplay.app.domain.ImagePrompt
+import com.airoleplay.app.domain.PreDoc
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.JingField
@@ -97,6 +104,40 @@ fun SettingsScreen(
 
     var profile by remember { mutableStateOf(vm.profile()) }
 
+    var summaryCfg by remember { mutableStateOf(vm.summaryConfig()) }
+    var preDocName by remember { mutableStateOf(vm.store.preDocName.value) }
+    var preDocChars by remember { mutableStateOf(vm.store.preDocText().length) }
+    var preDocMsg by remember { mutableStateOf<String?>(null) }
+
+    val context = LocalContext.current
+
+    // 只读前 1MB：够放下三万字的文档，又不会被选错的大文件拖死
+    val preDocPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val head = ByteArray(1 shl 20)
+        val read = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.read(head) } ?: -1
+        }.getOrDefault(-1)
+        if (read <= 0) {
+            preDocMsg = "这个文件读不出来"
+            return@rememberLauncherForActivityResult
+        }
+        val text = PreDoc.import(head.copyOf(read), Store.PRE_DOC_MAX)
+        if (text.isBlank()) {
+            preDocMsg = "这个文件不像纯文本（可能是图片或压缩包）"
+            return@rememberLauncherForActivityResult
+        }
+        val name = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: "前置文档.txt"
+        val wrote = vm.store.savePreDoc(name, text)
+        preDocChars = wrote
+        preDocName = name
+        preDocMsg = if (text.length > wrote) "超出上限，只保留前 $wrote 字" else "已载入 $wrote 字，排在所有 prompt 最前面"
+    }
+
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -118,6 +159,11 @@ fun SettingsScreen(
     fun updateProfile(new: PlayerProfile) {
         profile = new
         vm.saveProfile(new)
+    }
+
+    fun updateSummary(new: SummaryConfig) {
+        summaryCfg = new
+        vm.saveSummaryConfig(new)
     }
 
     fun pullImageModels(openWhenReady: Boolean = false) {
@@ -270,6 +316,80 @@ fun SettingsScreen(
                                     "画像只存在这台手机上，不会随角色模板上传到云端。",
                                 style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
                             )
+                        }
+                    }
+                    Spacer(Modifier.height(26.dp))
+                }
+
+                item {
+                    SectionTitle("前置文档", "排在所有 prompt 最前面，每轮都带上")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            if (preDocName.isBlank()) {
+                                Text(
+                                    "还没有文档。可以放一份设定、规则或口吻说明，它会压在角色设定之前，冲突时优先按它来。",
+                                    style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim, lineHeight = 19.sp)
+                                )
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            preDocName,
+                                            style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "$preDocChars 字 · 每轮都会带上",
+                                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .border(1.dp, Ink.Line, RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                vm.store.deletePreDoc()
+                                                preDocName = ""
+                                                preDocChars = 0
+                                                preDocMsg = "已删除"
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                                    ) {
+                                        Text("删除", style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Rose))
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Ink.SurfaceHi)
+                                        .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
+                                        .clickable { preDocPicker.launch(arrayOf("*/*")) }
+                                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                                ) {
+                                    Text(
+                                        if (preDocName.isBlank()) "选择文件" else "重新上传",
+                                        style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    "txt / md，最多 ${Store.PRE_DOC_MAX / 10000} 万字",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                )
+                            }
+                            preDocMsg?.let {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    it,
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.GoldDeep, lineHeight = 16.sp)
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(26.dp))
@@ -550,6 +670,76 @@ fun SettingsScreen(
                 }
 
                 item {
+                    SectionTitle("记忆摘要", "聊得再久也不忘主线")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            ToggleRow(
+                                "启用摘要",
+                                "把多条记忆折叠成一段主线，永不淘汰；关掉就只靠记忆条目",
+                                summaryCfg.enabled
+                            ) { updateSummary(summaryCfg.copy(enabled = it)) }
+                            if (summaryCfg.enabled) {
+                                Spacer(Modifier.height(14.dp))
+                                ToggleRow(
+                                    "复用对话模型",
+                                    "关掉可单独填一个小模型：省钱，也不占用对话模型的额度",
+                                    summaryCfg.reuseChatApi
+                                ) { updateSummary(summaryCfg.copy(reuseChatApi = it)) }
+                                if (!summaryCfg.reuseChatApi) {
+                                    Spacer(Modifier.height(12.dp))
+                                    JingField(
+                                        "API 地址",
+                                        summaryCfg.base,
+                                        { updateSummary(summaryCfg.copy(base = it)) },
+                                        placeholder = "留空沿用对话地址",
+                                        singleLine = true,
+                                        keyboardType = KeyboardType.Uri
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    JingField(
+                                        "API Key",
+                                        summaryCfg.key,
+                                        { updateSummary(summaryCfg.copy(key = it.trim())) },
+                                        placeholder = "留空沿用对话密钥",
+                                        singleLine = true,
+                                        keyboardType = KeyboardType.Password
+                                    )
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                JingField(
+                                    "摘要模型",
+                                    summaryCfg.model,
+                                    { updateSummary(summaryCfg.copy(model = it.trim())) },
+                                    placeholder = "留空就用对话模型",
+                                    singleLine = true
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                StepperRow(
+                                    "压缩间隔",
+                                    "每 ${summaryCfg.everyMemories} 条记忆",
+                                    onMinus = { updateSummary(summaryCfg.copy(everyMemories = (summaryCfg.everyMemories - 1).coerceIn(2, 12))) },
+                                    onPlus = { updateSummary(summaryCfg.copy(everyMemories = (summaryCfg.everyMemories + 1).coerceIn(2, 12))) }
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "每攒够这么多条新记忆压一次；已经压过的不重复压。对话过程中在后台跑，不会卡住回复。",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                StepperRow(
+                                    "摘要长度",
+                                    "${summaryCfg.maxChars} 字",
+                                    onMinus = { updateSummary(summaryCfg.copy(maxChars = (summaryCfg.maxChars - 100).coerceIn(300, 1500))) },
+                                    onPlus = { updateSummary(summaryCfg.copy(maxChars = (summaryCfg.maxChars + 100).coerceIn(300, 1500))) }
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(26.dp))
+                }
+
+                item {
                     SectionTitle("状态引擎", "她为什么会变")
                     Spacer(Modifier.height(12.dp))
                     GlassCard(Modifier.fillMaxWidth(), color = Ink.Card) {
@@ -785,7 +975,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        AboutRow("版本", "境 3.8.0 · 原生 Kotlin")
+                        AboutRow("版本", "境 3.9.0 · 原生 Kotlin")
                         AboutRow("对话数据", if (vm.cloud.loggedIn) "本机 + 云端（已登录）" else "仅保存在本机")
                         AboutRow("密钥", if (vm.cloud.syncSecrets) "已开启随云端备份" else "仅本机，不上云")
                         AboutRow("生成的画面", "保存在应用目录，随聊天记录一起删除")

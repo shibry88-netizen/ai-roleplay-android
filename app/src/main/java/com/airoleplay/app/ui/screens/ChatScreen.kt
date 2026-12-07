@@ -269,7 +269,7 @@ fun ChatScreen(
             parsed = parsed,
             onDismiss = { pendingSkill = null },
             onConfirm = {
-                vm.uploadSkill(parsed) { ok, msg ->
+                vm.uploadSkill(chatId, parsed) { ok, msg ->
                     skillMsg = msg
                     if (ok) pendingSkill = null
                 }

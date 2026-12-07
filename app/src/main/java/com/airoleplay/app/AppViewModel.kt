@@ -650,11 +650,32 @@ class AppViewModel @JvmOverloads constructor(
         return chat.enabledSkills.mapNotNull { byId[it] }.filter { it.body.isNotBlank() }
     }
 
-    fun uploadSkill(parsed: SkillZip.Parsed, onDone: (Boolean, String) -> Unit) {
+    fun uploadSkill(chatId: String, parsed: SkillZip.Parsed, onDone: (Boolean, String) -> Unit) {
         viewModelScope.launch {
             cloud.uploadSkill(parsed.name, parsed.summary, parsed.body)
-                .onSuccess {
-                    onDone(true, "已上传「${parsed.name}」")
+                .onSuccess { id ->
+                    // 先把刚上传的塞进本地列表再勾选：不等下一次列表请求，传完立刻能用。
+                    val now = System.currentTimeMillis()
+                    val item = SkillItem(
+                        id = id,
+                        name = parsed.name,
+                        summary = parsed.summary,
+                        body = parsed.body,
+                        size = parsed.body.toByteArray().size.toLong(),
+                        mine = true,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                    skills = skills.filterNot { it.id == id } + item
+                    store.saveSkills(skills)
+                    store.chat(chatId)?.let { c ->
+                        if (id > 0 && id !in c.enabledSkills) {
+                            store.upsertChat(
+                                c.copy(enabledSkills = c.enabledSkills + id, updatedAt = now)
+                            )
+                        }
+                    }
+                    onDone(true, "已上传「${parsed.name}」，已为当前会话启用")
                     refreshSkills()
                 }
                 .onFailure { onDone(false, it.message ?: "上传失败") }

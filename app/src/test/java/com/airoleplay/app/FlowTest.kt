@@ -507,4 +507,60 @@ class FlowTest {
         assertFalse("旁白里的暗中举动进了记忆", mems.any { it.text.contains("电影票") })
         assertTrue("剥空之后应记成「你没有开口」", mems.any { it.text.contains("没有开口") })
     }
+
+    /**
+     * 防断续标记分片到达：真网关是边生成边转发的，`<<<AT_END>` 很可能被拆成
+     * `<<<AT_B` + `EG>` 两个 delta。流式显示要一直干净，落库的正文也要干净。
+     */
+    @Test
+    fun antiTruncationMarkersSplitAcrossChunksNeverReachBubble() {
+        fun sseChunks(vararg parts: String): String = buildString {
+            parts.forEach { p ->
+                val payload = buildJsonObject {
+                    put("choices", buildJsonArray {
+                        add(buildJsonObject {
+                            put("delta", buildJsonObject { put("content", p) })
+                        })
+                    })
+                }.toString()
+                append("data: $payload\n\n")
+            }
+            append("data: [DONE]\n\n")
+        }
+
+        val neutral = "{\"m\":0,\"d\":0,\"de\":0,\"shame\":0}"
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    sseChunks(
+                        "<state>$neutral</state>\n",
+                        "她笑了。<<<AT_B",
+                        "EG>然后转身。\n",
+                        "{\"m\":0,\"d\":0,\"de"
+                    )
+                )
+        )
+
+        val chatId = vm.startChat("c_livia", "莉薇娅")
+        vm.sendMessage("你怎么了")
+
+        var leaked: String? = null
+        assertTrue(
+            "这一轮未结束",
+            pumpUntil {
+                if (vm.streamingText.contains("<<") || vm.streamingText.contains("AT_")) {
+                    leaked = vm.streamingText
+                }
+                !vm.generating
+            }
+        )
+        assertTrue("流式过程中漏出了标记：$leaked", leaked == null)
+
+        val msg = vm.store.chat(chatId)!!.messages.last { it.role == "ai" }
+        assertFalse("标记不能进气泡", msg.text.contains("AT_"))
+        assertFalse("尖括号不能进气泡", msg.text.contains("<<"))
+        assertFalse("半截 JSON 不能进气泡", msg.text.contains("\"m\""))
+        assertTrue("正文要留住", msg.text.contains("她笑了"))
+        assertTrue("标记两侧要接上", msg.text.contains("然后转身"))
+    }
 }

@@ -66,21 +66,42 @@ object Prompt {
     private val fenceRe = Regex("^\\s*```(json)?", RegexOption.IGNORE_CASE)
 
     /**
-     * 模型偶尔会自己发明分段标记，把一轮回复切成好几块：
+     * 网关的「防断续」控制标记。
      *
-     * ```
-     * ……她想说点什么。
-     * <<<AT_END>>><<<AT_BEG>>>
-     * <state>{...}</state>
-     * 她将最后一页翻过……
-     * ```
+     * 用户的 API 站接了 Gemini 防截断代理，代理会在每次回答的首尾注入一对控制词，
+     * 客户端要自己剥掉。线上实际吐出来的是 **`<<<AT_BEG>` / `<<<AT_END>`，右括号只有一个**；
+     * 而这类代理的公开实现多写成 `<<<AT_BEG>>>` / `<<<AT_END>>>`（三个右括号），
+     * 另一支（hzhq1255/gemini-anti-truncation）用 `[RESPONSE_BEGIN]` / `[RESPONSE_FINISHED]`。
      *
-     * 这套 `<<<AT_BEG>>>` / `<<<AT_END>>>` 不属于境的协议（境只用 `<state>`），
-     * 是模型从角色卡示例或自己的习惯里带来的。不剥掉就会原样显示在气泡里，
-     * 用户看到的是满屏尖括号。三连尖括号加大写词在中文叙事里不可能出现，
-     * 所以按控制标记处理是安全的。
+     * 3.15.2 的规则只认「三个右括号」，于是单括号那种从头到尾没被认出来，原样漏进气泡；
+     * 夹在句子中间的 `包扔在<<<AT_BEG>` 更是连行首都算不上。这里按「左括号 2-4 个 +
+     * 控制词 + 右括号 0-4 个」匹配：括号少一个、大小写、夹空格、被流式切掉半截，全都认。
      */
-    private val atMarkRe = Regex("<<<\\s*/?\\s*[A-Za-z][A-Za-z0-9_]*\\s*>>>")
+    private val atMarkRe = Regex(
+        """<{2,4}\s*/?\s*(?:AT[\s_-]?(?:BEG|BEGIN|START|END|STOP|DONE|FINISH|FINISHED)|RESPONSE[\s_-]?(?:BEGIN|START|END|FINISHED|NOT_FINISHED))\s*>{0,4}""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** 方括号样式的那一支：`[RESPONSE_BEGIN]`。 */
+    private val bracketMarkRe = Regex(
+        """\[\s*RESPONSE[\s_-]?(?:BEGIN|START|END|FINISHED|NOT_FINISHED)\s*\]""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * 兜底：任何 `<<<SOMETHING>>>` 形态的控制词。
+     *
+     * 网关改名（AT_ 换成别的缩写）时不用再发一版。三连尖括号在中文叙事里不可能出现，
+     * 按控制标记处理是安全的。
+     */
+    private val genericMarkRe = Regex("""<{3,4}\s*/?\s*[A-Za-z][A-Za-z0-9_]{2,}\s*>{1,4}""")
+
+    /**
+     * 连括号都被吃掉的孤词：`AT_BEG` / `AT_END`。
+     *
+     * 只认大写 + 下划线/连字符，不动英文里的 "at end"。
+     */
+    private val orphanMarkRe = Regex("""(?<![A-Za-z0-9_])AT[_-](?:BEG|BEGIN|END|FINISH|FINISHED)(?![A-Za-z0-9_])""")
 
     /** 连续三个以上换行压成两个：剥掉标记后常留下成片空行。 */
     private val blankRunRe = Regex("\\n{3,}")
@@ -267,6 +288,9 @@ object Prompt {
         // 模型会从角色卡示例里学会 <<<AT_BEG>>> / <<<AT_END>>>，把一轮写成好几段，
         // 状态块夹在中间。这不在境的协议里，写进去只会原样显示给玩家。
         appendLine("一轮只输出一个状态块，且在开头。不要输出 <<<AT_BEG>>>、<<<AT_END>>> 之类的分段标记——境不认这种格式。")
+        // 网关的防截断代理会要求在首尾加控制词。硬顶回去可能让代理误判「没写完」而反复重试，
+        // 所以只约束位置：整段最外层各一次，正文中间一次都不许有。
+        appendLine("若网关要求你在回答首尾写 <<<AT_BEG>>> / <<<AT_END>>> 这类控制词，只允许出现在整段回答的最开头和最末尾各一次；正文中间、句子中间一律不许出现，那会被当成正文显示给玩家。")
         appendLine("四项均为**本轮增量**，整数，范围 -8 到 8，没有变化写 0。")
         // 出图字段必须纯英文：CLIP 词表里汉字命中率为零，写中文等于什么都没写，还会挤掉英文。
         appendLine("outfit 只在**换装**时给：3-5 个英文小写词，例如 \"white pajamas\"；没换装一律写 null，不要重复描述上一轮的穿着。")
@@ -390,6 +414,9 @@ object Prompt {
      */
     fun stripResidue(raw: String): String {
         var t = atMarkRe.replace(raw, "")
+        t = bracketMarkRe.replace(t, "")
+        t = genericMarkRe.replace(t, "")
+        t = orphanMarkRe.replace(t, "")
         // <state> 可能不止一个：模型把一轮写成好几段时，每段都可能塞一个。
         // 之前的实现只处理第一处外加一处残留，多出来的就原样显示了。
         while (true) {
@@ -406,7 +433,85 @@ object Prompt {
                 }
             }
         }
+        t = stripLooseState(t)
         return t.replace(blankRunRe, "\n\n").trim()
+    }
+
+    /**
+     * 流式显示专用：把还没收尾的标记尾巴压住一帧。
+     *
+     * 一个 chunk 可能只到 `<<<AT_BE`，正则认不出完整标记，于是先亮一帧尖括号、
+     * 下一帧再消失——那种闪烁比慢一点更让人不安。末尾只要是某个已知标记的前缀，
+     * 就整段留到下一帧再显示。
+     */
+    fun hidePartialTail(text: String): String {
+        var cut = text.lastIndexOf('<')
+        if (cut < 0 || text.length - cut > 16) return text
+        // 退到这一串尖括号的开头：`<<<AT_BE` 要从第一个 < 开始整段压住，
+        // 只退到最后一个 < 会留下 `<<`。
+        while (cut > 0 && text[cut - 1] == '<') cut--
+        val tail = text.substring(cut).replace(" ", "")
+        val forms = listOf(
+            "<", "<state>", "</state>",
+            "<<<AT_BEG>", "<<<AT_BEG>>>", "<<<AT_END>", "<<<AT_END>>>"
+        )
+        return if (forms.any { it.startsWith(tail, ignoreCase = true) }) {
+            text.substring(0, cut).trimEnd()
+        } else {
+            text
+        }
+    }
+
+    /** 状态 JSON 的开头：`{"m":` / `{ "shame":` 之类。 */
+    private val stateHeadRe = Regex("""^\{\s*"(?:m|d|de|shame)"\s*:""", RegexOption.IGNORE_CASE)
+
+    /**
+     * 没有 `<state>` 外壳、或被截断在半路的状态 JSON。
+     *
+     * 真机上见过 `{"m":0,"d":0,"de`——流被掐断，既没有闭合大括号也没有标签，
+     * 原来那条 looseRe 要求 JSON 完整，于是这截碎片直接显示在气泡里。
+     *
+     * 只吃「连续的 ASCII 段」：JSON 里不可能出现汉字，碰到中文或换行就说明
+     * 已经回到正文，停手。这样即使碎片夹在句子中间也不会误伤后文。
+     */
+    private fun stripLooseState(text: String): String {
+        if (!text.contains("\"m\"") && !text.contains("\"shame\"")) return text
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val start = text.indexOf('{', i)
+            if (start < 0) {
+                out.append(text, i, text.length)
+                break
+            }
+            if (!stateHeadRe.containsMatchIn(text.substring(start, minOf(text.length, start + 18)))) {
+                out.append(text, i, start + 1)
+                i = start + 1
+                continue
+            }
+            // 这截 JSON 前面的正文原样留下
+            out.append(text, i, start)
+            var j = start + 1
+            var depth = 1
+            var inStr = false
+            while (j < text.length && depth > 0) {
+                val ch = text[j]
+                // 字符串里允许中文（reason 常是中文），字符串外一遇中文/换行就说明
+                // 已经回到正文了——JSON 的键和符号全是 ASCII。
+                if (ch == '\n' || ch == '\r' || (!inStr && ch.code !in 0x20..0x7E)) break
+                when {
+                    inStr && ch == '\\' -> j++
+                    inStr && ch == '"' -> inStr = false
+                    !inStr && ch == '"' -> inStr = true
+                    !inStr && ch == '{' -> depth++
+                    !inStr && ch == '}' -> depth--
+                }
+                j++
+            }
+            // 完整也好、半截也好，这截 JSON 都不该出现在正文里
+            i = j
+        }
+        return out.toString()
     }
 
     /** 从模型输出里剥离状态块，返回 [纯文本, 增量]。任何解析异常都不应中断这一轮对话。 */

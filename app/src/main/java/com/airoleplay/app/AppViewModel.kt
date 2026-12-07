@@ -1329,7 +1329,10 @@ class AppViewModel @JvmOverloads constructor(
             // 画面不是对话，喂回去会让模型开始描述图片
             if (m.image != null) return@mapNotNull null
             // 旧版本存下来的乱码要在这里洗一遍，否则模型会照着乱码往下写
-            val body = TextRepair.fixLines(m.text).trim()
+            var body = TextRepair.fixLines(m.text).trim()
+            // 老消息里可能还留着网关的 <<<AT_END>>> / 半截状态 JSON。喂回模型前必须先洗：
+            // 历史里带着这些标记，模型就会当成「自己的写法」继续照抄，越演越脏。
+            if (m.role != "user") body = Prompt.stripResidue(body).trim()
             if (body.isEmpty() || m.failed) null
             // 历史里的旁白同样要打标：前面那轮她「不该知道」的事，不能到下一轮又想起来
             else if (m.role == "user") "user" to Prompt.annotateUser(body)
@@ -1338,9 +1341,10 @@ class AppViewModel @JvmOverloads constructor(
     }
 
     private fun visiblePart(raw: String): String {
-        // 乱码、状态块、模型自带的 <<<AT_BEG>>> 分段标记，全在这一处剥。
+        // 乱码、状态块、网关的 <<<AT_BEG>>> 防断续标记，全在这一处剥。
         // 流式过程中就洗，避免先看到一屏尖括号再突然消失——那种闪烁比慢一点更让人不安。
-        return TextRepair.fixLines(Prompt.stripResidue(raw))
+        // 最后那步压住「还没写完的标记尾巴」：chunk 只到 <<<AT_BE 时先不显示。
+        return Prompt.hidePartialTail(TextRepair.fixLines(Prompt.stripResidue(raw)))
     }
 
     private fun saveNow() {

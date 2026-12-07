@@ -88,4 +88,38 @@ class LocalPromptTest {
         assertTrue(high.contains("heavy blush"))
         assertTrue(high.contains("averted eyes"))
     }
+
+    @Test
+    fun `中文 frame 不能进提示词`() {
+        val p = ImagePrompt.buildLocal(
+            girl(),
+            CharState(scene = "卧室，夜里"),
+            frame = "坐在床边，抱着膝盖，抬头看他"
+        )
+        assertFalse("汉字漏进 CLIP：$p", han.containsMatchIn(p))
+        assertTrue(p, p.endsWith("medium shot"))
+    }
+
+    @Test
+    fun `中文穿着回退成场景兜底`() {
+        val p = ImagePrompt.buildLocal(
+            girl(),
+            CharState(scene = "卧室，夜里", outfit = "白色蕾丝睡衣"),
+            frame = "sitting on bed"
+        )
+        assertFalse("汉字漏进 CLIP：$p", han.containsMatchIn(p))
+        assertTrue("应按卧室兜底成 pajamas：$p", p.contains("pajamas"))
+    }
+
+    @Test
+    fun `翻译结果替换 frame`() {
+        val p = ImagePrompt.buildLocal(
+            girl(),
+            CharState(scene = "卧室，夜里"),
+            frame = "坐在床边，抱着膝盖",
+            translated = "sitting on the edge of the bed, knees drawn up, looking up at him"
+        )
+        assertTrue(p, p.contains("sitting on the edge of the bed"))
+        assertFalse("中文 frame 不该同时存在：$p", han.containsMatchIn(p))
+    }
 }

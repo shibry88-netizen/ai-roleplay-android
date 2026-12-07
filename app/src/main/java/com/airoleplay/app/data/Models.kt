@@ -345,7 +345,23 @@ data class ImageConfig(
      * auto = 按模型判断：klein / qwen21 / zimage 这类 DiT 用长段落（它们用 Qwen3 文本
      * 编码器，没有 77 token 上限），SD1.5 / SDXL / Anima 继续用 tag 七槽位。
      */
-    val localPrompt: String = "auto"
+    val localPrompt: String = "auto",
+    /**
+     * 本地出图前，先用对话模型把中文剧情翻成 LocalDream 的标准英文 tag。
+     *
+     * SD1.5 / SDXL 的 CLIP 词表里没有汉字，中文进去等于占位符，还会把后面的英文一起挤掉。
+     * 而动作、神态偏偏是模型用中文写的（状态卡的 frame / reason），所以 tag 链路必须有这层翻译。
+     * 只影响 tag 链路；DiT 长段落本来就能读中文，不需要翻。
+     */
+    val localTranslate: Boolean = false,
+    /** 翻译复用对话模型的地址、密钥与协议；关掉才用下面三项 */
+    val localTranslateReuse: Boolean = true,
+    /** 独立翻译模型的地址，留空则沿用对话模型 */
+    val localTranslateBase: String = "",
+    /** 独立翻译模型的密钥，留空则沿用对话模型 */
+    val localTranslateKey: String = "",
+    /** 独立翻译模型名；留空表示不翻译（回退到原始提示词） */
+    val localTranslateModel: String = ""
 )
 
 /**

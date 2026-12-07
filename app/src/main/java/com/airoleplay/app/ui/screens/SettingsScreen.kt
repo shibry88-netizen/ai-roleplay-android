@@ -942,7 +942,13 @@ fun SettingsScreen(
                                                 .background(if (on) Ink.SurfaceMax else Color.Transparent)
                                                 .clickable {
                                                     localModelMsg = "正在加载 ${m.name}…"
-                                                    vm.pickLocalModel(imageCfg, m) { _, msg -> localModelMsg = msg }
+                                                    vm.pickLocalModel(imageCfg, m) { _, msg ->
+                                                        localModelMsg = msg
+                                                        // pickLocalModel 是异步保存的，这里把 store 里的新配置
+                                                        // 同步回本地副本。否则列表标记不变（看起来「切换不了」），
+                                                        // 下一次改任何设置还会用旧值把它覆盖回去。
+                                                        imageCfg = vm.store.imageConfig.value
+                                                    }
                                                 }
                                                 .padding(horizontal = 10.dp, vertical = 9.dp),
                                             verticalAlignment = Alignment.CenterVertically
@@ -991,6 +997,62 @@ fun SettingsScreen(
                                     "自动：FLUX.2 Klein / Qwen-Image 2.1 / Z-Image 写完整段落（不受 77 token 限制），SD1.5 / SDXL / Anima 仍用 tag。Qwen 走中文，FLUX 走英文。",
                                     style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
                                 )
+
+                                Spacer(Modifier.height(16.dp))
+                                ToggleRow(
+                                    label = "出图前用 AI 翻译成英文",
+                                    desc = if (imageCfg.localTranslate) {
+                                        "取对话框最后一条消息，翻成 LocalDream 的 tag；SD 的 CLIP 不认中文"
+                                    } else {
+                                        "打开后，动作 / 神态先翻成英文 tag 再出图；SD1.5、SDXL 建议打开"
+                                    },
+                                    checked = imageCfg.localTranslate
+                                ) { updateImage(imageCfg.copy(localTranslate = it)) }
+                                if (imageCfg.localTranslate) {
+                                    Spacer(Modifier.height(10.dp))
+                                    ToggleRow(
+                                        label = "复用对话模型",
+                                        desc = if (imageCfg.localTranslateReuse) {
+                                            "用聊天这套地址与密钥，不用再填"
+                                        } else {
+                                            "翻译单独走一个更便宜、更快的模型"
+                                        },
+                                        checked = imageCfg.localTranslateReuse
+                                    ) { updateImage(imageCfg.copy(localTranslateReuse = it)) }
+                                    if (!imageCfg.localTranslateReuse) {
+                                        Spacer(Modifier.height(10.dp))
+                                        JingField(
+                                            "翻译模型",
+                                            imageCfg.localTranslateModel,
+                                            { updateImage(imageCfg.copy(localTranslateModel = it.trim())) },
+                                            placeholder = "gpt-4o-mini",
+                                            singleLine = true,
+                                            hint = "留空则不翻译，直接拼原始提示词"
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                        JingField(
+                                            "翻译地址",
+                                            imageCfg.localTranslateBase,
+                                            { updateImage(imageCfg.copy(localTranslateBase = it.trim())) },
+                                            placeholder = "留空沿用对话模型",
+                                            singleLine = true,
+                                            keyboardType = KeyboardType.Uri
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                        JingField(
+                                            "翻译密钥",
+                                            imageCfg.localTranslateKey,
+                                            { updateImage(imageCfg.copy(localTranslateKey = it.trim())) },
+                                            placeholder = "留空沿用对话模型",
+                                            singleLine = true
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        "只翻动作、神态、姿势与互动；外貌和场景仍用本地 tag。翻译失败会自动回退，不会卡住出图。",
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                                    )
+                                }
                             } else {
                                 ToggleRow(
                                     label = "沿用对话模型的地址与密钥",

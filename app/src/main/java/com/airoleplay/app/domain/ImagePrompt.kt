@@ -144,16 +144,28 @@ object ImagePrompt {
         state: CharState,
         /** 这一帧的动作，来自状态卡的 frame；为空则退回按数值猜的姿态。 */
         frame: String = "",
-        styleKey: String = "anime"
+        styleKey: String = "anime",
+        /**
+         * 翻译层产出的动作/神态 tag（见 [ImageTranslate]）。
+         *
+         * 非空时**替换** frame，而不是追加：frame 是中文的，两个都放会把中文一起带进 CLIP。
+         */
+        translated: String = ""
     ): String {
         val parts = mutableListOf("best quality", if (styleKey == "photoreal") "realistic" else "anime")
         parts += looksForLocal(character)
         TagDict.sceneTags(state.scene).takeIf { it.isNotBlank() }?.let { parts += it }
         // 穿着是持续状态：模型没换装时沿用上一轮，从没给过就按场景兜底。
-        state.outfit.trim().ifBlank { TagDict.outfitFor(state.scene) }
-            .takeIf { it.isNotBlank() }?.let { parts += it }
+        // 但用户填的中文穿着进 CLIP 等于没写，这时退回按场景兜底的英文。
+        val outfit = state.outfit.trim().ifBlank { TagDict.outfitFor(state.scene) }
+        val safeOutfit = if (ImageTranslate.hasChinese(outfit)) TagDict.outfitFor(state.scene) else outfit
+        safeOutfit.takeIf { it.isNotBlank() }?.let { parts += it }
         emotionTags(state).takeIf { it.isNotBlank() }?.let { parts += it }
-        frame.trim().takeIf { it.isNotBlank() }?.let { parts += it.take(80) }
+        // 翻译优先；没开翻译时，含中文的 frame 直接丢掉——汉字在词表里命中率为零，
+        // 留着只会占位、把后面的 medium shot 一起挤掉。
+        val action = translated.trim().ifBlank { frame.trim() }
+        val safeAction = if (ImageTranslate.hasChinese(action)) "" else action
+        safeAction.takeIf { it.isNotBlank() }?.let { parts += it.take(160) }
         parts += "medium shot"
         return parts.joinToString(", ")
     }

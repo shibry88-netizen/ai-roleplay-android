@@ -70,4 +70,39 @@ class SettingsLocalShot {
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/88-image-cloud-again.png")
     }
+
+    /**
+     * 翻译开关展开后的排版。
+     *
+     * 关的时候只有一行；打开后多出「复用对话模型」与三个输入框，最容易把
+     * 下面的内容挤出去或让输入框重叠，所以两种状态都留一张。
+     */
+    @Test
+    fun translateSection() {
+        val model = vm()
+        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 1) } }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("本地 LocalDream").performClick()
+        rule.waitForIdle()
+        rule.onAllNodes(hasScrollAction()).onFirst()
+            .performScrollToNode(hasText("出图前用 AI 翻译成英文"))
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/89-image-translate-off.png")
+
+        rule.onNodeWithText("出图前用 AI 翻译成英文").performClick()
+        rule.waitForIdle()
+        rule.onAllNodes(hasScrollAction()).onFirst()
+            .performScrollToNode(hasText("复用对话模型"))
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/90-image-translate-on.png")
+
+        // 关掉复用：三个输入框全部展开，最容易挤爆的一屏
+        rule.onNodeWithText("复用对话模型").performClick()
+        rule.waitForIdle()
+        rule.onAllNodes(hasScrollAction()).onFirst()
+            .performScrollToNode(hasText("翻译密钥"))
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/91-image-translate-custom.png")
+    }
 }

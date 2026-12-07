@@ -34,6 +34,7 @@ import com.airoleplay.app.data.World
 import com.airoleplay.app.data.newId
 import com.airoleplay.app.domain.DaySkip
 import com.airoleplay.app.domain.ImagePrompt
+import com.airoleplay.app.domain.ImageTranslate
 import com.airoleplay.app.domain.LocationPick
 import com.airoleplay.app.domain.MemoryPick
 import com.airoleplay.app.domain.PlanBook
@@ -822,15 +823,15 @@ class AppViewModel @JvmOverloads constructor(
         val currentState = store.save(chat.saveId)?.state ?: who.state
         // 两条链路要的提示词形状完全不同：云端 gpt-image 读中文散文，
         // 本地 CLIP 只认英文 tag，超 77 个还会被 NPU 截断。
-        val prompt = if (local) {
-            // DiT 模型（FLUX.2 Klein / Qwen-Image 2.1 / Z-Image）读长句，SD 系读 tag。
-            // auto 时按模型判断，用户也可以在设置里强制成某一种。
-            val model = localModelKind(img)
-            val prose = when (img.localPrompt) {
-                "prose" -> true
-                "tags" -> false
-                else -> model.isDit
-            }
+        // DiT 模型（FLUX.2 Klein / Qwen-Image 2.1 / Z-Image）读长句，SD 系读 tag。
+        // auto 时按模型判断，用户也可以在设置里强制成某一种。
+        val model = if (local) localModelKind(img) else LocalImageClient.LocalModel("", "", "", img.localSize)
+        val prose = local && when (img.localPrompt) {
+            "prose" -> true
+            "tags" -> false
+            else -> model.isDit
+        }
+        var prompt = if (local) {
             if (prose) {
                 ImagePrompt.buildProse(
                     character = who,
@@ -869,6 +870,24 @@ class AppViewModel @JvmOverloads constructor(
                     // 老用法不受影响。
                     localPainter.ensureReady(img) { hint -> imageHint = hint }
                         .getOrElse { throw it }
+                    // 中文进不了 CLIP：模型准备好之后，用对话模型把最后一条消息翻成英文 tag。
+                    // 放在 ensureReady 之后——加载模型本来就要等，先拉模型再翻译，两段等待不叠加思路更顺。
+                    // 翻不出来（超时、没配模型、返回全是中文）就静默用原始提示词，不阻塞出图。
+                    if (!prose && img.localTranslate) {
+                        imageHint = "正在把这一段翻成英文 tag…"
+                        val translated = translateLocalPrompt(img, chat, lastCard, currentState)
+                        imageHint = ""
+                        if (translated.isNotBlank()) {
+                            prompt = ImagePrompt.buildLocal(
+                                character = who,
+                                state = currentState,
+                                frame = lastCard?.frame.orEmpty(),
+                                styleKey = img.style,
+                                translated = translated
+                            )
+                            lastImagePrompt = prompt
+                        }
+                    }
                     localPainter.generate(img, prompt)
                 } else {
                     painter.generate(img, store.config.value, prompt)
@@ -898,6 +917,57 @@ class AppViewModel @JvmOverloads constructor(
                 saveNow()
             }
         }
+    }
+
+    /**
+     * 把最后一条消息翻成 LocalDream 的英文 tag。
+     *
+     * 只服务 tag 链路：DiT 模型读得懂中文长段落，翻了反而丢细节。
+     * 失败返回空串，调用方回退到原始提示词——翻译是增强，不是必需。
+     */
+    private suspend fun translateLocalPrompt(
+        img: ImageConfig,
+        chat: ChatSession,
+        card: StateCard?,
+        state: CharState
+    ): String {
+        val cfg = translateApi(img) ?: return ""
+        val last = chat.messages.lastOrNull {
+            it.image == null && !it.failed && it.text.isNotBlank()
+        }?.text.orEmpty()
+        val frame = card?.frame.orEmpty()
+        if (last.isBlank() && frame.isBlank()) return ""
+        val sb = StringBuilder()
+        return try {
+            // 超时说明模型在磨蹭或输出被截断，半截 tag 不如不用
+            val finished = withTimeoutOrNull(20_000) {
+                llm.stream(
+                    cfg,
+                    ImageTranslate.system(),
+                    emptyList(),
+                    ImageTranslate.user(last, frame, state.outfit, state.scene)
+                ).collect { sb.append(it) }
+                true
+            }
+            if (finished != true) "" else ImageTranslate.clean(sb.toString())
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            ""
+        }
+    }
+
+    /** 翻译用哪套接口：默认复用对话模型；独立配置时只换地址、密钥与模型名。 */
+    private fun translateApi(img: ImageConfig): ApiConfig? {
+        val chat = store.config.value
+        val cfg = if (img.localTranslateReuse) chat else chat.copy(
+            base = img.localTranslateBase.trim().ifBlank { chat.base },
+            key = img.localTranslateKey.trim().ifBlank { chat.key },
+            model = img.localTranslateModel.trim()
+        )
+        if (cfg.base.isBlank() || cfg.key.isBlank() || cfg.model.isBlank()) return null
+        // 翻译要短要稳：200 token 够 12 个 tag，温度压到 0.2 免得它自由发挥
+        return cfg.copy(maxTokens = 200, temperature = 0.2f, stream = false, reasoningEffort = "minimal")
     }
 
     /**

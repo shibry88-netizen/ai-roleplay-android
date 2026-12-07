@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -116,13 +117,25 @@ class LocalImageClient {
         val ctl = ctlOf(img)
         runCatching {
             val text = ctlGet("$ctl/models")
-            val root = json.parseToJsonElement(text).jsonObject
-            val arr = root["models"]?.let { runCatching { it.jsonArray }.getOrNull() }
-                ?: throw IOException("返回里没有 models")
+            val element = json.parseToJsonElement(text)
+            // 3.x 返回 {"models":[...]}；个别版本直接给数组，或包在 data/list 里。
+            val arr = when {
+                element is JsonArray -> element
+                else -> {
+                    val o = element.jsonObject
+                    (o["models"] ?: o["data"] ?: o["list"])
+                        ?.let { runCatching { it.jsonArray }.getOrNull() }
+                }
+            } ?: throw IOException("返回里没有 models")
             arr.mapNotNull { el ->
                 val o = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
-                val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val dit = o["dit_kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val id = o["id"]?.jsonPrimitive?.contentOrNull
+                    ?: o["model_id"]?.jsonPrimitive?.contentOrNull
+                    ?: return@mapNotNull null
+                val dit = o["dit_kind"]?.jsonPrimitive?.contentOrNull
+                    ?: o["kind"]?.jsonPrimitive?.contentOrNull
+                    ?: o["type"]?.jsonPrimitive?.contentOrNull
+                    ?: ""
                 val kind = when {
                     dit.isNotBlank() -> dit.lowercase()
                     o["is_sdxl"]?.jsonPrimitive?.contentOrNull == "true" -> "sdxl"
@@ -131,9 +144,12 @@ class LocalImageClient {
                 }
                 LocalModel(
                     id = id,
-                    name = o["name"]?.jsonPrimitive?.contentOrNull?.ifBlank { id } ?: id,
+                    name = (o["name"]?.jsonPrimitive?.contentOrNull
+                        ?: o["title"]?.jsonPrimitive?.contentOrNull)?.ifBlank { id } ?: id,
                     kind = kind,
-                    generationSize = o["generation_size"]?.jsonPrimitive?.intOrNull ?: 512
+                    generationSize = o["generation_size"]?.jsonPrimitive?.intOrNull
+                        ?: o["size"]?.jsonPrimitive?.intOrNull
+                        ?: 512
                 )
             }
         }.recoverCatching { e ->
@@ -145,17 +161,29 @@ class LocalImageClient {
     suspend fun select(img: ImageConfig, modelId: String, size: Int): Result<Unit> = withContext(Dispatchers.IO) {
         val ctl = ctlOf(img)
         runCatching {
-            val body = buildJsonObject {
-                put("model_id", modelId)
-                put("width", size)
-                put("height", size)
-            }.toString().toRequestBody(jsonMedia)
-            val text = ctlPost("$ctl/select", body)
-            val ok = runCatching {
-                json.parseToJsonElement(text).jsonObject["ok"]?.jsonPrimitive?.contentOrNull == "true"
-            }.getOrDefault(true)
-            if (!ok) throw IOException("LocalDream 拒绝了这次加载：$text")
+            postSelect(ctl, "model_id", modelId, size)
+        }.recoverCatching { e ->
+            // 少数版本字段名是 model 不是 model_id，只在 400 时再试一次，
+            // 其它错误（连不上、500）原样抛出，免得把真正的故障盖掉。
+            if (e.message?.contains("HTTP 400") == true) {
+                postSelect(ctl, "model", modelId, size)
+            } else {
+                throw e
+            }
         }
+    }
+
+    private fun postSelect(ctl: String, key: String, modelId: String, size: Int) {
+        val body = buildJsonObject {
+            put(key, modelId)
+            put("width", size)
+            put("height", size)
+        }.toString().toRequestBody(jsonMedia)
+        val text = ctlPost("$ctl/select", body)
+        val ok = runCatching {
+            json.parseToJsonElement(text).jsonObject["ok"]?.jsonPrimitive?.contentOrNull == "true"
+        }.getOrDefault(true)
+        if (!ok) throw IOException("LocalDream 拒绝了这次加载：$text")
     }
 
     /** 当前后端状态：state + serving_model_id。 */

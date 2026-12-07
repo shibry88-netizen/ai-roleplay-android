@@ -160,4 +160,42 @@ class LocalModelTest {
         assertTrue(prose, prose.contains("场景："))
         assertTrue(prose, !prose.startsWith("best quality"))
     }
+
+    @Test
+    fun `模型列表是顶层数组也能读`() = runBlocking {
+        // 个别版本不包 models 对象，字段名也不一样
+        server.enqueue(
+            MockResponse().setBody(
+                """[{"model_id":"sdxl_base","title":"SDXL Base","type":"sdxl","size":768}]"""
+            )
+        )
+        val list = LocalImageClient().models(cfg()).getOrThrow()
+        assertEquals(1, list.size)
+        assertEquals("sdxl_base", list[0].id)
+        assertEquals("SDXL Base", list[0].name)
+        assertEquals("sdxl", list[0].kind)
+        assertEquals(768, list[0].generationSize)
+    }
+
+    @Test
+    fun `select 返回 400 时换 model 字段重试`() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody("""{"serving_model_id":"other","state":"running"}""")
+        )
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"model_id required"}"""))
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        server.enqueue(MockResponse().setBody("""{"serving_model_id":"flux2_klein_9b","state":"running"}"""))
+
+        val client = LocalImageClient()
+        client.pollIntervalMs = 10
+        client.ensureReady(cfg("flux2_klein_9b")).getOrThrow()
+
+        assertEquals("/status", server.takeRequest().path)
+        val first = server.takeRequest()
+        val second = server.takeRequest()
+        assertEquals("/select", first.path)
+        assertTrue(first.body.readUtf8().contains("\"model_id\""))
+        assertEquals("/select", second.path)
+        assertTrue(second.body.readUtf8().contains("\"model\":\"flux2_klein_9b\""))
+    }
 }

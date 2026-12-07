@@ -28,17 +28,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.airoleplay.app.AppViewModel
-import com.airoleplay.app.data.ChatSession
+import com.airoleplay.app.domain.Summary
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.EmptyState
+import com.airoleplay.app.ui.components.JingField
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.ScreenHeader
 import com.airoleplay.app.ui.theme.Body
@@ -48,20 +47,33 @@ import com.airoleplay.app.ui.theme.Ink
 @Composable
 fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: () -> Unit) {
     val data by vm.data.collectAsStateWithLifecycle()
-    val nodes = remember(data.memories, ownerId) {
-        data.memories.filter { it.ownerId == ownerId }.sortedByDescending { it.ts }
+    val save = remember(data.saves, ownerId) { vm.saveForOwner(ownerId) }
+    val nodes = remember(data.memories, ownerId, save?.id) {
+        data.memories
+            .filter { if (save != null) it.saveId == save.id else it.ownerId == ownerId }
+            .sortedByDescending { it.ts }
     }
+    val core = save?.summary.orEmpty()
+    val cfg = vm.summaryConfig()
+    // 实际注入量可能远小于全文：8K 模型只吃一千多字，不标出来用户会以为她全记得
+    val injected = remember(core, data.saves) { vm.coreInjectedChars(ownerId) }
+
     var confirmClear by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var rebuilding by remember { mutableStateOf(false) }
+    var coreOpen by remember { mutableStateOf(false) }
+    var tip by remember { mutableStateOf("") }
     val rounds = vm.store.config.value.memoryRounds
 
     Backdrop {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             ScreenHeader(
                 ownerName,
-                "记忆节点 · 每 $rounds 轮自动生成",
+                "核心记忆 ${if (core.isBlank()) 0 else 1} 条 · 对话记忆 ${nodes.size} 条",
                 onBack,
                 trailing = {
-                    if (nodes.isNotEmpty()) {
+                    if (nodes.isNotEmpty() || core.isNotBlank()) {
                         Text(
                             "清空",
                             style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim),
@@ -79,11 +91,109 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
             ) {
                 item {
                     Text(
-                        "记忆不是聊天记录。每隔几轮，系统会把「你说了什么、她怎么回应」压成一条摘要；" +
-                            "攒够几条再折叠成一段主线，整段注入之后的 prompt——所以聊得再久，早期的事她也不会忘。",
+                        "对话记忆是每 $rounds 轮生成的碎片，会被淘汰、按相关度召回；" +
+                            "攒够 ${cfg.everyMemories} 条就折叠成一条核心记忆，永不淘汰，每轮整段注入。",
                         style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint, lineHeight = 19.sp)
                     )
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(18.dp))
+                }
+
+                // ── 核心记忆 ──────────────────────────────
+                item {
+                    Label("核心记忆")
+                    Spacer(Modifier.height(8.dp))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Ink.Surface)
+                            .border(1.dp, Ink.GoldDeep.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .padding(14.dp)
+                    ) {
+                        if (core.isBlank()) {
+                            Text(
+                                "还没有。攒够 ${cfg.everyMemories} 条对话记忆会自动生成，也可以现在手动重写。",
+                                style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint, lineHeight = 19.sp)
+                            )
+                        } else {
+                            Text(
+                                core,
+                                style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim, lineHeight = 20.sp),
+                                maxLines = if (coreOpen) Int.MAX_VALUE else 6,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    when {
+                                        !cfg.enabled && core.isNotBlank() -> "${core.length} 字 · 已关闭，不注入"
+                                        injected in 1 until core.length -> "${core.length} 字 · 本轮注入 $injected 字"
+                                        else -> "${core.length} 字 · ≈${Summary.estimateTokens(core) / 1000}K token"
+                                    } + if (save != null && save.coreAt > 0) " · ${vm.timeLabel(save.coreAt)}" else "",
+                                    style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
+                                )
+                                Spacer(Modifier.weight(1f))
+                                if (core.length > 220) {
+                                    Text(
+                                        if (coreOpen) "收起" else "展开",
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.Gold),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable { coreOpen = !coreOpen }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (rebuilding) "重写中…" else "立即重写",
+                                style = TextStyle(
+                                    fontFamily = Body, fontSize = 11.5.sp,
+                                    color = if (rebuilding || nodes.isEmpty()) Ink.TextFaint else Ink.Gold
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(enabled = !rebuilding && nodes.isNotEmpty()) {
+                                        rebuilding = true
+                                        tip = ""
+                                        vm.rebuildCoreNow(ownerId) { ok, msg ->
+                                            rebuilding = false
+                                            tip = msg
+                                            if (ok) coreOpen = false
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "编辑",
+                                style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        draft = core
+                                        editing = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        if (tip.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                tip,
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(22.dp))
+                }
+
+                // ── 对话记忆 ──────────────────────────────
+                item {
+                    Label("对话记忆")
+                    Spacer(Modifier.height(8.dp))
                 }
                 if (nodes.isEmpty()) {
                     item {
@@ -107,7 +217,7 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
                             Modifier
                                 .width(2.dp)
                                 .height(46.dp)
-                                .background(Ink.GoldDeep)
+                                .background(Ink.GoldDeep.copy(alpha = 0.5f))
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
@@ -136,15 +246,42 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
         }
     }
 
+    if (editing) {
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            containerColor = Ink.SurfaceHi,
+            title = { Text("编辑核心记忆", fontFamily = Display, color = Ink.Text) },
+            text = {
+                Column {
+                    JingField(
+                        "正文",
+                        draft,
+                        { draft = it },
+                        placeholder = "## 人物与关系\n…\n\n## 已发生的事\n…",
+                        minHeight = 220,
+                        hint = "${draft.length} 字 · 直接改，下一轮生效"
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.saveCoreText(ownerId, draft)
+                    editing = false
+                }) { Text("保存", color = Ink.Gold) }
+            },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("取消", color = Ink.TextDim) } }
+        )
+    }
+
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             containerColor = Ink.SurfaceHi,
-            title = { Text("清空所有记忆？", fontFamily = Display, color = Ink.Text) },
-            text = { Text("她会忘记你们之间发生过的事，角色状态不受影响。", fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim) },
+            title = { Text("清空这一局的记忆？", fontFamily = Display, color = Ink.Text) },
+            text = { Text("核心记忆和全部对话记忆都会删掉，她会忘记你们之间发生过的事。角色状态不受影响。", fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim) },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.clearMemories(ownerId)
+                    vm.clearMemoryFor(ownerId)
                     confirmClear = false
                 }) { Text("清空", color = Ink.Rose) }
             },

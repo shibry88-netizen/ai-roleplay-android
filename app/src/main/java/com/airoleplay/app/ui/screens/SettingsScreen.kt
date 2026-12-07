@@ -70,6 +70,7 @@ import com.airoleplay.app.data.Store
 import com.airoleplay.app.data.SummaryConfig
 import com.airoleplay.app.domain.ImagePrompt
 import com.airoleplay.app.domain.PreDoc
+import com.airoleplay.app.domain.Summary
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.JingField
@@ -654,14 +655,14 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(14.dp))
                             StepperRow(
-                                "记忆间隔",
-                                "每 ${cfg.memoryRounds} 轮",
+                                "对话记忆间隔",
+                                "每 ${cfg.memoryRounds} 轮一条",
                                 onMinus = { update(cfg.copy(memoryRounds = (cfg.memoryRounds - 1).coerceIn(2, 20))) },
                                 onPlus = { update(cfg.copy(memoryRounds = (cfg.memoryRounds + 1).coerceIn(2, 20))) }
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "每隔这么多轮，自动把对话压缩成一条记忆，注入之后的 prompt。",
+                                "每隔这么多轮，把这一段对话压成一条对话记忆。它是碎片，会被淘汰、按相关度召回；攒够几条再折叠成核心记忆。",
                                 style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
                             )
                         }
@@ -670,13 +671,13 @@ fun SettingsScreen(
                 }
 
                 item {
-                    SectionTitle("记忆摘要", "聊得再久也不忘主线")
+                    SectionTitle("核心记忆", "聊得再久也不忘主线")
                     Spacer(Modifier.height(12.dp))
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
                             ToggleRow(
-                                "启用摘要",
-                                "把多条记忆折叠成一段主线，永不淘汰；关掉就只靠记忆条目",
+                                "启用核心记忆",
+                                "把多条对话记忆折叠成一条主线，永不淘汰；关掉就只靠对话记忆",
                                 summaryCfg.enabled
                             ) { updateSummary(summaryCfg.copy(enabled = it)) }
                             if (summaryCfg.enabled) {
@@ -708,7 +709,7 @@ fun SettingsScreen(
                                 }
                                 Spacer(Modifier.height(12.dp))
                                 JingField(
-                                    "摘要模型",
+                                    "重写模型",
                                     summaryCfg.model,
                                     { updateSummary(summaryCfg.copy(model = it.trim())) },
                                     placeholder = "留空就用对话模型",
@@ -716,23 +717,34 @@ fun SettingsScreen(
                                 )
                                 Spacer(Modifier.height(14.dp))
                                 StepperRow(
-                                    "压缩间隔",
-                                    "每 ${summaryCfg.everyMemories} 条记忆",
-                                    onMinus = { updateSummary(summaryCfg.copy(everyMemories = (summaryCfg.everyMemories - 1).coerceIn(2, 12))) },
-                                    onPlus = { updateSummary(summaryCfg.copy(everyMemories = (summaryCfg.everyMemories + 1).coerceIn(2, 12))) }
+                                    "重写间隔",
+                                    "每 ${summaryCfg.everyMemories} 条对话记忆",
+                                    onMinus = { updateSummary(summaryCfg.copy(everyMemories = (summaryCfg.everyMemories - 1).coerceIn(2, 30))) },
+                                    onPlus = { updateSummary(summaryCfg.copy(everyMemories = (summaryCfg.everyMemories + 1).coerceIn(2, 30))) }
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    "每攒够这么多条新记忆压一次；已经压过的不重复压。对话过程中在后台跑，不会卡住回复。",
+                                    "攒够这么多条新的对话记忆，就在后台把「旧核心记忆 + 新记忆」整体重写成一条。已经并进去的不重复压，不会卡住回复。",
                                     style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
                                 )
                                 Spacer(Modifier.height(14.dp))
                                 StepperRow(
-                                    "摘要长度",
-                                    "${summaryCfg.maxChars} 字",
-                                    onMinus = { updateSummary(summaryCfg.copy(maxChars = (summaryCfg.maxChars - 100).coerceIn(300, 1500))) },
-                                    onPlus = { updateSummary(summaryCfg.copy(maxChars = (summaryCfg.maxChars + 100).coerceIn(300, 1500))) }
+                                    "核心记忆长度",
+                                    "${summaryCfg.maxChars} 字 · ≈${(summaryCfg.maxChars * 1.5f).toInt() / 1000}K token",
+                                    onMinus = { updateSummary(summaryCfg.copy(maxChars = (summaryCfg.maxChars - 500).coerceIn(500, Summary.MAX_CHARS_LIMIT))) },
+                                    onPlus = { updateSummary(summaryCfg.copy(maxChars = (summaryCfg.maxChars + 500).coerceIn(500, Summary.MAX_CHARS_LIMIT))) }
                                 )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "只有一条，每轮整段注入。超过模型上下文三成会按节裁剪，优先丢最早的事；模型写不了这么长时，会自动降到它能写的长度。",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                ToggleRow(
+                                    "按上下文自动裁剪",
+                                    "关掉就按上面的字数原样注入；上下文小的模型会直接报错",
+                                    summaryCfg.autoFit
+                                ) { updateSummary(summaryCfg.copy(autoFit = it)) }
                             }
                         }
                     }

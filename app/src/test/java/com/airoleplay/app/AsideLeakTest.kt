@@ -144,8 +144,8 @@ class AsideLeakTest {
             summary = "她答应了周末去看海。"
         )
 
-        val summaryAt = text.indexOf("【剧情摘要】")
-        val memoryAt = text.indexOf("【记忆】")
+        val summaryAt = text.indexOf("【核心记忆】")
+        val memoryAt = text.indexOf("【对话记忆】")
         assertTrue(summaryAt > 0)
         assertTrue(memoryAt > summaryAt)
         assertTrue(text.contains("她答应了周末去看海"))
@@ -153,7 +153,7 @@ class AsideLeakTest {
 
     @Test
     fun blankSummaryAddsNoSection() {
-        assertFalse(build().contains("【剧情摘要】"))
+        assertFalse(build().contains("【核心记忆】"))
     }
 
     // ---------- 前置文档 ----------

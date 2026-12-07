@@ -3,72 +3,224 @@ package com.airoleplay.app.domain
 import com.airoleplay.app.data.MemoryNode
 
 /**
- * 剧情摘要。
+ * 核心记忆（旧名「剧情摘要」）。
  *
- * 做法取自 RisuAI 的 SuperMemory：不追求「记住每一句」，而是把旧内容反复折叠成一段
- * 越写越准的主线摘要，再和新增记忆合并重写。这样聊到几百轮，开头发生的事仍然在。
+ * 分两层：
+ *  - 对话记忆 = 每 N 轮一条的原始碎片，会被淘汰、按相关度召回；
+ *  - 核心记忆 = 碎片反复折叠成的一条主线，只有一条，永不淘汰，整段注入。
  *
- * 和记忆条目的分工：
- *  - 记忆条目 = 原始素材，随时间被淘汰；
- *  - 摘要 = 折叠后的主线，永不淘汰，每次整段注入。
+ * 做法取自 RisuAI 的 SuperMemory / MemGPT 的 core memory：不追求「记住每一句」，
+ * 而是把旧内容反复重写成一段越写越准的主线。区别在于这里不让模型自己决定何时改，
+ * 而是由 [com.airoleplay.app.data.SummaryConfig.everyMemories] 定量触发，行为可预测。
  *
- * 摘要刻意不带数值（m/d/de/shame）。数值是当下的状态，写进历史摘要只会让模型
+ * 核心记忆刻意不带数值（m/d/de/shame）。数值是当下的状态，写进历史只会让模型
  * 拿旧数值当现状，反而更容易串。
  */
 object Summary {
 
-    fun system(maxChars: Int): String = buildString {
-        appendLine("你是剧情记录员。任务是把「已有摘要」和「新增记忆」合并成一段更完整的新摘要。")
+    /** 分节式核心记忆的四个小节，顺序即注入顺序。 */
+    val SECTIONS = listOf("人物与关系", "已发生的事", "约定与承诺", "未解悬念")
+
+    /** 超过这个字数就必须分节，否则模型会写成流水账并靠重复凑字数。 */
+    private const val STRUCTURED_FROM = 1500
+
+    /** 允许用户填的上限。再高已经超过多数模型的单次输出能力。 */
+    const val MAX_CHARS_LIMIT = 12000
+
+    fun system(maxChars: Int): String {
+        val target = maxChars.coerceIn(300, MAX_CHARS_LIMIT)
+        return if (target <= STRUCTURED_FROM) narrative(target) else structured(target)
+    }
+
+    /** 短核心记忆：一段话叙述就够，分节反而浪费 token。 */
+    private fun narrative(target: Int): String = buildString {
+        appendLine("你是剧情记录员。任务是把「已有记忆」和「新增记忆」合并成一段更完整的新记忆。")
         appendLine("要求：")
-        appendLine("1. 不超过 ${maxChars.coerceIn(200, 2000)} 字，写不满就写短，不要凑字数。")
+        appendLine("1. 不超过 $target 字，写不满就写短，不要凑字数。")
         appendLine("2. 按时间顺序叙述已经发生的事，用「他/她/名字」指人，不要用「玩家」「用户」。")
         appendLine("3. 必须保住这些：人物与称呼、地点、约定与承诺、关系的变化、还没解决的悬念。")
         appendLine("4. 只写发生过的事。不写评价、不写心理分析、不推测后续、不编造没出现过的细节。")
-        appendLine("5. 直接输出摘要正文。不要标题、不要「摘要：」前缀、不要解释你做了什么。")
+        appendLine("5. 直接输出正文。不要标题、不要「摘要：」前缀、不要解释你做了什么。")
     }
 
-    fun user(oldSummary: String, memories: List<MemoryNode>): String = buildString {
-        if (oldSummary.isNotBlank()) {
-            appendLine("【已有摘要】")
-            appendLine(oldSummary.trim())
+    /** 长核心记忆：固定四节，按比例分配预算。 */
+    private fun structured(target: Int): String = buildString {
+        appendLine("你是剧情记录员。任务是把「已有核心记忆」和「新增记忆」合并重写成一份完整的核心记忆。")
+        appendLine("这份记忆会整段注入角色扮演，是她记得的全部过往，必须准确、可查、不重复。")
+        appendLine()
+        appendLine("严格按下面四节输出，标题一字不改：")
+        appendLine("## 人物与关系")
+        appendLine("## 已发生的事")
+        appendLine("## 约定与承诺")
+        appendLine("## 未解悬念")
+        appendLine()
+        appendLine("要求：")
+        appendLine("1. 总长不超过 $target 字。建议占比：人物与关系 20%，已发生的事 55%，约定与承诺 15%，未解悬念 10%。")
+        appendLine("2. 「已发生的事」按时间顺序写，每件事一到三句，写清谁做了什么、结果如何。")
+        appendLine("3. 用名字或「他/她」指人，不要写「玩家」「用户」。")
+        appendLine("4. 已有核心记忆里的事实默认全部保留。只有与新记忆冲突时才改，改的时候以新记忆为准。")
+        appendLine("5. 写不满就写短。禁止为凑字数重复、扩写、补充没出现过的细节。")
+        appendLine("6. 不要写心理分析、不要评价人物、不要推测后续。")
+        appendLine("7. 直接输出正文。不要开场白，不要「核心记忆：」前缀，不要解释你做了什么。")
+    }
+
+    fun user(oldCore: String, memories: List<MemoryNode>): String = buildString {
+        if (oldCore.isNotBlank()) {
+            appendLine("【已有核心记忆】")
+            appendLine(oldCore.trim())
             appendLine()
         } else {
-            appendLine("【已有摘要】（还没有，这是第一次整理）")
+            appendLine("【已有核心记忆】（还没有，这是第一次整理）")
             appendLine()
         }
         appendLine("【新增记忆】")
         memories.forEach { appendLine("- ${it.text}") }
+        if (oldCore.isNotBlank() && memories.size <= 3) {
+            appendLine()
+            appendLine("（新增内容很少：只修改受影响的小节，其余原文照抄，不要重写全文。）")
+        }
     }
 
-    /** 该不该压一次。 */
+    /** 该不该重写一次。 */
     fun needsSummary(totalMemories: Int, summarizedCount: Int, every: Int): Boolean {
         if (every <= 0) return false
         if (totalMemories <= 0) return false
         return totalMemories - summarizedCount.coerceAtLeast(0) >= every
     }
 
+    /** 中文按 1 字 ≈ 1.5 token 估，宁可高估。 */
+    fun estimateTokens(text: String): Int = (text.length * 1.5f).toInt()
+
     /**
-     * 清洗模型返回的摘要。
+     * 按上下文预算裁剪核心记忆。
      *
-     * 模型偶尔会自作主张加标题、加代码块、把「摘要：」写出来，甚至会先解释一遍
+     * 8000 字核心记忆 ≈ 12000 token，塞进 8K 上下文的模型会直接把 prompt 撑爆，
+     * 表现是接口报错或者模型开始胡说。这里按节裁剪：人物与约定优先保住，
+     * 「已发生的事」丢掉最早的段落——近的事比远的事更有用。
+     *
+     * @param budgetChars 允许占用的字数
+     */
+    fun fit(core: String, budgetChars: Int): String {
+        val text = core.trim()
+        if (text.isEmpty()) return text
+        if (text.length <= budgetChars) return text
+        if (budgetChars <= 0) return ""
+
+        val parts = splitSections(text)
+        // 没有节结构（短记忆或老数据）：按段落保留尾部，近的事更重要
+        if (parts.size <= 1) return tailFit(text, budgetChars)
+
+        val head = parts.firstOrNull { it.first == "人物与关系" }?.second.orEmpty()
+        val events = parts.firstOrNull { it.first == "已发生的事" }?.second.orEmpty()
+        val promises = parts.firstOrNull { it.first == "约定与承诺" }?.second.orEmpty()
+        val open = parts.firstOrNull { it.first == "未解悬念" }?.second.orEmpty()
+
+        // 四个标题 + 空行的固定开销
+        val bodyBudget = (budgetChars - 48).coerceAtLeast(80)
+
+        // 人物、约定、悬念各自设上限，剩下的全给「已发生的事」。
+        // 不能按注入顺序先到先得：事件一节往往最长，会把约定和悬念挤成零。
+        fun clamp(src: String, ratio: Float): String {
+            if (src.isEmpty()) return ""
+            val cap = (bodyBudget * ratio).toInt().coerceAtLeast(60)
+            return if (src.length <= cap) src else headFit(src, cap)
+        }
+
+        val headOut = clamp(head, 0.30f)
+        val promiseOut = clamp(promises, 0.18f)
+        val openOut = clamp(open, 0.12f)
+        val fixed = headOut.length + promiseOut.length + openOut.length
+        val eventRoom = (bodyBudget - fixed).coerceAtLeast(0)
+        val eventOut = when {
+            events.isEmpty() || eventRoom < 80 -> ""
+            events.length <= eventRoom -> events
+            else -> tailFit(events, eventRoom)
+        }
+
+        return buildString {
+            if (headOut.isNotBlank()) appendLine("## 人物与关系").appendLine(headOut).appendLine()
+            if (eventOut.isNotBlank()) appendLine("## 已发生的事").appendLine(eventOut).appendLine()
+            if (promiseOut.isNotBlank()) appendLine("## 约定与承诺").appendLine(promiseOut).appendLine()
+            if (openOut.isNotBlank()) appendLine("## 未解悬念").appendLine(openOut)
+        }.trim()
+    }
+
+    /** 按 `## 标题` 切节。没有标题就返回单节，title 为空。 */
+    fun splitSections(text: String): List<Pair<String, String>> {
+        val lines = text.lines()
+        val out = mutableListOf<Pair<String, String>>()
+        var title: String? = null
+        val buf = StringBuilder()
+        fun flush() {
+            val body = buf.toString().trim()
+            if (title != null || body.isNotEmpty()) out += (title ?: "") to body
+            buf.clear()
+            title = null
+        }
+        for (line in lines) {
+            val t = line.trim()
+            if (t.startsWith("##")) {
+                flush()
+                title = t.removePrefix("##").trim()
+            } else {
+                buf.appendLine(line)
+            }
+        }
+        flush()
+        return out.filter { it.first.isNotEmpty() || it.second.isNotEmpty() }
+    }
+
+    /** 保留尾部（最近的内容），在开头标一句省略提示。 */
+    private fun tailFit(text: String, budget: Int): String {
+        if (text.length <= budget) return text
+        val note = "（早期内容已省略）\n"
+        val room = (budget - note.length).coerceAtLeast(60)
+        var cut = text.length - room
+        // 尽量从段落开头切，避免半句话
+        val nl = text.indexOf('\n', cut)
+        if (nl in 0 until text.length - 40) cut = nl + 1
+        return note + text.substring(cut).trimStart()
+    }
+
+    /** 保留头部，末尾标省略。 */
+    private fun headFit(text: String, budget: Int): String {
+        if (text.length <= budget) return text
+        val note = "\n（下略）"
+        val room = (budget - note.length).coerceAtLeast(40)
+        var cut = room
+        val stop = text.lastIndexOfAny(charArrayOf('。', '！', '？', '\n'), cut)
+        if (stop > room / 2) cut = stop + 1
+        return text.substring(0, cut).trimEnd() + note
+    }
+
+    /**
+     * 清洗模型返回的核心记忆。
+     *
+     * 模型偶尔会自作主张加标题、加代码块、把「核心记忆：」写出来，甚至会先解释一遍
      * 自己做了什么。这些都直接进 prompt，必须在这里挡住。
      */
     fun clean(raw: String, maxChars: Int): String {
+        val limit = maxChars.coerceIn(300, MAX_CHARS_LIMIT)
         var t = raw.trim()
         // 去掉 ``` 围栏。去完可能又露出前导换行，必须再 trim 一次，
         // 否则下面的 ^ 前缀匹配会落空（^ 只认字符串开头）。
         t = t.replace(Regex("(?m)^\\s*```[a-zA-Z]*\\s*$"), "").trim()
         // 去掉常见的自述开头
-        t = t.replace(Regex("^(好的|好，|以下是|这是|我为你|已为你)[^\\n]{0,30}\\n+"), "").trim()
-        t = t.replace(Regex("^(剧情)?摘要[:：]\\s*"), "")
+        t = t.replace(Regex("^(好的|好，|以下是|这是|我为你|已为你)[^\\n]{0,40}\\n+"), "").trim()
+        t = t.replace(Regex("^(剧情)?(核心记忆|摘要)[:：]\\s*"), "")
         t = TextRepair.fixLines(t)
         // 压掉连续空行
         t = t.replace(Regex("\\n{3,}"), "\n\n").trim()
-        // 保护性截断：模型不听话时兜底，宁可少一句也不要几千字灌进 prompt
-        val cap = (maxChars.coerceIn(200, 2000) * 1.6f).toInt()
+        // 保护性截断：模型不听话时兜底。允许 1.4 倍余量，再把尾巴切在段落边界上。
+        val cap = (limit * 1.4f).toInt()
         if (t.length > cap) {
-            val cut = t.lastIndexOfAny(charArrayOf('。', '！', '？', '\n'), cap)
-            t = if (cut > cap / 2) t.substring(0, cut + 1) else t.substring(0, cap)
+            val para = t.lastIndexOf("\n\n", cap)
+            val sentence = t.lastIndexOfAny(charArrayOf('。', '！', '？', '\n'), cap)
+            t = when {
+                para > cap / 2 -> t.substring(0, para)
+                sentence > cap / 2 -> t.substring(0, sentence + 1)
+                else -> t.substring(0, cap)
+            }
         }
         return t.trim()
     }

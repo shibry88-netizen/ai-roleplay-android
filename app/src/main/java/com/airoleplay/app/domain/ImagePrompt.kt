@@ -45,6 +45,77 @@ object ImagePrompt {
     fun styleOf(key: String): Style = styles.firstOrNull { it.key == key } ?: styles.first()
 
     /**
+     * 本地生图（LocalDream / SD）用的角色锚：纯英文 tag，没有汉字也没有句子。
+     *
+     * 云端模型（gpt-image）能读中文散文，本地 CLIP 读不了——汉字在它词表里命中率为零，
+     * 进去就是占位符。所以两条链路必须用两套外观：云端读 `appearance`，本地读这里。
+     */
+    fun looksForLocal(character: Character): String {
+        val manual = character.appearanceTags.trim()
+        return if (manual.isNotBlank()) TagDict.normalizeManual(manual)
+        else TagDict.autoTags(character.appearance)
+    }
+
+    /**
+     * 本地生图（LocalDream / SD）的完整提示词：七个槽位的填空题。
+     *
+     * 和云端版 [build] 的根本区别是**不写句子**。CLIP 对词序列的注意力随位置衰减，
+     * 而且 77 token 之后直接截断，散文体进去只会把后半段喂给虚空。
+     *
+     * 槽位顺序就是权重顺序：人 → 景 → 衣 → 神态 → 动作 → 景别。
+     * 前两个槽位一辈子不许动，它们是「每张图都是同一个人」的唯一保证。
+     */
+    fun buildLocal(
+        character: Character,
+        state: CharState,
+        /** 这一帧的动作，来自状态卡的 frame；为空则退回按数值猜的姿态。 */
+        frame: String = "",
+        styleKey: String = "anime"
+    ): String {
+        val parts = mutableListOf("best quality", if (styleKey == "photoreal") "realistic" else "anime")
+        parts += looksForLocal(character)
+        TagDict.sceneTags(state.scene).takeIf { it.isNotBlank() }?.let { parts += it }
+        // 穿着是持续状态：模型没换装时沿用上一轮，从没给过就按场景兜底。
+        state.outfit.trim().ifBlank { TagDict.outfitFor(state.scene) }
+            .takeIf { it.isNotBlank() }?.let { parts += it }
+        emotionTags(state).takeIf { it.isNotBlank() }?.let { parts += it }
+        frame.trim().takeIf { it.isNotBlank() }?.let { parts += it.take(80) }
+        parts += "medium shot"
+        return parts.joinToString(", ")
+    }
+
+    /** 本地版的负面词。独立字段传给接口，不占正向的 77 token。 */
+    const val LOCAL_NEGATIVE =
+        "lowres, worst quality, low quality, bad anatomy, bad hands, extra fingers, " +
+            "missing fingers, watermark, text, signature, blurry, jpeg artifacts"
+
+    /**
+     * 数值 → 表情 tag。
+     *
+     * 和云端版 [emotion] 分开写，因为那边是给 gpt-image 读的散文，这边只有几个 token 的额度。
+     * 羞耻度排第一：它是最视觉化的维度，也是养成系统里玩家最想「看见」的进度。
+     */
+    fun emotionTags(state: CharState): String {
+        val out = mutableListOf<String>()
+        when {
+            state.shame >= 75 -> out += listOf("heavy blush", "averted eyes")
+            state.shame >= 50 -> out += "blush"
+            state.shame >= 30 -> out += "faint blush"
+        }
+        when {
+            state.m < 30 -> out += listOf("sad", "head down")
+            state.m < 45 -> out += "tired eyes"
+            state.m >= 76 -> out += "soft smile"
+        }
+        when {
+            state.d >= 70 -> out += "leaning close"
+            state.d < 30 -> out += "arms crossed"
+        }
+        if (state.de >= 60) out += "relaxed"
+        return out.distinct().take(5).joinToString(" ")
+    }
+
+    /**
      * 界面按钮发出去的话，不是剧情。
      *
      * 原来这两条会原样进提示词，所以点一次「继续」，画面里就只剩「继续」两个字可画。
@@ -86,7 +157,9 @@ object ImagePrompt {
         moment: String = ""
     ): String {
         val style = styleOf(styleKey)
-        val looks = character.appearance.trim()
+        // 手填的标签优先：用户既然写了英文，就是想要这个精确描述，不该再被中文外观覆盖。
+        val manual = character.appearanceTags.trim()
+        val looks = if (manual.isNotBlank()) TagDict.normalizeManual(manual) else character.appearance.trim()
         val fromDesc = looks.isBlank() && character.desc.isNotBlank()
         // scene 没更新过时，至少别退回角色卡的初始地点——那一退，画面就永远停在开场。
         val place = moment.trim().substringBefore('，').substringBefore('。').trim().take(60)

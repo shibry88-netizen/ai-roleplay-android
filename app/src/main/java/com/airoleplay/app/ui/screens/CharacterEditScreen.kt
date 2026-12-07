@@ -44,6 +44,7 @@ import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ImageStore
 import com.airoleplay.app.data.newId
+import com.airoleplay.app.domain.TagDict
 import com.airoleplay.app.ui.components.Avatar
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.GlassCard
@@ -268,7 +269,13 @@ fun CharacterEditScreen(
                         "外貌特征", draft.appearance, { draft = draft.copy(appearance = it) },
                         placeholder = "发色与长度、瞳色、身高体型、常穿的衣服、身上能一眼认出的细节。\n例：银灰短发到下颌，左眉一道浅疤，常年穿深蓝引航员外套，袖口磨白。",
                         minHeight = 120,
-                        hint = "对话时会照这个演，出图时直接当提示词"
+                        hint = "对话时会照这个演"
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    LookTagsField(
+                        value = draft.appearanceTags,
+                        appearance = draft.appearance,
+                        onChange = { draft = draft.copy(appearanceTags = it) }
                     )
                     Spacer(Modifier.height(16.dp))
                     JingField(
@@ -432,6 +439,50 @@ fun CharacterEditScreen(
             )
         }
         }
+    }
+}
+
+/**
+ * 出图标签：留空则按「外貌特征」自动翻译，手填则原样优先。
+ *
+ * 下面那行小字是**实际会发出去的串**，不是用户输入的原样。
+ * 中文会被翻成英文 tag，所以必须让用户看见翻译结果，否则他写了一堆中文
+ * 以为生效了，实际进 CLIP 全是占位符。
+ */
+@Composable
+private fun LookTagsField(value: String, appearance: String, onChange: (String) -> Unit) {
+    val auto = remember(appearance) { TagDict.autoTags(appearance) }
+    val effective = remember(value, auto) {
+        if (value.isBlank()) auto else TagDict.normalizeManual(value)
+    }
+    val tokens = remember(effective) { TagDict.estimateTokens(effective) }
+    val over = tokens > 60
+
+    JingField(
+        "出图标签", value, onChange,
+        placeholder = if (auto == "1girl") "留空则按「外貌特征」自动翻译" else auto,
+        minHeight = 56,
+        hint = when {
+            value.isBlank() -> "自动 · 可改"
+            value.any { it in '\u4e00'..'\u9fff' } -> "中文会转成英文"
+            else -> "手填优先"
+        }
+    )
+    Spacer(Modifier.height(7.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(
+            effective,
+            style = TextStyle(
+                fontFamily = Body, fontSize = 11.sp, lineHeight = 16.sp,
+                color = if (over) Ink.Rose else Ink.TextFaint
+            ),
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "≈$tokens/77",
+            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = if (over) Ink.Rose else Ink.TextFaint)
+        )
     }
 }
 

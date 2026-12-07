@@ -84,7 +84,7 @@ object Prompt {
         player: PlayerProfile = PlayerProfile(),
         /** 用户上传的前置文档，拼在所有内容最前面。 */
         preDoc: String = "",
-        /** 折叠后的剧情主线，比单条记忆更早、更完整。 */
+        /** 核心记忆：折叠后的主线，比单条对话记忆更早、更完整。 */
         summary: String = "",
         /** 今天到期的事，如「去露营」。 */
         plansToday: List<String> = emptyList(),
@@ -173,15 +173,15 @@ object Prompt {
             }
         }
 
-        // 摘要在前、记忆在后：先给主线，再给碎片，模型才不会把碎片当全部。
+        // 核心记忆在前、对话记忆在后：先给主线，再给碎片，模型才不会把碎片当全部。
         if (summary.isNotBlank()) {
-            appendLine("【剧情摘要】（你们之前发生过的事，已经成立，不要说没发生过）")
+            appendLine("【核心记忆】（你们之间发生过的一切，已成立，不要说没发生过、不要重新认识）")
             appendLine(summary.trim())
             appendLine()
         }
 
         if (memories.isNotEmpty()) {
-            appendLine("【记忆】（较近发生的事，不要重复询问）")
+            appendLine("【对话记忆】（最近发生的事，比核心记忆更细；两者冲突时以对话记忆为准）")
             // 调用方已经挑过一轮，这里的上限只是防止异常数据把 prompt 撑爆
             memories.takeLast(20).forEach { appendLine("- ${it.text}") }
             appendLine()
@@ -223,8 +223,11 @@ object Prompt {
 
         appendLine("【输出格式】")
         appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
-        appendLine("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null}</state>")
+        appendLine("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null}</state>")
         appendLine("四项均为**本轮增量**，整数，范围 -8 到 8，没有变化写 0。")
+        // 出图字段必须纯英文：CLIP 词表里汉字命中率为零，写中文等于什么都没写，还会挤掉英文。
+        appendLine("outfit 只在**换装**时给：3-5 个英文小写词，例如 \"white pajamas\"；没换装一律写 null，不要重复描述上一轮的穿着。")
+        appendLine("frame 每轮都给：3-6 个英文小写词，写这一轮的身体动作，例如 \"sitting on bed knees drawn up\"。只写动作，不写心情、不写场景、不写句子、不许出现中文。")
         // scene 直接决定出图的背景。原来写「可留空」，模型就一路留空，画面永远停在角色卡的初始地点。
         appendLine("scene 写这一轮结束时人在哪、周围什么样（地点、光线、两人的位置），会直接用于出图。换场了必须写；只有完全没挪地方、也没换时间才留空。")
         // 减半由 DaySkip 在代码里结算（见 AppViewModel.commit）。这里只交代「别重复扣」，
@@ -354,6 +357,8 @@ object Prompt {
                 reason = s("reason") ?: "",
                 scene = s("scene"),
                 thought = s("thought"),
+                outfit = s("outfit")?.let { langGuard(it) },
+                frame = s("frame")?.let { langGuard(it) },
                 planWhen = planStr("when"),
                 planWhat = planStr("what")
             )
@@ -412,12 +417,26 @@ object Prompt {
         return StateDelta(m = m, d = d, de = de, shame = shame, reason = reason)
     }
 
+    /**
+     * 出图字段的语言闸门：含任何汉字就整段作废。
+     *
+     * 不做「清洗掉中文再拼」——CLIP 词表里汉字命中率为零，一个中文词就能把后面的英文
+     * 挤出 77 token 的窗口；与其留半句垃圾，不如让上层走兜底（查场景默认值）。
+     */
+    private fun langGuard(s: String): String? {
+        val t = s.trim()
+        if (t.isEmpty()) return null
+        if (t.any { it in '\u4e00'..'\u9fff' }) return null
+        return t.lowercase().take(80)
+    }
+
     fun apply(state: CharState, delta: StateDelta): CharState = state.copy(
         m = (state.m + delta.m).coerceIn(0, 100),
         d = (state.d + delta.d).coerceIn(0, 100),
         de = (state.de + delta.de).coerceIn(0, 100),
         shame = (state.shame + delta.shame).coerceIn(0, 100),
         scene = delta.scene ?: state.scene,
-        thought = delta.thought ?: state.thought
+        thought = delta.thought ?: state.thought,
+        outfit = delta.outfit ?: state.outfit
     )
 }

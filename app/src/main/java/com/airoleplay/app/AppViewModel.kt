@@ -395,6 +395,23 @@ class AppViewModel @JvmOverloads constructor(
         startTurn(lastUser.text, appendUser = false)
     }
 
+    /**
+     * 核心记忆本轮能占多少字。
+     *
+     * 预算按模型上下文算：30% 给核心记忆，其余留给角色设定、历史和回复。
+     * 8K 上下文只放得下约 1600 字，128K 基本不裁。不这么做的话，
+     * 用户按 8000 字导出的核心记忆会让 8K 模型每次请求都爆上下文。
+     */
+    private fun coreBudgetChars(model: String, cfg: SummaryConfig): Int {
+        // 关掉自动裁剪就完全不裁：用户手写的 12000 字也该整段进去
+        if (!cfg.autoFit) return Int.MAX_VALUE
+        val ctx = ModelCatalog.lookup(model).contextTokens ?: 8192
+        val tokens = (ctx * 0.30f).toInt()
+        // 不拿 maxChars 封顶：maxChars 是「生成多长」，不是「注入多长」。
+        // 手写超过它的内容，只要上下文放得下就该完整保留。
+        return (tokens / 1.5f).toInt().coerceAtLeast(300)
+    }
+
     private fun startTurn(rawText: String, appendUser: Boolean) {
         val text = rawText.trim()
         if (text.isEmpty() || generating) return
@@ -468,7 +485,14 @@ class AppViewModel @JvmOverloads constructor(
             supplements = memberSupplements,
             player = store.profile.value,
             preDoc = store.preDocText(),
-            summary = save?.summary.orEmpty(),
+            // 关掉「核心记忆」就既不生成也不注入：设置页写的是「只靠对话记忆」，
+            // 留着旧核心记忆继续注入会和开关说明不符。
+            summary = if (store.summaryConfig.value.enabled) {
+                Summary.fit(
+                    save?.summary.orEmpty(),
+                    coreBudgetChars(store.config.value.model, store.summaryConfig.value)
+                )
+            } else "",
             // 计划按游戏内天数注入，不进记忆池：池子会淘汰，计划越久越不能丢。
             // 各取 3 条封顶：同一天堆七八个约定只会稀释注意力。
             plansToday = PlanBook.today(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
@@ -800,7 +824,9 @@ class AppViewModel @JvmOverloads constructor(
         val all = store.data.value.memories.filter { it.saveId == saveId }.sortedBy { it.ts }
         if (!Summary.needsSummary(all.size, save.summarizedCount, cfg.everyMemories)) return
         val from = save.summarizedCount.coerceIn(0, all.size)
-        val pending = all.drop(from)
+        // 一次最多折 40 条：积压太多时先折最早的一批，剩下的下一轮补。
+        // 全塞进去会把摘要模型的输入撑爆，结果是一条记忆都没记住。
+        val pending = all.drop(from).take(MAX_PENDING)
         if (pending.isEmpty()) return
 
         summaryJobs[saveId] = viewModelScope.launch {
@@ -809,43 +835,69 @@ class AppViewModel @JvmOverloads constructor(
         }
     }
 
-    private suspend fun summarize(saveId: String, from: Int, pending: List<MemoryNode>, cfg: SummaryConfig) {
+    private suspend fun summarize(saveId: String, from: Int, pending: List<MemoryNode>, cfg: SummaryConfig): Boolean {
         val chat = store.config.value
+        val targetModel = cfg.modelOr(chat.model)
+        val ctx = ModelCatalog.lookup(targetModel).contextTokens ?: 8192
+        // 输出最多吃上下文的 60%，剩下的留给旧核心记忆和新记忆。
+        // 不这么算的话，8K 模型收到「写 8000 字」的请求会直接失败，
+        // 表现是核心记忆永远不更新，而不是写短一点。
+        val outTokens = (cfg.maxChars * 1.7f).toInt()
+            .coerceAtMost((ctx * 0.60f).toInt())
+            .coerceIn(600, MAX_SUMMARY_TOKENS)
         // 复用对话 API 时只换模型名与采样参数：温度压低，摘要要稳不要花
         val api = if (cfg.reuseChatApi || cfg.base.isBlank() || cfg.key.isBlank()) {
             chat.copy(
-                model = cfg.modelOr(chat.model),
+                model = targetModel,
                 temperature = 0.3f,
-                maxTokens = (cfg.maxChars * 2).coerceIn(300, 2000),
+                maxTokens = outTokens,
                 reasoningEffort = "auto"
             )
         } else {
             ApiConfig(
                 base = cfg.base,
                 key = cfg.key,
-                model = cfg.modelOr(chat.model),
+                model = targetModel,
                 format = chat.format,
                 temperature = 0.3f,
-                maxTokens = (cfg.maxChars * 2).coerceIn(300, 2000),
+                maxTokens = outTokens,
                 reasoningEffort = "auto"
             )
         }
-        if (api.base.isBlank() || api.key.isBlank() || api.model.isBlank()) return
+        if (api.base.isBlank() || api.key.isBlank() || api.model.isBlank()) return false
 
-        val old = store.save(saveId)?.summary.orEmpty()
-        val sb = StringBuilder()
-        // 没有超时的话，一次卡住的请求会永久占住「同一存档只跑一个」的名额
-        withTimeoutOrNull(SUMMARY_TIMEOUT) {
-            llm.stream(api, Summary.system(cfg.maxChars), emptyList(), Summary.user(old, pending))
-                .collect { sb.append(it) }
+        // 旧核心记忆也按输入预算裁一次：8000 字的旧记忆 + 8000 字的新输出，
+        // 8K 模型的请求会被直接拒掉。
+        val inputChars = ((ctx - outTokens) / 1.5f).toInt()
+        val coreRoom = (inputChars - pending.size * 60 - 400).coerceAtLeast(300)
+        val old = Summary.fit(store.save(saveId)?.summary.orEmpty(), coreRoom)
+        // 目标字数按模型能力收窄。设置里填 8000 是「最多 8000」，不是「必须写满」。
+        val effectiveChars = minOf(cfg.maxChars, (outTokens / 1.7f).toInt())
+        val sys = Summary.system(effectiveChars)
+        val usr = Summary.user(old, pending)
+
+        suspend fun once(mt: Int): String {
+            val sb = StringBuilder()
+            // 没有超时的话，一次卡住的请求会永久占住「同一存档只跑一个」的名额
+            withTimeoutOrNull(summaryTimeout(effectiveChars)) {
+                llm.stream(api.copy(maxTokens = mt), sys, emptyList(), usr).collect { sb.append(it) }
+            }
+            return sb.toString()
         }
-        val text = Summary.clean(sb.toString(), cfg.maxChars)
-        if (text.isBlank()) return
+
+        // 大 max_tokens 会被部分网关直接 400 拒掉。降到 4096 再试一次：
+        // 宁可这次写得短一点，也不要整个重写失败、核心记忆停在旧版本。
+        val raw = runCatching { once(outTokens) }.getOrElse {
+            if (outTokens > 4096) runCatching { once(4096) }.getOrDefault("") else ""
+        }
+        val text = Summary.clean(raw, cfg.maxChars)
+        if (text.isBlank()) return false
         // 压缩期间用户可能点了「清空记忆」：这条摘要已经过期，写回去等于清空失败
         val alive = store.data.value.memories.count { m -> pending.any { it.id == m.id } }
-        if (alive == 0) return
+        if (alive == 0) return false
         // 记「压到第几条」，不能用当前总数：压缩期间可能又新增了记忆，那部分还没压
         store.updateSaveSummary(saveId, text, from + pending.size)
+        return true
     }
 
     private fun splitGroup(text: String, group: GroupChat, save: SaveSlot? = null): List<Pair<Character?, String>> {
@@ -1144,8 +1196,59 @@ class AppViewModel @JvmOverloads constructor(
             .filter { if (saveId != null) it.saveId == saveId else it.ownerId == ownerId }
             .sortedBy { it.ts }
 
+    /** 当前角色所在的存档。记忆页要拿核心记忆，而核心记忆挂在存档上。 */
+    fun saveForOwner(ownerId: String): SaveSlot? {
+        // 只认同一个角色的对话：从角色卡直接进记忆页时，activeChatId 可能还停在别人身上
+        val fromChat = activeChatId
+            ?.let { store.chat(it) }
+            ?.takeIf { it.ownerId == ownerId }
+            ?.saveId
+        return store.save(fromChat) ?: store.data.value.saves.firstOrNull { it.ownerId == ownerId }
+    }
+
+    /** 核心记忆本轮实际会注入多少字。8000 字在 8K 模型上只进得去一千多字。 */
+    fun coreInjectedChars(ownerId: String): Int {
+        val cfg = store.summaryConfig.value
+        if (!cfg.enabled) return 0
+        val save = saveForOwner(ownerId) ?: return 0
+        return Summary.fit(save.summary, coreBudgetChars(store.config.value.model, cfg)).length
+    }
+
     fun deleteMemory(id: String) = store.deleteMemory(id)
     fun clearMemories(ownerId: String) = store.clearMemories(ownerId)
+
+    /** 清空这一局的核心记忆 + 全部对话记忆，让下一轮从头重建。 */
+    fun clearMemoryFor(ownerId: String) {
+        val save = saveForOwner(ownerId) ?: return
+        store.clearMemoryFor(save.id)
+    }
+
+    /** 手动改核心记忆正文。改完不推进 summarizedCount，下一轮仍会按增量重写。 */
+    fun saveCoreText(ownerId: String, text: String) {
+        val save = saveForOwner(ownerId) ?: return
+        store.updateCoreText(save.id, text.trim())
+    }
+
+    /**
+     * 立刻重写一次核心记忆，不等攒够条数。
+     *
+     * 只吃「还没并进去」的那部分；已经并过的不会重复烧 token。
+     * 单次最多 [MAX_PENDING] 条，积压更多就分几次补——比一次塞 80 条把上下文撑爆安全。
+     */
+    fun rebuildCoreNow(ownerId: String, onDone: (Boolean, String) -> Unit = { _, _ -> }) {
+        val save = saveForOwner(ownerId) ?: return onDone(false, "还没开始对话")
+        val cfg = store.summaryConfig.value
+        if (!cfg.enabled) return onDone(false, "核心记忆已关闭，先在设置里打开")
+        val all = store.data.value.memories.filter { it.saveId == save.id }.sortedBy { it.ts }
+        val from = save.summarizedCount.coerceIn(0, all.size)
+        val pending = all.drop(from).take(MAX_PENDING)
+        if (pending.isEmpty()) return onDone(false, "没有新的对话记忆")
+
+        viewModelScope.launch {
+            val ok = runCatching { summarize(save.id, from, pending, cfg) }.getOrDefault(false)
+            onDone(ok, if (ok) "核心记忆已更新" else "重写失败，检查摘要模型配置")
+        }
+    }
 
     /** 把一份存档的进度拨回初始档。模板的初始状态本来就没被改过，不用动。 */
     fun resetSaveState(saveId: String) {
@@ -1172,6 +1275,19 @@ class AppViewModel @JvmOverloads constructor(
     private companion object {
         /** 摘要单次最多等这么久。超时就放弃，下一轮会再试。 */
         const val SUMMARY_TIMEOUT = 90_000L
+
+        /** 单次重写最多吃这么多条对话记忆，积压更多就分几次补。 */
+        const val MAX_PENDING = 40
+
+        /** 摘要接口的 max_tokens 硬上限。再高多数网关直接 400。 */
+        const val MAX_SUMMARY_TOKENS = 16_000
+
+        /**
+         * 重写核心记忆的超时。按目标字数算：模型输出速度约 20-40 token/秒，
+         * 8000 字要 12000 token，固定 90 秒必然中途掐断，白白浪费一次请求。
+         */
+        fun summaryTimeout(maxChars: Int): Long =
+            (60_000L + maxChars * 40L).coerceIn(90_000L, 420_000L)
     }
 }
 

@@ -124,11 +124,19 @@ class Store(context: Context) {
 
     private fun loadSummaryConfig(): SummaryConfig {
         val raw = configPrefs.getString("summary_config", null) ?: return SummaryConfig()
-        return try {
+        val cfg = try {
             json.decodeFromString<SummaryConfig>(raw)
         } catch (t: Throwable) {
-            SummaryConfig()
+            return SummaryConfig()
         }
+        // 3.11.0 把「摘要」升级成「核心记忆」，默认字数从 600 提到 8000。
+        // 老用户存着旧默认值，不迁的话升级后还是 600 字，等于没改。
+        // 只在仍是旧默认时迁移：已经手改过别的数值就不动。
+        return if (cfg.maxChars == 600 && cfg.everyMemories == 4) {
+            // 不在这里写回：属性初始化期间 _summaryConfig 还没赋值。
+            // 内存里先按新默认跑，用户下次改设置时自然落盘。
+            cfg.copy(maxChars = 8000, everyMemories = 6)
+        } else cfg
     }
 
     fun saveSummaryConfig(cfg: SummaryConfig) {
@@ -317,7 +325,27 @@ class Store(context: Context) {
 
     fun addMemory(node: MemoryNode) = update { d -> d.copy(memories = d.memories + node) }
 
-    fun deleteMemory(id: String) = update { d -> d.copy(memories = d.memories.filterNot { it.id == id }) }
+    /**
+     * 删一条对话记忆。
+     *
+     * 如果它已经并进核心记忆（下标小于 summarizedCount），计数要跟着减一。
+     * 不减的话「已压条数」会比实际总数还大，之后要攒很久才会再触发重写，
+     * 表现就是核心记忆长期停在旧版本。
+     */
+    fun deleteMemory(id: String) = update { d ->
+        val node = d.memories.find { it.id == id }
+        val rest = d.memories.filterNot { it.id == id }
+        val saves = if (node?.saveId != null) {
+            val all = d.memories.filter { it.saveId == node.saveId }.sortedBy { it.ts }
+            val idx = all.indexOfFirst { it.id == id }
+            d.saves.map { s ->
+                if (s.id == node.saveId && idx >= 0 && idx < s.summarizedCount) {
+                    s.copy(summarizedCount = (s.summarizedCount - 1).coerceAtLeast(0))
+                } else s
+            }
+        } else d.saves
+        d.copy(memories = rest, saves = saves)
+    }
 
     fun clearMemories(ownerId: String) = update { d ->
         d.copy(
@@ -325,7 +353,9 @@ class Store(context: Context) {
             // 摘要也是记忆。只清条目不清摘要，用户点完「清空」她还会记得，
             // 而且 summarizedCount 不归零会让下一轮少压几条。
             saves = d.saves.map {
-                if (it.ownerId == ownerId && it.summary.isNotEmpty()) it.copy(summary = "", summarizedCount = 0) else it
+                if (it.ownerId == ownerId && it.summary.isNotEmpty()) {
+                    it.copy(summary = "", summarizedCount = 0, coreAt = 0L)
+                } else it
             }
         )
     }
@@ -360,10 +390,29 @@ class Store(context: Context) {
         })
     }
 
-    /** 写剧情摘要。[summarizedCount] 记录压到第几条记忆，下次只压新增部分。 */
+    /** 写核心记忆。[summarizedCount] 记录压到第几条记忆，下次只压新增部分。 */
     fun updateSaveSummary(saveId: String, summary: String, summarizedCount: Int) = update { d ->
         d.copy(saves = d.saves.map {
-            if (it.id == saveId) it.copy(summary = summary, summarizedCount = summarizedCount) else it
+            if (it.id == saveId) {
+                it.copy(summary = summary, summarizedCount = summarizedCount, coreAt = System.currentTimeMillis())
+            } else it
         })
+    }
+
+    /** 手动编辑核心记忆：只改正文，不动 [SaveSlot.summarizedCount]。 */
+    fun updateCoreText(saveId: String, text: String) = update { d ->
+        d.copy(saves = d.saves.map {
+            if (it.id == saveId) it.copy(summary = text, coreAt = System.currentTimeMillis()) else it
+        })
+    }
+
+    /** 清空核心记忆与全部对话记忆，让下一轮从头重建。 */
+    fun clearMemoryFor(saveId: String) = update { d ->
+        d.copy(
+            memories = d.memories.filterNot { it.saveId == saveId },
+            saves = d.saves.map {
+                if (it.id == saveId) it.copy(summary = "", summarizedCount = 0, coreAt = 0L) else it
+            }
+        )
     }
 }

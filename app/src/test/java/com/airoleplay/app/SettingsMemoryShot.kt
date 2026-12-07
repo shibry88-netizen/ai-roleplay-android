@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * 设置页新增的两块：前置文档、记忆摘要。
+ * 设置页新增的两块：前置文档、核心记忆。
  *
  * 只截图，不写像素断言——这里要看的是排版有没有重叠、文字有没有被截断，
  * 那种问题编译器发现不了，只能靠眼睛。
@@ -50,7 +50,7 @@ class SettingsMemoryShot {
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/81-settings-predoc-empty.png")
 
-        rule.onNode(hasScrollAction()).performScrollToNode(hasText("记忆摘要"))
+        rule.onNode(hasScrollAction()).performScrollToNode(hasText("核心记忆"))
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/82-settings-summary.png")
     }

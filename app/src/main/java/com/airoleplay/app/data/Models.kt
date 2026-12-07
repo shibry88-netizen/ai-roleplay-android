@@ -9,7 +9,14 @@ data class CharState(
     val de: Int = 10,
     val shame: Int = 40,
     val scene: String = "",
-    val thought: String = ""
+    val thought: String = "",
+    /**
+     * 当前穿着，英文小写 tag，例如 `white pajamas`。
+     *
+     * 必须跟 scene 一样**存成持续状态**，不能让模型每轮重新描述——每次措辞不同，
+     * 出图就会每张换一套衣服。留空时按场景查 [com.airoleplay.app.domain.TagDict.outfitFor]。
+     */
+    val outfit: String = ""
 )
 
 @Serializable
@@ -21,6 +28,14 @@ data class Character(
     val desc: String = "",
     /** 外貌特征：发色瞳色、身高体型、常穿的衣服、身上能一眼认出的细节。对话与出图都读它。 */
     val appearance: String = "",
+    /**
+     * 出图标签：英文小写、逗号分隔，例如 `1girl, long black hair, red eyes, slim`。
+     *
+     * 为什么单独存一份中文外观不够用：CLIP 词表里汉字命中率为零，中文进提示词会被
+     * 换成占位符，等于什么都没写。留空时由 [com.airoleplay.app.domain.TagDict] 自动翻译；
+     * 手填则原样透传，只做小写化与中文段翻译。
+     */
+    val appearanceTags: String = "",
     val persona: String = "",
     val scenario: String = "",
     val greeting: String = "",
@@ -149,14 +164,16 @@ data class SaveSlot(
     /** 群聊存档才有。 */
     val group: GroupChat? = null,
     /**
-     * 剧情摘要：多条记忆递归压缩成的一段主线。
+     * 核心记忆：多条对话记忆反复折叠成的一段主线，只有一条。
      *
-     * 记忆条目是「每 N 轮一条」的碎片，聊到几十轮以后，早期碎片会被挤出召回窗口。
-     * 摘要不参与淘汰，永远整段注入，所以「她答应过什么」「你们去过哪」这类主线不会丢。
+     * 对话记忆是「每 N 轮一条」的碎片，聊到几十轮以后，早期碎片会被挤出召回窗口。
+     * 核心记忆不参与淘汰，永远整段注入，所以「她答应过什么」「你们去过哪」这类主线不会丢。
      */
     val summary: String = "",
     /** 已经并进 [summary] 的记忆条数。只压新增的那部分，避免重复烧 token。 */
     val summarizedCount: Int = 0,
+    /** 核心记忆上次重写的时间。0 表示还没生成过。 */
+    val coreAt: Long = 0L,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
@@ -294,10 +311,17 @@ data class SummaryConfig(
     val base: String = "",
     val key: String = "",
     val model: String = "",
-    /** 每积累这么多条新记忆压一次；0 表示关闭 */
-    val everyMemories: Int = 4,
-    /** 摘要长度上限（字） */
-    val maxChars: Int = 600
+    /** 每积累这么多条新记忆重写一次核心记忆；0 表示关闭 */
+    val everyMemories: Int = 6,
+    /** 核心记忆长度上限（字） */
+    val maxChars: Int = 8000,
+    /**
+     * 按当前模型上下文自动裁剪核心记忆。
+     *
+     * 8000 字 ≈ 12000 token。8K 上下文的模型塞不下，不裁就会报错或开始胡说。
+     * 关掉只在明确知道自己在干什么时用（比如确定模型 128K）。
+     */
+    val autoFit: Boolean = true
 ) {
     /** 真正发请求前要用的模型名：留空就用对话模型。 */
     fun modelOr(chatModel: String): String = model.ifBlank { chatModel }
@@ -350,5 +374,9 @@ data class StateDelta(
     val thought: String? = null,
     /** 本轮提到的新约定，模型给了就用；没给走本地正则兜底。 */
     val planWhen: String? = null,
-    val planWhat: String? = null
+    val planWhat: String? = null,
+    /** 换装时才给，英文小写 tag。null 表示没换，沿用上一轮的。 */
+    val outfit: String? = null,
+    /** 这一帧的身体动作，3-6 个英文小写词。每轮都给，出图用。 */
+    val frame: String? = null
 )

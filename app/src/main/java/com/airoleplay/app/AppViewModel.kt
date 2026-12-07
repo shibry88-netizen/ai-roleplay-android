@@ -1312,14 +1312,9 @@ class AppViewModel @JvmOverloads constructor(
     }
 
     private fun visiblePart(raw: String): String {
-        val start = raw.indexOf("<state>")
-        val body = if (start >= 0) {
-            val end = raw.indexOf("</state>", start)
-            if (end >= 0) (raw.substring(0, start) + raw.substring(end + 8)).trim()
-            else raw.substring(0, start).trim()
-        } else raw.trim()
-        // 流式过程中就修，避免先看到一屏乱码再突然变成正常中文
-        return TextRepair.fixLines(body)
+        // 乱码、状态块、模型自带的 <<<AT_BEG>>> 分段标记，全在这一处剥。
+        // 流式过程中就洗，避免先看到一屏尖括号再突然消失——那种闪烁比慢一点更让人不安。
+        return TextRepair.fixLines(Prompt.stripResidue(raw))
     }
 
     private fun saveNow() {

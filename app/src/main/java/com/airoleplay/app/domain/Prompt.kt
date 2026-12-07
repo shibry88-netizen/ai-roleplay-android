@@ -65,6 +65,26 @@ object Prompt {
     private val looseRe = Regex("\\{\\s*\"m\"\\s*:[\\s\\S]*?\\}")
     private val fenceRe = Regex("^\\s*```(json)?", RegexOption.IGNORE_CASE)
 
+    /**
+     * 模型偶尔会自己发明分段标记，把一轮回复切成好几块：
+     *
+     * ```
+     * ……她想说点什么。
+     * <<<AT_END>>><<<AT_BEG>>>
+     * <state>{...}</state>
+     * 她将最后一页翻过……
+     * ```
+     *
+     * 这套 `<<<AT_BEG>>>` / `<<<AT_END>>>` 不属于境的协议（境只用 `<state>`），
+     * 是模型从角色卡示例或自己的习惯里带来的。不剥掉就会原样显示在气泡里，
+     * 用户看到的是满屏尖括号。三连尖括号加大写词在中文叙事里不可能出现，
+     * 所以按控制标记处理是安全的。
+     */
+    private val atMarkRe = Regex("<<<\\s*/?\\s*[A-Za-z][A-Za-z0-9_]*\\s*>>>")
+
+    /** 连续三个以上换行压成两个：剥掉标记后常留下成片空行。 */
+    private val blankRunRe = Regex("\\n{3,}")
+
     fun build(
         name: String,
         desc: String,
@@ -244,6 +264,9 @@ object Prompt {
         appendLine("【输出格式】")
         appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
         appendLine("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null}</state>")
+        // 模型会从角色卡示例里学会 <<<AT_BEG>>> / <<<AT_END>>>，把一轮写成好几段，
+        // 状态块夹在中间。这不在境的协议里，写进去只会原样显示给玩家。
+        appendLine("一轮只输出一个状态块，且在开头。不要输出 <<<AT_BEG>>>、<<<AT_END>>> 之类的分段标记——境不认这种格式。")
         appendLine("四项均为**本轮增量**，整数，范围 -8 到 8，没有变化写 0。")
         // 出图字段必须纯英文：CLIP 词表里汉字命中率为零，写中文等于什么都没写，还会挤掉英文。
         appendLine("outfit 只在**换装**时给：3-5 个英文小写词，例如 \"white pajamas\"；没换装一律写 null，不要重复描述上一轮的穿着。")
@@ -358,9 +381,36 @@ object Prompt {
         "天亮", "天黑", "入夜", "第二天", "次日", "隔天", "翌日", "一觉醒来"
     )
 
+    /**
+     * 把正文里漏出来的协议残片清干净。
+     *
+     * 三个入口都要走这里：存库前（[splitState]）、流式显示（AppViewModel.visiblePart）、
+     * 气泡渲染。最后一道是给已经存进库的老消息兜底的——脏文本已经落盘，回不了炉，
+     * 只能显示时再洗一遍。
+     */
+    fun stripResidue(raw: String): String {
+        var t = atMarkRe.replace(raw, "")
+        // <state> 可能不止一个：模型把一轮写成好几段时，每段都可能塞一个。
+        // 之前的实现只处理第一处外加一处残留，多出来的就原样显示了。
+        while (true) {
+            val open = t.indexOf("<state>", ignoreCase = true)
+            if (open < 0) break
+            val end = t.indexOf("</state>", open, ignoreCase = true)
+            t = when {
+                end > open -> t.removeRange(open, end + 8)
+                else -> {
+                    // 没闭合：砍到第一个 } 为止；连 JSON 都没成形就只砍标签
+                    val close = t.indexOf('}', open)
+                    if (close > open) t.removeRange(open, close + 1)
+                    else t.removeRange(open, open + 7)
+                }
+            }
+        }
+        return t.replace(blankRunRe, "\n\n").trim()
+    }
+
     /** 从模型输出里剥离状态块，返回 [纯文本, 增量]。任何解析异常都不应中断这一轮对话。 */
-    fun splitState(raw: String): Pair<String, StateDelta?> {
-        var delta: StateDelta? = null
+    fun splitState(raw: String): Pair<String, StateDelta?> {        var delta: StateDelta? = null
         var text = raw
         try {
             val block = stateRe.find(raw)
@@ -397,8 +447,9 @@ object Prompt {
         text = fenceRe.replace(text, "")
             .replace("```", "")
             .trim()
-        // 网关把 UTF-8 当 cp1252 解码时，正文会整体变成 å¥¹æŠ¬ 这种形态
-        return TextRepair.fixLines(text) to delta
+        // 网关把 UTF-8 当 cp1252 解码时，正文会整体变成 å¥¹æŠ¬ 这种形态。
+        // 顺序是先修乱码再剥残片：标签本身也可能被解坏，修好才认得出来。
+        return TextRepair.fixLines(stripResidue(text)) to delta
     }
 
     fun parseDelta(jsonText: String): StateDelta? {

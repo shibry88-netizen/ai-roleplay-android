@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.12.0'
+      VERSION_NAME: '3.12.1'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,7 +81,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
-          NOTES="境 3.12.0：技能（Skills）。对话页输入栏左侧新增技能按钮：把 Claude 的 skill 打成 zip，从文件管理器选进来就能上传——只取包里的 SKILL.md，名字和描述从头部的 name/description 读，正文原样保存，不改写、不摘要、不截断。云端存一份，换手机登录同一个账号就能拉回来，本地也留副本，飞行模式照常生效。每个会话单独勾选，勾上的技能全文放在系统提示最前面，压过后面的角色设定；面板里直接显示每个技能的字数，长技能会明显挤占上下文。需要登录云账号。"
+          NOTES="境 3.12.1：上传页补上技能入口。云端页的「上传」现在有两个页签——角色模板 / 技能，技能页签选 zip 就能传，不用再绕到对话页；传完仍要去对话页勾选启用（每个会话单独选）。技能本身同 3.12.0：只读 SKILL.md 正文，原样保存、原文放在系统提示最前面，不改写、不摘要、不截断。"
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

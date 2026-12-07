@@ -650,7 +650,7 @@ class AppViewModel @JvmOverloads constructor(
         return chat.enabledSkills.mapNotNull { byId[it] }.filter { it.body.isNotBlank() }
     }
 
-    fun uploadSkill(chatId: String, parsed: SkillZip.Parsed, onDone: (Boolean, String) -> Unit) {
+    fun uploadSkill(chatId: String?, parsed: SkillZip.Parsed, onDone: (Boolean, String) -> Unit) {
         viewModelScope.launch {
             cloud.uploadSkill(parsed.name, parsed.summary, parsed.body)
                 .onSuccess { id ->
@@ -668,7 +668,7 @@ class AppViewModel @JvmOverloads constructor(
                     )
                     skills = skills.filterNot { it.id == id } + item
                     store.saveSkills(skills)
-                    store.chat(chatId)?.let { c ->
+                    chatId?.let { cid -> store.chat(cid) }?.let { c ->
                         if (id > 0 && id !in c.enabledSkills) {
                             store.upsertChat(
                                 c.copy(enabledSkills = c.enabledSkills + id, updatedAt = now)

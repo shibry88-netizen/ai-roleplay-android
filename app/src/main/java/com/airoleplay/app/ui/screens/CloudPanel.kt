@@ -3,6 +3,7 @@ package com.airoleplay.app.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.OpenableColumns
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,6 +48,7 @@ import coil.compose.AsyncImage
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ImageStore
+import com.airoleplay.app.domain.SkillZip
 import com.airoleplay.app.net.AdminUser
 import com.airoleplay.app.net.InviteItem
 import com.airoleplay.app.ui.components.GhostButton
@@ -397,14 +399,14 @@ fun CloudPanel(vm: AppViewModel, onLogin: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("模板", style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, color = Ink.Text))
+                    Text("上传", style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, color = Ink.Text))
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        "把本机的角色发布到「模板」页，所有人可一键取用",
+                        "角色模板发布到「册」页；技能存到云端，在对话页按会话启用",
                         style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
                     )
                     Spacer(Modifier.height(12.dp))
-                    GhostButton("选择一个角色上传") { uploading = true }
+                    GhostButton("上传角色模板 / 技能") { uploading = true }
                 }
             }
         }
@@ -501,6 +503,8 @@ internal fun UploadTemplateSheet(
     var picking by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
+    /** 0 = 角色模板，1 = 技能。上传页共用一套外框，换的只是中间的表单。 */
+    var tab by remember { mutableStateOf(0) }
 
     lateinit var launchPicker: () -> Unit
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -543,14 +547,20 @@ internal fun UploadTemplateSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp)
         ) {
-            Text("发布为模板", style = TextStyle(fontFamily = Display, fontSize = 19.sp, color = Ink.Text))
+            Text("上传", style = TextStyle(fontFamily = Display, fontSize = 19.sp, color = Ink.Text))
             Spacer(Modifier.height(4.dp))
             Text(
-                "选一个自己写的角色。内置角色不建议发布。",
+                "角色模板发布到「册」页；技能存到云端，在对话页按会话启用。",
                 style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
             )
 
             Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                UploadTab("角色模板", tab == 0) { tab = 0 }
+                UploadTab("技能", tab == 1) { tab = 1 }
+            }
+            Spacer(Modifier.height(16.dp))
+            if (tab == 0) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
@@ -702,6 +712,9 @@ internal fun UploadTemplateSheet(
                     }
                 }
             }
+            } else {
+                SkillUploadPane(vm, onDismiss, onResult)
+            }
         }
     }
 }
@@ -716,5 +729,143 @@ private fun SmallPill(text: String, onClick: () -> Unit) {
             .padding(horizontal = 11.dp, vertical = 6.dp)
     ) {
         Text(text, style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim))
+    }
+}
+
+@Composable
+private fun UploadTab(text: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (on) Ink.SurfaceMax else Ink.Surface)
+            .border(1.dp, if (on) Ink.Gold.copy(alpha = 0.5f) else Ink.Line, RoundedCornerShape(999.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text,
+            style = TextStyle(
+                fontFamily = Body, fontSize = 11.5.sp,
+                color = if (on) Ink.Gold else Ink.TextDim,
+                fontWeight = if (on) FontWeight.Medium else FontWeight.Normal
+            )
+        )
+    }
+}
+
+/**
+ * 技能上传表单。
+ *
+ * 和对话页那个面板共用同一套解析（[SkillZip]），只是这里没有会话上下文，
+ * 传完不自动启用，只提示去哪里勾。
+ */
+@Composable
+private fun SkillUploadPane(
+    vm: AppViewModel,
+    onDismiss: () -> Unit,
+    onResult: (Boolean, String) -> Unit
+) {
+    val context = LocalContext.current
+    var parsed by remember { mutableStateOf<SkillZip.Parsed?>(null) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var fileName by remember { mutableStateOf("") }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull()
+        if (bytes == null || bytes.isEmpty()) {
+            err = "这个文件读不出来"
+            return@rememberLauncherForActivityResult
+        }
+        fileName = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: "skill.zip"
+        runCatching { SkillZip.parse(bytes, fileName) }
+            .onSuccess { parsed = it; err = null }
+            .onFailure { parsed = null; err = it.message ?: "这个包解析不了" }
+    }
+
+    val p = parsed
+
+    Column {
+        if (p == null) {
+            Text("选一个 Claude skill 包", style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "压缩包里要有 SKILL.md。只读这一份正文，附件不解析；正文原样保存，不改写、不摘要、不截断。",
+                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+            )
+            Spacer(Modifier.height(16.dp))
+            GhostButton("选择 zip 文件") {
+                err = null
+                picker.launch(
+                    arrayOf(
+                        "application/zip",
+                        "application/x-zip-compressed",
+                        "application/octet-stream",
+                        "text/markdown",
+                        "text/plain"
+                    )
+                )
+            }
+        } else {
+            Text(p.name, style = TextStyle(fontFamily = Display, fontSize = 16.sp, color = Ink.Text))
+            if (p.summary.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(p.summary, style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim))
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "${p.body.length} 字 · 来自 $fileName",
+                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+            )
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Ink.SurfaceMax)
+                    .border(1.dp, Ink.LineSoft, RoundedCornerShape(10.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(10.dp)
+            ) {
+                Text(
+                    p.body.take(1000) + if (p.body.length > 1000) "\n…" else "",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim, lineHeight = 16.sp)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            SmallPill("换一个文件") { parsed = null; err = null }
+        }
+
+        if (err != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(err!!, style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose))
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) { GhostButton("取消") { onDismiss() } }
+            Box(Modifier.weight(1.2f)) {
+                PrimaryButton(
+                    text = if (busy) "上传中…" else "上传技能",
+                    enabled = !busy && p != null
+                ) {
+                    val skill = parsed ?: return@PrimaryButton
+                    busy = true
+                    err = null
+                    vm.uploadSkill(null, skill) { ok, text ->
+                        busy = false
+                        if (ok) onResult(true, "$text，去对话页勾选启用") else err = text
+                    }
+                }
+            }
+        }
     }
 }

@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -199,7 +200,7 @@ fun ChatScreen(
                     }
                 }
                 if (vm.imaging) {
-                    item { DevelopingRow(character, group, vm.imageHint) }
+                    item { DevelopingRow(character, group, vm.imageHint, vm.imageStep, vm.imageTotal) }
                 }
                 item { Spacer(Modifier.height(6.dp)) }
             }
@@ -519,7 +520,13 @@ private fun ImageBubble(speaker: Character?, name: String?, path: String, onOpen
 
 /** 出图没有 token 流，只能给一个会呼吸的占位，让等待有形状。 */
 @Composable
-private fun DevelopingRow(character: Character?, group: GroupChat?, hint: String = "") {
+internal fun DevelopingRow(
+    character: Character?,
+    group: GroupChat?,
+    hint: String = "",
+    step: Int = 0,
+    total: Int = 0
+) {
     val transition = rememberInfiniteTransition(label = "developing")
     val glow by transition.animateFloat(
         initialValue = 0.35f,
@@ -527,6 +534,9 @@ private fun DevelopingRow(character: Character?, group: GroupChat?, hint: String
         animationSpec = infiniteRepeatable(tween(1400), RepeatMode.Reverse),
         label = "glow"
     )
+    // 采样进度：LocalDream 每步推一条，这里平滑到新值，避免一格一格地跳。
+    val target = if (total > 0) (step.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val fraction by animateFloatAsState(target, tween(400), label = "progress")
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Avatar(character?.emoji ?: "✦", character?.avatar, character?.accent ?: 1, 28, Modifier.padding(top = 3.dp))
         Spacer(Modifier.width(9.dp))
@@ -550,7 +560,41 @@ private fun DevelopingRow(character: Character?, group: GroupChat?, hint: String
                     .border(1.dp, Ink.LineSoft, RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Text("◌", style = TextStyle(fontSize = 20.sp, color = Ink.Gold.copy(alpha = glow)))
+                if (total > 0) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        // 自绘细进度条：Material 的默认高度在这个尺寸下太重，也和纸感主题不搭。
+                        Box(
+                            Modifier
+                                .width(120.dp)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(Ink.Line)
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(fraction)
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(Ink.Gold)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "$step / $total 步",
+                            style = TextStyle(fontFamily = Display, fontSize = 11.sp, color = Ink.GoldDeep, letterSpacing = 0.5.sp)
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "${(fraction * 100).toInt()}%",
+                            style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint)
+                        )
+                    }
+                } else {
+                    Text("◌", style = TextStyle(fontSize = 20.sp, color = Ink.Gold.copy(alpha = glow)))
+                }
             }
         }
     }

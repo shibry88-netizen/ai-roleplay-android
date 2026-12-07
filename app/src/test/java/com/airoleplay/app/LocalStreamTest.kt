@@ -124,4 +124,34 @@ class LocalStreamTest {
         assertTrue(e!!.message!!.contains("模型没加载"))
         assertEquals(1, server.requestCount)
     }
+
+    @Test
+    fun `进度事件按步回调给界面`() = runBlocking {
+        val body = buildString {
+            append("""data: {"type":"progress","step":1,"total_steps":4}""" + "\n\n")
+            append("""data: {"type":"progress","step":2,"total_steps":4}""" + "\n\n")
+            // 首步偶尔重复推送，界面要能接受（不报错、不倒退成负数）
+            append("""data: {"type":"progress","step":2,"total_steps":4}""" + "\n\n")
+            append("""data: {"type":"progress","step":4,"total_steps":4}""" + "\n\n")
+            append(completeBody())
+        }
+        server.enqueue(MockResponse().setBody(body))
+
+        val seen = mutableListOf<Pair<Int, Int>>()
+        val bytes = LocalImageClient().generate(cfg(), "1girl") { step, total -> seen += step to total }
+
+        assertArrayEquals(jpeg, bytes)
+        assertEquals(listOf(1 to 4, 2 to 4, 2 to 4, 4 to 4), seen)
+    }
+
+    @Test
+    fun `老版本只给 total 字段也能算进度`() = runBlocking {
+        val body = """data: {"type":"progress","step":3,"total":10}""" + "\n\n" + completeBody()
+        server.enqueue(MockResponse().setBody(body))
+
+        val seen = mutableListOf<Pair<Int, Int>>()
+        LocalImageClient().generate(cfg(), "1girl") { step, total -> seen += step to total }
+
+        assertEquals(listOf(3 to 10), seen)
+    }
 }

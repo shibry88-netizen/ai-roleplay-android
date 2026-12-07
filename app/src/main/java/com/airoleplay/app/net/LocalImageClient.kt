@@ -126,7 +126,6 @@ class LocalImageClient {
         val generationSize: Int = 512
     ) {
         val isDit: Boolean get() = kind in setOf("klein", "qwen21", "zimage")
-        val prefersChinese: Boolean get() = kind == "qwen21"
     }
 
     /**
@@ -310,9 +309,15 @@ class LocalImageClient {
      * 出一张图。
      *
      * @param prompt 已经拼好的英文 tag 串（[com.airoleplay.app.domain.ImagePrompt.buildLocal]）
+     * @param onProgress 采样进度回调（当前步, 总步数）。LocalDream 每步推一条 progress，
+     *        没有进度事件的后端不会调用它，UI 需要能退回不定态。
      * @return JPEG 字节，可直接交给 ImageStore
      */
-    suspend fun generate(img: ImageConfig, prompt: String): ByteArray = withContext(Dispatchers.IO) {
+    suspend fun generate(
+        img: ImageConfig,
+        prompt: String,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): ByteArray = withContext(Dispatchers.IO) {
         val base = baseOf(img)
         if (prompt.isBlank()) throw IOException("提示词为空")
 
@@ -328,19 +333,26 @@ class LocalImageClient {
             put("output_format", "jpeg")
         }.toString().toRequestBody(jsonMedia)
 
+        var lastStep = 0
         try {
             try {
-                streamOnce(base, payload)
+                streamOnce(base, payload) { step, total ->
+                    lastStep = step
+                    onProgress(step, total)
+                }
             } catch (e: IOException) {
                 // 只重试「连接级」的断开：一条进度都没收到就断了，多半是复用了一条
                 // 对面已经关掉的连接，或者上一张刚结束时对面还在收尾。重发一次的
                 // 代价只有一个 TCP 握手。已经跑出进度再断的，是对面推理中途崩了
                 // （内存不够/被冻结），重试只会白等一遍，直接把真实原因报给用户。
                 if (!retryable(e)) throw e
-                streamOnce(base, payload)
+                streamOnce(base, payload) { step, total ->
+                    lastStep = step
+                    onProgress(step, total)
+                }
             }
         } catch (e: IOException) {
-            throw IOException(hint(e, base), e)
+            throw IOException(hint(e, base, lastStep), e)
         }
     }
 
@@ -363,7 +375,11 @@ class LocalImageClient {
      *
      * 单独拆出来是为了让 [generate] 能安全重试；状态全在局部，重试不会串。
      */
-    private fun streamOnce(base: String, payload: RequestBody): ByteArray {
+    private fun streamOnce(
+        base: String,
+        payload: RequestBody,
+        onProgress: (Int, Int) -> Unit
+    ): ByteArray {
         var image: String? = null
         var format: String? = null
         var width = 0
@@ -397,6 +413,15 @@ class LocalImageClient {
                         ?: continue
                     gotData = true
                     when (obj["type"]?.jsonPrimitive?.contentOrNull) {
+                        "progress" -> {
+                            // {"type":"progress","step":5,"total_steps":20,"image":"..."}
+                            // image 是中间预览，只有 show_diffusion_process 打开时才有，不解析。
+                            val step = obj["step"]?.jsonPrimitive?.intOrNull ?: 0
+                            val total = obj["total_steps"]?.jsonPrimitive?.intOrNull
+                                ?: obj["total"]?.jsonPrimitive?.intOrNull
+                                ?: 0
+                            if (total > 0) onProgress(step.coerceIn(0, total), total)
+                        }
                         "complete" -> {
                             image = obj["image"]?.jsonPrimitive?.contentOrNull
                             format = obj["format"]?.jsonPrimitive?.contentOrNull
@@ -495,17 +520,20 @@ class LocalImageClient {
      * 「网络异常」是最没用的错误文案：它让人去查 WiFi，而真实原因八成是
      * 用户切回「境」的时候按了返回键，把 LocalDream 的后台进程关掉了。
      */
-    private fun hint(e: IOException, base: String): String = when {
+    private fun hint(e: IOException, base: String, lastStep: Int = 0): String = when {
         e is PrematureDrop && e.gotData ->
             "生成到一半连接断了（$base）：LocalDream 那台设备多半锁屏了、被系统冻结，或者内存不够把进程杀了。让它保持前台、插着电再试；总在同一张图上断就把尺寸降到 512。"
         e is PrematureDrop ->
             "连上了 $base，但对面收下请求就关了连接：多数是 LocalDream 里模型还没加载。先去 LocalDream 点一次「生成图像」，再按 Home 切回来出图。"
         e is ConnectException -> "连不上本地出图服务（$base）：8081 没有在监听。先在 LocalDream 里加载模型，再按 Home 回桌面切过来——按返回键会把它关掉。"
         e is SocketTimeoutException -> {
-            if (e.message?.contains("connect", true) != true) {
-                "本地出图超时了。NPU 第一次加载模型比较慢，等它加载完再点一次；尺寸或步数调太高也会变慢。"
-            } else {
-                "连不上本地出图服务（$base）：8081 没有在监听。先在 LocalDream 里加载模型，再按 Home 回桌面切过来。"
+            when {
+                e.message?.contains("connect", true) == true ->
+                    "连不上本地出图服务（$base）：8081 没有在监听。先在 LocalDream 里加载模型，再按 Home 回桌面切过来。"
+                lastStep > 0 ->
+                    "本地出图卡住了：跑到第 $lastStep 步之后 5 分钟没有新进度。这台设备可能过热降频，或者内存不够；把尺寸降一档、步数减半再试。"
+                else ->
+                    "本地出图等了 5 分钟，一步都没跑起来。多半是模型还在加载或被系统冻结——回 LocalDream 看一眼，等它显示就绪再出图。"
             }
         }
         else -> e.message ?: "本地出图失败"

@@ -347,14 +347,11 @@ data class ImageConfig(
      */
     val localPrompt: String = "auto",
     /**
-     * 本地出图前，先用对话模型把中文剧情翻成 LocalDream 的标准英文 tag。
+     * 翻译模型复用对话模型的地址、密钥与协议；关掉才用下面三项。
      *
-     * SD1.5 / SDXL 的 CLIP 词表里没有汉字，中文进去等于占位符，还会把后面的英文一起挤掉。
-     * 而动作、神态偏偏是模型用中文写的（状态卡的 frame / reason），所以 tag 链路必须有这层翻译。
-     * 只影响 tag 链路；DiT 长段落本来就能读中文，不需要翻。
+     * 本地出图固定先翻译，没有开关：CLIP 词表里没有汉字，DiT 的文本编码器虽然能读中文，
+     * 但中英混排时英文 tag 的权重要比中文句子稳定得多。统一走英文，模型之间才可比较。
      */
-    val localTranslate: Boolean = false,
-    /** 翻译复用对话模型的地址、密钥与协议；关掉才用下面三项 */
     val localTranslateReuse: Boolean = true,
     /** 独立翻译模型的地址，留空则沿用对话模型 */
     val localTranslateBase: String = "",

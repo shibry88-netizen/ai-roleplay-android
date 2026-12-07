@@ -4,12 +4,14 @@ import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ImageConfig
 import com.airoleplay.app.domain.ImagePrompt
+import com.airoleplay.app.domain.ImageTranslate
 import com.airoleplay.app.net.LocalImageClient
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -64,7 +66,7 @@ class LocalModelTest {
         assertTrue(list[0].isDit)
         assertEquals(1024, list[0].generationSize)
         assertEquals("qwen21", list[1].kind)
-        assertTrue(list[1].prefersChinese)
+        assertTrue(list[1].isDit)
         assertEquals("sd15", list[2].kind)
         assertTrue(!list[2].isDit)
     }
@@ -121,21 +123,19 @@ class LocalModelTest {
     }
 
     @Test
-    fun `中文长提示词把设定写成段落`() {
+    fun `中文设定也会拼成全英文长段落`() {
         val c = Character(id = "c1", name = "阿离", appearance = "银白长发，紫罗兰色眼睛，身形纤细")
         val st = CharState(scene = "雪夜的车站", outfit = "黑色大衣", m = 80, shame = 55, d = 70)
-        val zh = ImagePrompt.buildProse(
-            c, st, frame = "leaning on the railing", moment = "", styleKey = "anime", chinese = true
+        val p = ImagePrompt.buildProse(
+            c, st, frame = "leaning on the railing", styleKey = "anime"
         )
-        assertTrue(zh, zh.contains("阿离"))
-        assertTrue(zh, zh.contains("银白长发"))
-        assertTrue(zh, zh.contains("黑色大衣"))
-        assertTrue(zh, zh.contains("雪夜的车站"))
-        assertTrue(zh, zh.contains("leaning on the railing"))
-        assertTrue(zh, zh.contains("红晕"))
-        assertTrue(zh, zh.contains("动漫插画"))
-        // 中文版不该混进英文 tag 风格
-        assertTrue(!zh.contains("cinematic film still"))
+        // 外貌走词典、穿着走词典兜底，一个汉字都不能剩
+        assertFalse(p, ImageTranslate.hasChinese(p))
+        assertTrue(p, p.startsWith("A detailed scene featuring a young woman"))
+        assertTrue(p, p.contains("wearing"))
+        assertTrue(p, p.contains("Action: leaning on the railing"))
+        assertTrue(p, p.contains("soft smile"))
+        assertTrue(p, p.contains("anime illustration"))
     }
 
     @Test
@@ -143,7 +143,8 @@ class LocalModelTest {
         val c = Character(id = "c1", name = "阿离", appearance = "silver long hair, violet eyes")
         val st = CharState(scene = "a snowy station", outfit = "black coat", m = 40)
         val en = ImagePrompt.buildProse(c, st, frame = "hands in pockets", styleKey = "photoreal")
-        assertTrue(en, en.startsWith("A detailed scene featuring 阿离"))
+        // 角色名不再写进提示词：中文名会变成汉字 token
+        assertTrue(en, en.startsWith("A detailed scene featuring a young woman"))
         assertTrue(en, en.contains("Setting: a snowy station"))
         assertTrue(en, en.contains("Action: hands in pockets"))
         assertTrue(en, en.contains("photorealistic"))
@@ -151,14 +152,32 @@ class LocalModelTest {
     }
 
     @Test
+    fun `翻译结果替换中文动作与穿着`() {
+        val c = Character(id = "c1", name = "阿离", appearance = "银白长发")
+        val st = CharState(scene = "雪夜的车站", outfit = "黑色大衣")
+        val p = ImagePrompt.buildProse(
+            c, st,
+            frame = "抱着膝盖坐在床边",
+            styleKey = "anime",
+            translated = "sitting on the edge of the bed, knees drawn up",
+            outfitEn = "white cotton pajamas"
+        )
+        assertTrue(p, p.contains("Action: sitting on the edge of the bed, knees drawn up"))
+        assertTrue(p, p.contains("wearing white cotton pajamas"))
+        assertFalse(p, p.contains("抱着膝盖"))
+        assertFalse(p, ImageTranslate.hasChinese(p))
+    }
+
+    @Test
     fun `长提示词是句子而不是 tag 堆`() {
         val c = Character(id = "c1", name = "阿离", appearance = "银白长发")
         val st = CharState(scene = "雪夜的车站")
-        val prose = ImagePrompt.buildProse(c, st, frame = "standing", chinese = true)
-        // 句子感：有句号、有「场景：」这种结构，而不是逗号连缀的 tag
-        assertTrue(prose, prose.contains("。"))
-        assertTrue(prose, prose.contains("场景："))
+        val prose = ImagePrompt.buildProse(c, st, frame = "standing")
+        // 句子感：有句号、有 Setting: 这种结构，而不是逗号连缀的 tag
+        assertTrue(prose, prose.contains("."))
+        assertTrue(prose, prose.contains("Setting:"))
         assertTrue(prose, !prose.startsWith("best quality"))
+        assertFalse(prose, ImageTranslate.hasChinese(prose))
     }
 
     @Test

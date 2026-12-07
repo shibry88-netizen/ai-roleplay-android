@@ -64,4 +64,38 @@ class ImageTranslateTest {
         assertFalse(ImageTranslate.hasChinese("sitting on bed, faint smile"))
         assertFalse(ImageTranslate.hasChinese("1girl, long black hair"))
     }
+
+    @Test
+    fun `解析 action 与 outfit 两段`() {
+        val raw = """
+            action: sitting on the edge of the bed, knees drawn up, looking up
+            outfit: white cotton pajamas, bare feet
+        """.trimIndent()
+        val t = ImageTranslate.parse(raw)
+        assertEquals("sitting on the edge of the bed, knees drawn up, looking up", t.action)
+        assertEquals("white cotton pajamas, bare feet", t.outfit)
+    }
+
+    @Test
+    fun `没有前缀时整段当动作`() {
+        val t = ImageTranslate.parse("sitting on bed, looking away, faint smile")
+        assertEquals("sitting on bed, looking away, faint smile", t.action)
+        assertEquals("", t.outfit)
+    }
+
+    @Test
+    fun `outfit 里的中文与多余 tag 会被丢掉`() {
+        val t = ImageTranslate.parse(
+            "action: sitting on bed\noutfit: 白色睡衣, white cotton pajamas, 光脚, bare feet, long sleeves, loose collar"
+        )
+        assertEquals("sitting on bed", t.action)
+        assertEquals("white cotton pajamas, bare feet, long sleeves, loose collar", t.outfit)
+    }
+
+    @Test
+    fun `穿着为空时不影响动作`() {
+        val t = ImageTranslate.parse("action: standing by the window\noutfit:")
+        assertEquals("standing by the window", t.action)
+        assertEquals("", t.outfit)
+    }
 }

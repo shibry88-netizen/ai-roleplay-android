@@ -54,6 +54,7 @@ import com.airoleplay.app.net.UpdateClient
 import com.airoleplay.app.net.UpdateInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -119,6 +120,11 @@ class AppViewModel @JvmOverloads constructor(
         private set
     /** 出图前的准备提示（加载模型、等待 running），显示在生成占位行里。 */
     var imageHint by mutableStateOf("")
+        private set
+    /** 出图进度：LocalDream 每推一条 progress 更新一次，0 表示还没开始采样。 */
+    var imageStep by mutableStateOf(0)
+        private set
+    var imageTotal by mutableStateOf(0)
         private set
 
     init {
@@ -832,14 +838,15 @@ class AppViewModel @JvmOverloads constructor(
             else -> model.isDit
         }
         var prompt = if (local) {
+            // 先拼一份纯英文兜底；动作与穿着等翻译回来再补。
+            // 翻译失败也不会退回中文——宁可少画一点，也不要把汉字送进文本编码器。
             if (prose) {
                 ImagePrompt.buildProse(
                     character = who,
                     state = currentState,
                     frame = lastCard?.frame.orEmpty(),
                     moment = moment.orEmpty(),
-                    styleKey = img.style,
-                    chinese = model.prefersChinese
+                    styleKey = img.style
                 )
             } else {
                 ImagePrompt.buildLocal(
@@ -861,34 +868,53 @@ class AppViewModel @JvmOverloads constructor(
         }
         lastImagePrompt = prompt
         imaging = true
+        imageStep = 0
+        imageTotal = 0
         imageJob = viewModelScope.launch {
             try {
                 // 本地失败直接报错，不自动回退云端：悄悄换成 gpt-image 会扣额度，
                 // 风格也和 anythingv5 差得远，用户会以为模型坏了。
                 val bytes = if (local) {
+                    // 翻译与「拉起模型」并行：加载模型本来就要几十秒，翻译这几秒藏在里面，
+                    // 两段等待不叠加。翻译失败返回空，提示词退回纯英文兜底。
+                    val translatedJob = async { translateLocalPrompt(img, chat, lastCard, currentState) }
                     // 选了模型就先把它拉起来；没选（localModel 为空）就直接用当前加载的，
                     // 老用法不受影响。
                     localPainter.ensureReady(img) { hint -> imageHint = hint }
                         .getOrElse { throw it }
-                    // 中文进不了 CLIP：模型准备好之后，用对话模型把最后一条消息翻成英文 tag。
-                    // 放在 ensureReady 之后——加载模型本来就要等，先拉模型再翻译，两段等待不叠加思路更顺。
-                    // 翻不出来（超时、没配模型、返回全是中文）就静默用原始提示词，不阻塞出图。
-                    if (!prose && img.localTranslate) {
-                        imageHint = "正在把这一段翻成英文 tag…"
-                        val translated = translateLocalPrompt(img, chat, lastCard, currentState)
-                        imageHint = ""
-                        if (translated.isNotBlank()) {
-                            prompt = ImagePrompt.buildLocal(
+                    val tags = translatedJob.await()
+                    if (tags.action.isNotBlank() || tags.outfit.isNotBlank()) {
+                        prompt = if (prose) {
+                            ImagePrompt.buildProse(
+                                character = who,
+                                state = currentState,
+                                frame = lastCard?.frame.orEmpty(),
+                                moment = moment.orEmpty(),
+                                styleKey = img.style,
+                                translated = tags.action,
+                                outfitEn = tags.outfit
+                            )
+                        } else {
+                            ImagePrompt.buildLocal(
                                 character = who,
                                 state = currentState,
                                 frame = lastCard?.frame.orEmpty(),
                                 styleKey = img.style,
-                                translated = translated
+                                translated = tags.action,
+                                outfitEn = tags.outfit
                             )
-                            lastImagePrompt = prompt
                         }
+                        lastImagePrompt = prompt
                     }
-                    localPainter.generate(img, prompt)
+                    imageHint = ""
+                    // LocalDream 每步都会推一条 progress，转成 0..100 喂给显影行。
+                    // 提交后到第一步之间可能还有几秒排队，先给一句话，别让界面看起来没反应。
+                    imageHint = "已提交，正在采样…"
+                    localPainter.generate(img, prompt) { step, total ->
+                        if (imageHint.isNotEmpty()) imageHint = ""
+                        imageStep = step
+                        imageTotal = total
+                    }
                 } else {
                     painter.generate(img, store.config.value, prompt)
                 }
@@ -922,25 +948,25 @@ class AppViewModel @JvmOverloads constructor(
     /**
      * 把最后一条消息翻成 LocalDream 的英文 tag。
      *
-     * 只服务 tag 链路：DiT 模型读得懂中文长段落，翻了反而丢细节。
-     * 失败返回空串，调用方回退到原始提示词——翻译是增强，不是必需。
+     * 本地两条链路都要翻：CLIP 读不了汉字，DiT 虽然能读，中英混排也会让权重飘。
+     * 失败返回空，调用方退回纯英文兜底——翻译是增强，不是必需，绝不能卡住出图。
      */
     private suspend fun translateLocalPrompt(
         img: ImageConfig,
         chat: ChatSession,
         card: StateCard?,
         state: CharState
-    ): String {
-        val cfg = translateApi(img) ?: return ""
+    ): ImageTranslate.Tags {
+        val cfg = translateApi(img) ?: return ImageTranslate.Tags("", "")
         val last = chat.messages.lastOrNull {
             it.image == null && !it.failed && it.text.isNotBlank()
         }?.text.orEmpty()
         val frame = card?.frame.orEmpty()
-        if (last.isBlank() && frame.isBlank()) return ""
+        if (last.isBlank() && frame.isBlank()) return ImageTranslate.Tags("", "")
         val sb = StringBuilder()
         return try {
-            // 超时说明模型在磨蹭或输出被截断，半截 tag 不如不用
-            val finished = withTimeoutOrNull(20_000) {
+            // 15 秒：短输出足够，再久用户就该觉得卡了。半截 tag 不如不用。
+            val finished = withTimeoutOrNull(15_000) {
                 llm.stream(
                     cfg,
                     ImageTranslate.system(),
@@ -949,11 +975,11 @@ class AppViewModel @JvmOverloads constructor(
                 ).collect { sb.append(it) }
                 true
             }
-            if (finished != true) "" else ImageTranslate.clean(sb.toString())
+            if (finished != true) ImageTranslate.Tags("", "") else ImageTranslate.parse(sb.toString())
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            ""
+            ImageTranslate.Tags("", "")
         }
     }
 

@@ -86,16 +86,9 @@ class SettingsLocalShot {
         rule.onNodeWithText("本地 LocalDream").performClick()
         rule.waitForIdle()
         rule.onAllNodes(hasScrollAction()).onFirst()
-            .performScrollToNode(hasText("出图前用 AI 翻译成英文"))
-        rule.waitForIdle()
-        rule.onRoot().captureRoboImage("build/shots/89-image-translate-off.png")
-
-        rule.onNodeWithText("出图前用 AI 翻译成英文").performClick()
-        rule.waitForIdle()
-        rule.onAllNodes(hasScrollAction()).onFirst()
             .performScrollToNode(hasText("复用对话模型"))
         rule.waitForIdle()
-        rule.onRoot().captureRoboImage("build/shots/90-image-translate-on.png")
+        rule.onRoot().captureRoboImage("build/shots/89-image-translate-default.png")
 
         // 关掉复用：三个输入框全部展开，最容易挤爆的一屏
         rule.onNodeWithText("复用对话模型").performClick()
@@ -103,6 +96,6 @@ class SettingsLocalShot {
         rule.onAllNodes(hasScrollAction()).onFirst()
             .performScrollToNode(hasText("翻译密钥"))
         rule.waitForIdle()
-        rule.onRoot().captureRoboImage("build/shots/91-image-translate-custom.png")
+        rule.onRoot().captureRoboImage("build/shots/90-image-translate-custom.png")
     }
 }

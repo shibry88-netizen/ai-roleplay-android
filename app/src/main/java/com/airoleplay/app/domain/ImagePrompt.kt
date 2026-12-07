@@ -71,8 +71,9 @@ object ImagePrompt {
      * 这些模型用 Qwen3 文本编码器，能读完整句子，77 token 的限制不存在。所以不再做
      * 词表压缩，而是把「长什么样 / 穿什么 / 在哪 / 在做什么 / 什么神情」写成一段。
      *
-     * [chinese] 为 true 时写中文——Qwen-Image 对中文长描述的理解明显更好；FLUX 系
-     * 仍然用英文，它对中文的细节还原不如英文稳定。
+     * **一律英文**，包括 Qwen。文本编码器能读中文，但中英混排时英文 tag 的权重更稳，
+     * 而且角色名、frame、outfit 这些来自对话的中文字段一旦混进来，画面里就可能冒出汉字。
+     * 中文的动作与穿着由 [ImageTranslate] 提前翻好，这里只负责拼装。
      */
     fun buildProse(
         character: Character,
@@ -80,27 +81,24 @@ object ImagePrompt {
         frame: String = "",
         moment: String = "",
         styleKey: String = "anime",
-        chinese: Boolean = false
+        /** 翻译层产出的动作 / 神态 tag；非空时替换中文 frame。 */
+        translated: String = "",
+        /** 翻译层产出的穿着 tag；非空时替换中文 outfit。 */
+        outfitEn: String = ""
     ): String {
-        val look = character.appearance.trim().ifBlank { character.desc.trim() }
-        val outfit = state.outfit.trim().ifBlank { TagDict.outfitFor(state.scene) }
-        val scene = state.scene.trim().ifBlank { moment.trim() }
-        val act = frame.trim().ifBlank { moment.trim() }
-        val mood = if (chinese) moodZh(state) else emotionList(state).joinToString(", ")
+        val look = looksForLocal(character).ifBlank { "a young woman" }
+        // 翻译层最懂这一轮换了什么衣服；其次是用户自己填的英文；最后按场景兜底。
+        val outfit = englishOnly(outfitEn)
+            .ifBlank { englishOnly(state.outfit) }
+            .ifBlank { TagDict.outfitFor(state.scene) }
+        // 场景优先走词典：它会同时给出地点、时间、光线、天气四个维度，
+        // 比一句「深夜的出租屋」信息量大得多。
+        val scene = TagDict.sceneTags(state.scene).ifBlank { englishOnly(state.scene) }
+        val act = translated.trim().ifBlank { englishOnly(frame.trim()) }.ifBlank { englishOnly(moment) }
+        val mood = emotionList(state).joinToString(", ")
 
-        return if (chinese) buildString {
-            append("画面主体是${character.name}")
-            if (look.isNotBlank()) append("，$look")
-            if (outfit.isNotBlank()) append("，身穿$outfit")
-            append("。")
-            if (scene.isNotBlank()) append("场景：$scene。")
-            if (act.isNotBlank()) append("动作：$act。")
-            if (mood.isNotBlank()) append("神情：$mood。")
-            append(styleZh(styleKey))
-            append("。人物面部清晰，构图自然，光影与场景一致，画面完整、细节丰富。")
-        } else buildString {
-            append("A detailed scene featuring ${character.name}")
-            if (look.isNotBlank()) append(", $look")
+        return buildString {
+            append("A detailed scene featuring a young woman, $look")
             if (outfit.isNotBlank()) append(", wearing $outfit")
             append(". ")
             if (scene.isNotBlank()) append("Setting: $scene. ")
@@ -111,33 +109,14 @@ object ImagePrompt {
         }
     }
 
-    /** 中文神态词，和 [emotionTags] 一一对应。 */
-    private fun moodZh(state: CharState): String {
-        val out = mutableListOf<String>()
-        when {
-            state.shame >= 75 -> out += listOf("脸颊泛红", "目光躲闪")
-            state.shame >= 50 -> out += "脸上带着淡淡红晕"
-            state.shame >= 30 -> out += "脸颊微微发红"
-        }
-        when {
-            state.m < 30 -> out += listOf("神情低落", "微微低着头")
-            state.m < 45 -> out += "眼神有些疲惫"
-            state.m >= 76 -> out += "嘴角带着浅浅的笑"
-        }
-        when {
-            state.d >= 70 -> out += "身体自然地靠近对方"
-            state.d >= 40 -> out += "姿态放松"
-        }
-        return out.joinToString("，")
-    }
-
-    private fun styleZh(key: String): String = when (key) {
-        "photoreal" -> "写实摄影风格，自然肤质，柔和窗光，细节锐利"
-        "anime" -> "精致动漫插画风格，干净线条，柔和赛璐璐上色，眼睛有神"
-        "ink" -> "传统水墨画风格，宣纸质感，克制的笔触与淡墨晕染"
-        "film" -> "胶片摄影质感，柯达 Portra 400，暖色高光，轻微颗粒"
-        else -> "电影剧照风格，变形宽银幕，浅景深，青橙色调，细微颗粒"
-    }
+    /**
+     * 只接受不含汉字的文本。
+     *
+     * 中文进本地提示词等于占位符，留着还会把后面的英文一起挤掉（CLIP 只数 token 不认字）。
+     * 宁可不写，也不要写一段读不懂的。
+     */
+    private fun englishOnly(text: String): String =
+        text.trim().takeIf { it.isNotBlank() && !ImageTranslate.hasChinese(it) }.orEmpty()
 
     fun buildLocal(
         character: Character,
@@ -150,16 +129,19 @@ object ImagePrompt {
          *
          * 非空时**替换** frame，而不是追加：frame 是中文的，两个都放会把中文一起带进 CLIP。
          */
-        translated: String = ""
+        translated: String = "",
+        /** 翻译层产出的穿着 tag；非空时替换中文 outfit。 */
+        outfitEn: String = ""
     ): String {
         val parts = mutableListOf("best quality", if (styleKey == "photoreal") "realistic" else "anime")
-        parts += looksForLocal(character)
+        looksForLocal(character).takeIf { it.isNotBlank() }?.let { parts += it }
         TagDict.sceneTags(state.scene).takeIf { it.isNotBlank() }?.let { parts += it }
         // 穿着是持续状态：模型没换装时沿用上一轮，从没给过就按场景兜底。
-        // 但用户填的中文穿着进 CLIP 等于没写，这时退回按场景兜底的英文。
-        val outfit = state.outfit.trim().ifBlank { TagDict.outfitFor(state.scene) }
-        val safeOutfit = if (ImageTranslate.hasChinese(outfit)) TagDict.outfitFor(state.scene) else outfit
-        safeOutfit.takeIf { it.isNotBlank() }?.let { parts += it }
+        // 中文穿着进 CLIP 等于没写，翻译层给了就用它的英文，没给就退回场景兜底的英文。
+        val outfit = englishOnly(outfitEn)
+            .ifBlank { englishOnly(state.outfit) }
+            .ifBlank { TagDict.outfitFor(state.scene) }
+        outfit.takeIf { it.isNotBlank() }?.let { parts += it }
         emotionTags(state).takeIf { it.isNotBlank() }?.let { parts += it }
         // 翻译优先；没开翻译时，含中文的 frame 直接丢掉——汉字在词表里命中率为零，
         // 留着只会占位、把后面的 medium shot 一起挤掉。

@@ -580,12 +580,9 @@ class AppViewModel @JvmOverloads constructor(
      */
     fun testLocalImage(img: ImageConfig, onDone: (Boolean, String) -> Unit) {
         viewModelScope.launch {
-            val ok = localPainter.health(img)
-            onDone(
-                ok,
-                if (ok) "连接正常，LocalDream 在 ${img.localBase} 上"
-                else "连不上 ${img.localBase}。先在 LocalDream 里加载模型，再按 Home 回桌面切过来。"
-            )
+            // 探活走 POST /tokenize，返回的 detail 已经把「端口没开 / 被冻结 / HTTP 错误码」分开了
+            val probe = localPainter.probe(img)
+            onDone(probe.ok, probe.detail)
         }
     }
 

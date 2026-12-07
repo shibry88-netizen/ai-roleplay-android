@@ -1,5 +1,6 @@
 package com.airoleplay.app.net
 
+import android.graphics.Bitmap
 import android.util.Base64
 import com.airoleplay.app.data.ImageConfig
 import kotlinx.coroutines.Dispatchers
@@ -7,6 +8,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -14,36 +16,53 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.ConnectException
+import java.net.Proxy
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 /**
  * LocalDream 本地出图客户端。
  *
- * LocalDream 在手机上起一个 HTTP 服务（`127.0.0.1:8081`），`POST /generate` 用 SSE
- * 流式返回：先若干条 `event: progress`，最后一条 `event: complete`，里面的
- * `image` 是**完整 base64**——前提是请求里带 `output_format: "jpeg"`，
- * 不带的话会走 raw 裸像素路径，解不出来。
+ * 手机上的 LocalDream 在 8081 起一个生成后端（App 里点「生成图像」加载模型后才监听），
+ * 只有两条真正可用的路由：
  *
- * 三条硬约束（都是从调研里踩出来的，别改）：
- *  1. 连接超时必须短。本机连接 5 秒还连不上，就是服务没起，等 30 秒纯属折磨人。
- *  2. 不能重试。本地服务不像云端有负载均衡，重试只会让用户多等一个超时。
- *  3. 失败必须报清楚原因。「网络异常」会让人去查 WiFi，但实际问题通常是
- *     用户按了返回键，LocalDream 被系统杀了。
+ *  - `POST /tokenize`  `{"prompt":"..."}` → `{"count":n,"max_length":77,...}`
+ *  - `POST /generate`  SSE 流，`data:` 行依次是 progress / complete / error
+ *
+ * 两个曾经踩过的坑，写在这里防止再犯：
+ *
+ *  1. **没有 `GET /health`**。客户端库 [ld-api] 从未调用过它，早期按「调研文档」写的
+ *     `GET /health` 探活永远 404，让「测试连接」在服务明明正常时也报「连不上」。
+ *     现在用 `POST /tokenize` 探活：它便宜、稳定，还能顺带拿 `max_length` 确认对面
+ *     确实是 LocalDream（SD1.5 是 77）。
+ *  2. **complete 里的图默认是裸 RGB，不是 JPEG**。字段是 `format:"raw"` 加
+ *     `width/height/channels:3`，base64 解出来是 512×512×3 字节的像素。直接当图片
+ *     交给 BitmapFactory 会解不出来（表现为「返回的不是有效图片」）。只有请求里带
+ *     `output_format:"jpeg"` 且后端版本认这个参数时才回 JPEG——所以两条路都要能处理。
+ *
+ * 另外，本地回环请求必须显式 `Proxy.NO_PROXY`：手机开了代理/VPN 时，系统 ProxySelector
+ * 有可能把 127.0.0.1 也转给代理，报出来的错和「服务没起」一模一样，极难排查。
  */
 class LocalImageClient {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
         // 第一次出图要加载模型，NPU 上几十秒很正常；给到 3 分钟
         .readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
+        .proxy(Proxy.NO_PROXY)
         .build()
+
+    /** 探活只等 4 秒：本机连接 4 秒没回应，再多等也没意义。 */
+    private val probeClient by lazy {
+        client.newBuilder().readTimeout(4, TimeUnit.SECONDS).build()
+    }
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
@@ -63,19 +82,44 @@ class LocalImageClient {
     private fun baseOf(img: ImageConfig): String =
         img.localBase.trim().trimEnd('/').ifBlank { "http://127.0.0.1:8081" }
 
-    /** 探活专用：指向一个只接 TCP 不回包的服务时，用 180 秒的读超时会卡三分钟。 */
-    private val healthClient by lazy {
-        client.newBuilder().readTimeout(3, TimeUnit.SECONDS).build()
+    /** 探活结果：成功时 detail 带一句能证明「对面是 LocalDream」的话。 */
+    data class Probe(val ok: Boolean, val detail: String)
+
+    /**
+     * 探活。设置页的「测试连接」用它。
+     *
+     * 走 `POST /tokenize` 而不是 `GET /health`——后者在 LocalDream 上根本不存在，
+     * 之前的实现因此把「服务正常」误报成「连不上」。
+     */
+    suspend fun probe(img: ImageConfig): Probe = withContext(Dispatchers.IO) {
+        val base = baseOf(img)
+        val payload = buildJsonObject { put("prompt", "a") }.toString().toRequestBody(jsonMedia)
+        try {
+            probeClient.newCall(
+                Request.Builder().url("$base/tokenize").post(payload).build()
+            ).execute().use { resp ->
+                val body = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                if (resp.isSuccessful) {
+                    val maxLength = runCatching {
+                        json.parseToJsonElement(body).jsonObject["max_length"]?.jsonPrimitive?.intOrNull
+                    }.getOrNull()
+                    val who = if (maxLength != null) "LocalDream（提示词上限 $maxLength token）" else "LocalDream"
+                    Probe(true, "已连上 $who，模型在 $base")
+                } else {
+                    Probe(false, "端口通了，但 $base/tokenize 返回 HTTP ${resp.code}。" + explainCode(resp.code))
+                }
+            }
+        } catch (e: ConnectException) {
+            Probe(false, "连不上 $base：8081 没有在监听。先在 LocalDream 里点一次「生成图像」把模型加载起来，再按 Home 切回来。")
+        } catch (e: SocketTimeoutException) {
+            Probe(false, "$base 有响应但 4 秒没回数据：LocalDream 可能被系统冻结，或模型正在加载。")
+        } catch (e: IOException) {
+            Probe(false, "连不上 $base：${e.javaClass.simpleName}${e.message?.let { " $it" }.orEmpty()}")
+        }
     }
 
-    /** 探活。设置页的「测试连接」用它，出图前也可以先问一句。 */
-    suspend fun health(img: ImageConfig): Boolean = withContext(Dispatchers.IO) {
-        val base = baseOf(img)
-        runCatching {
-            healthClient.newCall(Request.Builder().url("$base/health").get().build())
-                .execute().use { it.isSuccessful }
-        }.getOrDefault(false)
-    }
+    /** 旧调用点兼容：只要一个布尔值。 */
+    suspend fun health(img: ImageConfig): Boolean = probe(img).ok
 
     /**
      * 出一张图。
@@ -95,7 +139,7 @@ class LocalImageClient {
             put("cfg", 7)
             put("width", size)
             put("height", size)
-            // 不带这个会走 raw 裸像素，拿回来的 base64 解不成图片
+            // 认这个参数的后端会直接回 JPEG；不认的会忽略它回 raw，下面两条路都接了
             put("output_format", "jpeg")
         }.toString().toRequestBody(jsonMedia)
 
@@ -103,10 +147,14 @@ class LocalImageClient {
             client.newCall(Request.Builder().url("$base/generate").post(payload).build())
                 .execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        throw IOException("本地服务返回 ${resp.code}，模型可能还没加载好")
+                        throw IOException("本地服务返回 ${resp.code}，${explainCode(resp.code)}")
                     }
                     val source = resp.body?.source() ?: throw IOException("本地服务没有返回内容")
                     var image: String? = null
+                    var format: String? = null
+                    var width = 0
+                    var height = 0
+                    var channels = 0
                     var remoteError: String? = null
 
                     while (!source.exhausted()) {
@@ -120,11 +168,15 @@ class LocalImageClient {
                         when (obj["type"]?.jsonPrimitive?.contentOrNull) {
                             "complete" -> {
                                 image = obj["image"]?.jsonPrimitive?.contentOrNull
+                                format = obj["format"]?.jsonPrimitive?.contentOrNull
+                                width = obj["width"]?.jsonPrimitive?.intOrNull ?: 0
+                                height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
+                                channels = obj["channels"]?.jsonPrimitive?.intOrNull ?: 0
                                 // 拿到图就收手。服务端不一定在 complete 之后立刻关连接，
                                 // 继续读会阻塞到 180 秒读超时，把已经解出来的图白白丢掉。
                                 break
                             }
-                            "error" -> {
+                            "error", "request_error" -> {
                                 remoteError = obj["message"]?.jsonPrimitive?.contentOrNull
                                 break
                             }
@@ -132,12 +184,76 @@ class LocalImageClient {
                     }
 
                     val b64 = image ?: throw IOException(remoteError ?: "本地服务没返回图片")
-                    runCatching { Base64.decode(b64, Base64.DEFAULT) }
-                        .getOrElse { throw IOException("返回的图片数据解不开") }
+                    decodeImage(b64, format, width, height, channels)
                 }
         } catch (e: IOException) {
             throw IOException(hint(e, base), e)
         }
+    }
+
+    /**
+     * 把 complete 里的 base64 变成真正的图片字节。
+     *
+     * 三条路：已经是 JPEG/PNG 就原样返回；`format:"raw"` 或带了 channels=3 就按
+     * 裸 RGB 转码；都不是就按原字节交给上层，让 ImageStore 去判。
+     */
+    private fun decodeImage(b64: String, format: String?, width: Int, height: Int, channels: Int): ByteArray {
+        val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }
+            .getOrElse { throw IOException("返回的图片数据解不开") }
+
+        if (isJpeg(bytes) || isPng(bytes)) return bytes
+
+        val rawRgb = format.equals("raw", true) || channels == 3
+        if (rawRgb) {
+            if (width <= 0 || height <= 0) throw IOException("本地服务没给图片尺寸（raw 模式必须要）")
+            if (channels != 3 && format.equals("raw", true)) {
+                throw IOException("本地服务返回了 $channels 通道，只认 RGB")
+            }
+            if (bytes.size != width * height * 3) {
+                throw IOException("图片数据长度不对：期望 ${width * height * 3}，实得 ${bytes.size}")
+            }
+            return rgbToJpeg(bytes, width, height)
+        }
+        return bytes
+    }
+
+    private fun isJpeg(b: ByteArray) =
+        b.size >= 3 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() && b[2] == 0xFF.toByte()
+
+    private fun isPng(b: ByteArray) =
+        b.size >= 8 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte() &&
+            b[2] == 'N'.code.toByte() && b[3] == 'G'.code.toByte()
+
+    /** 裸 RGB → ARGB 像素。单独拆出来是为了能在 JVM 单测里验通道顺序，不依赖 Bitmap。 */
+    internal fun rgbToPixels(rgb: ByteArray, width: Int, height: Int): IntArray {
+        val pixels = IntArray(width * height)
+        var p = 0
+        for (i in pixels.indices) {
+            val r = rgb[p].toInt() and 0xFF
+            val g = rgb[p + 1].toInt() and 0xFF
+            val b = rgb[p + 2].toInt() and 0xFF
+            pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            p += 3
+        }
+        return pixels
+    }
+
+    /** 裸 RGB → JPEG。512×512 是 26 万像素，循环几十毫秒，可接受。 */
+    internal fun rgbToJpeg(rgb: ByteArray, width: Int, height: Int): ByteArray {
+        val bmp = Bitmap.createBitmap(rgbToPixels(rgb, width, height), width, height, Bitmap.Config.ARGB_8888)
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        bmp.recycle()
+        return out.toByteArray()
+    }
+
+    private fun explainCode(code: Int): String = when (code) {
+        400 -> "请求被拒了，可能是尺寸或步数不在它支持的范围内。"
+        404 -> "这个路径不存在——对面可能不是 LocalDream，或者版本太老。"
+        405 -> "路径对了但方法不对，可能是别的服务占着 8081。"
+        503 -> "模型还没加载好，在 LocalDream 里等它出第一张图再试。"
+        in 500..599 -> "LocalDream 内部出错了，回 App 里重新加载一次模型。"
+        else -> "状态码 $code。"
     }
 
     /**
@@ -147,11 +263,12 @@ class LocalImageClient {
      * 用户切回「境」的时候按了返回键，把 LocalDream 的后台进程关掉了。
      */
     private fun hint(e: IOException, base: String): String = when (e) {
-        is ConnectException, is SocketTimeoutException -> {
-            if (e is SocketTimeoutException && e.message?.contains("connect", true) != true) {
+        is ConnectException -> "连不上本地出图服务（$base）：8081 没有在监听。先在 LocalDream 里加载模型，再按 Home 回桌面切过来——按返回键会把它关掉。"
+        is SocketTimeoutException -> {
+            if (e.message?.contains("connect", true) != true) {
                 "本地出图超时了。NPU 第一次加载模型比较慢，等它加载完再点一次。"
             } else {
-                "连不上本地出图服务（$base）。先在 LocalDream 里加载模型，再按 Home 回桌面切过来——按返回键会把它关掉。"
+                "连不上本地出图服务（$base）：8081 没有在监听。先在 LocalDream 里加载模型，再按 Home 回桌面切过来。"
             }
         }
         else -> e.message ?: "本地出图失败"

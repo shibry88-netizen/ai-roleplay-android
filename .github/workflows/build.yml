@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.11.1'
+      VERSION_NAME: '3.11.2'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,7 +81,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
-          NOTES="境 3.11.1：一、剧情原地打转的三处根因修掉——旁白改成三类判定（她确实无从得知 / 场外事实 / 非对白），「东西搬到新家了」这种换场旁白现在会被当成既成事实并刷新场景，不再被当成没发生；计划有了完成态，描述里说做完了就当场摘卡，不再死等游戏内天数；「回到家」「上楼回房间」这类位移动词会即时更新场景，避免模型反复写回同一个地方。二、出图可接本地 LocalDream——设置里「云端接口 / 本地模型」二选一，填地址即可，本地走 /generate 流式接口并直接用角色卡翻译好的英文标签，出图不再依赖云端网络。"
+          NOTES="境 3.11.2：修本地出图连不上。一、「测试连接」之前按一个不存在的 /health 探活，LocalDream 明明在跑也报连不上——现在改成 POST /tokenize，还能读出提示词上限、顺带确认对面确实是 LocalDream；失败时会把「端口没开 / 被系统冻结 / HTTP 错误码」分开说，不再一句话糊过去。二、LocalDream 的 complete 事件回的是裸 RGB 像素而不是 JPEG，之前会被当成坏图，现在按 format/width/height/channels 自动转码。三、本地回环请求强制绕过系统代理，开着 VPN 或代理也不会被劫走。"
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

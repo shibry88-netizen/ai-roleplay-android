@@ -194,11 +194,46 @@ class RepeatFixTest {
     }
 
     @Test
-    fun `探活能分辨在线与离线`() = runBlocking {
-        server.enqueue(MockResponse().setBody("ok"))
-        assertTrue(LocalImageClient().health(cfg()))
+    fun `探活走 POST tokenize 而不是不存在的 health`() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody("""{"count":1,"max_length":77,"overflow_offset":-1}""")
+        )
+        val p = LocalImageClient().probe(cfg())
+        assertTrue(p.detail, p.ok)
+        // 77 这个数字同时证明对面是 LocalDream：别的服务不会回 max_length
+        assertTrue(p.detail, p.detail.contains("77"))
 
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/tokenize", req.path)
+    }
+
+    @Test
+    fun `探活分得清端口没开`() = runBlocking {
         val dead = ImageConfig(backend = "local", localBase = "http://127.0.0.1:1")
-        assertTrue(!LocalImageClient().health(dead))
+        val p = LocalImageClient().probe(dead)
+        assertTrue(!p.ok)
+        assertTrue(p.detail, p.detail.contains("8081") || p.detail.contains("连不上"))
+    }
+
+    @Test
+    fun `raw 裸像素的通道顺序别搞反`() {
+        // 2×1：左红右蓝。RGB 顺序错了这两个断言都会红
+        val rgb = byteArrayOf(0xFF.toByte(), 0, 0, 0, 0, 0xFF.toByte())
+        val px = LocalImageClient().rgbToPixels(rgb, 2, 1)
+        assertEquals(0xFFFF0000.toInt(), px[0])
+        assertEquals(0xFF0000FF.toInt(), px[1])
+    }
+
+    @Test
+    fun `raw 长度不对要报错而不是塞给 BitmapFactory`() = runBlocking {
+        val b64 = Base64.encodeToString(ByteArray(10), Base64.NO_WRAP)
+        val sse = "data: {\"type\":\"complete\",\"image\":\"$b64\",\"format\":\"raw\"," +
+            "\"width\":512,\"height\":512,\"channels\":3}\n\n"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sse))
+
+        val e = runCatching { LocalImageClient().generate(cfg(), "1girl") }.exceptionOrNull()
+        assertTrue(e is IOException)
+        assertTrue(e?.message.orEmpty(), e?.message.orEmpty().contains("长度"))
     }
 }

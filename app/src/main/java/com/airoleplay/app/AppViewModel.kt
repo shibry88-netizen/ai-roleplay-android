@@ -25,6 +25,7 @@ import com.airoleplay.app.data.PlayerProfile
 import com.airoleplay.app.data.Plan
 import com.airoleplay.app.data.RawModel
 import com.airoleplay.app.data.SaveSlot
+import com.airoleplay.app.data.SkillItem
 import com.airoleplay.app.data.StateCard
 import com.airoleplay.app.data.StateDelta
 import com.airoleplay.app.data.Store
@@ -38,6 +39,7 @@ import com.airoleplay.app.domain.MemoryPick
 import com.airoleplay.app.domain.PlanBook
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.StateText
+import com.airoleplay.app.domain.SkillZip
 import com.airoleplay.app.domain.Summary
 import com.airoleplay.app.domain.TextRepair
 import com.airoleplay.app.data.CloudSync
@@ -93,7 +95,18 @@ class AppViewModel @JvmOverloads constructor(
     var lastSyncAt by mutableStateOf(cloud.lastSync)
         private set
 
+    // ---------- 技能 ----------
+
+    /** 云端技能列表（含正文）。启动先读本地副本，登录后再静默刷新。 */
+    var skills by mutableStateOf<List<SkillItem>>(emptyList())
+        private set
+    var skillsLoading by mutableStateOf(false)
+        private set
+    var skillsError by mutableStateOf<String?>(null)
+        private set
+
     init {
+        skills = store.skills()
         // 连续改动只在停手 8 秒后推一次，避免每敲一个字都发请求
         viewModelScope.launch {
             store.data.collectLatest {
@@ -112,6 +125,8 @@ class AppViewModel @JvmOverloads constructor(
             updater.check().onSuccess { update = it }
             updater.announcements().onSuccess { announcements = it }
         }
+        // 技能是「云端库 + 本地副本」：先用手上的，再悄悄对一次云端。
+        if (cloud.loggedIn) refreshSkills()
     }
 
     /** 用户点了「稍后」：这个版本不再弹。 */
@@ -502,7 +517,9 @@ class AppViewModel @JvmOverloads constructor(
             // 各取 3 条封顶：同一天堆七八个约定只会稀释注意力。
             plansToday = PlanBook.today(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
             planStrong = PlanBook.strongToday(save?.plans.orEmpty(), promptDay).isNotEmpty(),
-            plansTomorrow = PlanBook.tomorrow(save?.plans.orEmpty(), promptDay).take(3).map { it.text }
+            plansTomorrow = PlanBook.tomorrow(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
+            // 技能原文放在系统提示最前面：用户要的是「AI 先读技能再说话」。
+            skills = enabledSkillsOf(chat.id).map { it.name to it.body }
         )
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
@@ -578,6 +595,84 @@ class AppViewModel @JvmOverloads constructor(
      * 单独做一条而不是让用户点一次出图去试，是因为出图失败要等 5 秒连接超时，
      * 而且分不清「服务没开」和「模型没加载」。
      */
+    // ---------- 技能 ----------
+
+    /**
+     * 拉一次云端技能列表。
+     *
+     * 列表接口不带正文（100 条 × 200 KB 太重），所以按 updated_at 判断要不要补拉详情：
+     * 本地有且没更新过就直接沿用，省一次往返，也让断网时刷新失败不至于把正文清空。
+     */
+    fun refreshSkills(quiet: Boolean = true) {
+        if (!cloud.loggedIn) {
+            if (!quiet) skillsError = "先登录云账号才能下载技能"
+            return
+        }
+        if (skillsLoading) return
+        skillsLoading = true
+        skillsError = null
+        viewModelScope.launch {
+            val remote = cloud.skills().getOrElse { e ->
+                skillsLoading = false
+                if (!quiet) skillsError = e.message ?: "拉取技能失败"
+                return@launch
+            }
+            val cached = store.skills().associateBy { it.id }
+            val merged = ArrayList<SkillItem>(remote.size)
+            for (item in remote) {
+                val old = cached[item.id]
+                if (old != null && old.updatedAt == item.updatedAt && old.body.isNotBlank()) {
+                    merged += item.copy(body = old.body)
+                } else {
+                    val full = cloud.skill(item.id).getOrNull()
+                    merged += (full ?: item.copy(body = old?.body.orEmpty()))
+                }
+            }
+            skills = merged
+            store.saveSkills(merged)
+            skillsLoading = false
+        }
+    }
+
+    /** 勾选/取消一个技能，只影响这一个会话。 */
+    fun toggleSkill(chatId: String, skillId: Long) {
+        val chat = store.chat(chatId) ?: return
+        val set = chat.enabledSkills.toMutableSet()
+        if (!set.add(skillId)) set.remove(skillId)
+        store.upsertChat(chat.copy(enabledSkills = set.toList(), updatedAt = System.currentTimeMillis()))
+    }
+
+    /** 当前会话启用的技能（正文齐全的），拼提示词时原样传进去。 */
+    fun enabledSkillsOf(chatId: String?): List<SkillItem> {
+        val chat = store.chat(chatId) ?: return emptyList()
+        if (chat.enabledSkills.isEmpty()) return emptyList()
+        val byId = skills.associateBy { it.id }
+        return chat.enabledSkills.mapNotNull { byId[it] }.filter { it.body.isNotBlank() }
+    }
+
+    fun uploadSkill(parsed: SkillZip.Parsed, onDone: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            cloud.uploadSkill(parsed.name, parsed.summary, parsed.body)
+                .onSuccess {
+                    onDone(true, "已上传「${parsed.name}」")
+                    refreshSkills()
+                }
+                .onFailure { onDone(false, it.message ?: "上传失败") }
+        }
+    }
+
+    fun deleteSkill(id: Long, onDone: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            cloud.deleteSkill(id)
+                .onSuccess {
+                    skills = skills.filterNot { it.id == id }
+                    store.saveSkills(skills)
+                    onDone(true, "已删除")
+                }
+                .onFailure { onDone(false, it.message ?: "删除失败") }
+        }
+    }
+
     fun testLocalImage(img: ImageConfig, onDone: (Boolean, String) -> Unit) {
         viewModelScope.launch {
             // 探活走 POST /tokenize，返回的 detail 已经把「端口没开 / 被冻结 / HTTP 错误码」分开了

@@ -1,6 +1,7 @@
 package com.airoleplay.app.data
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 
 @Serializable
 data class CharState(
@@ -213,7 +214,14 @@ data class ChatSession(
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     /** 属于哪份存档。3.6.0 之前没有这个字段，迁移时会补上。 */
-    val saveId: String? = null
+    val saveId: String? = null,
+    /**
+     * 这个会话启用的技能 id。
+     *
+     * 存在会话上而不是全局：同一个角色，聊剧情时用「写作风格」技能、聊日常时关掉，
+     * 是两件不同的事。空列表 = 一个都不启用，老存档读出来天然为空。
+     */
+    val enabledSkills: List<Long> = emptyList()
 )
 
 @Serializable
@@ -407,4 +415,23 @@ data class StateDelta(
     val outfit: String? = null,
     /** 这一帧的身体动作，3-6 个英文小写词。每轮都给，出图用。 */
     val frame: String? = null
+)
+
+/**
+ * 云端技能（SKILL.md）。
+ *
+ * [body] 是原文，下载后原样拼进系统提示词：不摘要、不截断、不改写。
+ * 技能约束模型靠的就是那些具体措辞，动一个字都可能换一种行为。
+ */
+@Serializable
+data class SkillItem(
+    val id: Long,
+    val name: String,
+    val summary: String = "",
+    val body: String = "",
+    val size: Long = 0,
+    val author: String = "",
+    val mine: Boolean = false,
+    @SerialName("created_at") val createdAt: Long = 0,
+    @SerialName("updated_at") val updatedAt: Long = 0
 )

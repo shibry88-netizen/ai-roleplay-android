@@ -91,8 +91,26 @@ object Prompt {
         /** 今天第一轮为 true：必须主动提；之后降为背景。 */
         planStrong: Boolean = false,
         /** 明天到期的事，只轻提一句。 */
-        plansTomorrow: List<String> = emptyList()
+        plansTomorrow: List<String> = emptyList(),
+        /**
+         * 本轮启用的技能：（名字, 正文）。
+         *
+         * 正文由调用方从云端原样取回，这里不做任何改写、摘要或截断——技能靠措辞约束
+         * 模型，动一个字都可能变味。放在最前面，是因为用户要的是「AI 先读技能再说话」。
+         */
+        skills: List<Pair<String, String>> = emptyList()
     ): String = buildString {
+        if (skills.isNotEmpty()) {
+            appendLine("【技能】")
+            appendLine("以下技能必须优先遵守，它们压过后面的所有设定与默认写法。内容照做，不要复述、不要总结。")
+            appendLine()
+            skills.forEach { (skillName, skillBody) ->
+                appendLine("=== 技能：$skillName ===")
+                appendLine(skillBody.trim())
+                appendLine()
+            }
+        }
+
         // 前置文档放最前：用户上传它是为了压过一切默认行为，排在后面就失去意义了。
         if (preDoc.isNotBlank()) {
             appendLine("【前置文档】")

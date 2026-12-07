@@ -1,6 +1,8 @@
 package com.airoleplay.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -8,6 +10,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,7 +40,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,6 +74,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,7 +91,10 @@ import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
+import com.airoleplay.app.data.SkillItem
+import com.airoleplay.app.domain.SkillZip
 import com.airoleplay.app.ui.theme.Ink
+import android.provider.OpenableColumns
 import java.io.File
 
 @Composable
@@ -101,7 +112,32 @@ fun ChatScreen(
     val group = chat?.let { c -> save?.group ?: data.groups.find { it.id == c.ownerId } }
     var input by remember(chatId) { mutableStateOf("") }
     var viewing by remember(chatId) { mutableStateOf<String?>(null) }
+    var showSkills by remember(chatId) { mutableStateOf(false) }
+    var pendingSkill by remember(chatId) { mutableStateOf<SkillZip.Parsed?>(null) }
+    var skillMsg by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+    val ctx = LocalContext.current
+
+    // 选 zip → 在本地拆出 SKILL.md → 弹预览确认。解析放在客户端，上传前用户能看到
+    // 到底读到了什么，不用等服务器返回才知道包选错了。
+    val skillPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val bytes = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull()
+        if (bytes == null || bytes.isEmpty()) {
+            skillMsg = "这个文件读不出来"
+            return@rememberLauncherForActivityResult
+        }
+        val fileName = runCatching {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: "skill.zip"
+        runCatching { SkillZip.parse(bytes, fileName) }
+            .onSuccess { pendingSkill = it }
+            .onFailure { skillMsg = it.message ?: "这个包解析不了" }
+    }
 
     LaunchedEffect(chatId) {
         vm.openChat(chatId)
@@ -194,6 +230,8 @@ fun ChatScreen(
                 onChange = { input = it },
                 generating = vm.generating,
                 imaging = vm.imaging,
+                enabledSkills = chat.enabledSkills.size,
+                onSkills = { showSkills = true },
                 onSend = {
                     val text = input.trim()
                     if (text.isNotEmpty()) {
@@ -205,6 +243,50 @@ fun ChatScreen(
                 onImage = { vm.generateImage() }
             )
         }
+    }
+
+    if (showSkills) {
+        SkillSheet(
+            vm = vm,
+            chatId = chatId,
+            onDismiss = { showSkills = false },
+            onPickFile = {
+                skillPicker.launch(
+                    arrayOf(
+                        "application/zip",
+                        "application/x-zip-compressed",
+                        "application/octet-stream",
+                        "text/markdown",
+                        "text/plain"
+                    )
+                )
+            }
+        )
+    }
+
+    pendingSkill?.let { parsed ->
+        UploadSkillDialog(
+            parsed = parsed,
+            onDismiss = { pendingSkill = null },
+            onConfirm = {
+                vm.uploadSkill(parsed) { ok, msg ->
+                    skillMsg = msg
+                    if (ok) pendingSkill = null
+                }
+            }
+        )
+    }
+
+    skillMsg?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { skillMsg = null },
+            containerColor = Ink.SurfaceHi,
+            title = { Text("技能", fontFamily = Display, color = Ink.Text) },
+            text = { Text(msg, fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim) },
+            confirmButton = {
+                TextButton(onClick = { skillMsg = null }) { Text("知道了", color = Ink.Gold) }
+            }
+        )
     }
 
     val full = viewing
@@ -581,6 +663,8 @@ private fun InputBar(
     onChange: (String) -> Unit,
     generating: Boolean,
     imaging: Boolean,
+    enabledSkills: Int,
+    onSkills: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
     onImage: () -> Unit
@@ -597,6 +681,32 @@ private fun InputBar(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.Bottom
         ) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (enabledSkills > 0) Ink.SurfaceMax else Ink.SurfaceHi)
+                    .border(
+                        1.dp,
+                        if (enabledSkills > 0) Ink.Gold.copy(alpha = 0.5f) else Ink.Line,
+                        CircleShape
+                    )
+                    .clickable { onSkills() },
+                contentAlignment = Alignment.Center
+            ) {
+                ToolGlyph(if (generating) Ink.TextFaint else if (enabledSkills > 0) Ink.Gold else Ink.TextDim)
+                if (enabledSkills > 0) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 3.dp, end = 3.dp)
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(Ink.Gold)
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
                     .size(40.dp)
@@ -732,5 +842,295 @@ private fun CameraGlyph(tint: Color, size: Int = 17) {
             lineTo(w * 0.86f, h * 0.74f)
         }
         drawPath(hill, color = tint, style = stroke)
+    }
+}
+
+/** 手绘的「技能」图标：三条调节滑杆。比齿轮更像「调教风格」，也不用引图标库。 */
+@Composable
+private fun ToolGlyph(tint: Color, size: Int = 17) {
+    Canvas(Modifier.size(size.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
+        listOf(0.22f to 0.38f, 0.52f to 0.68f, 0.82f to 0.46f).forEach { (y, kx) ->
+            drawLine(tint, Offset(w * 0.06f, h * y), Offset(w * 0.94f, h * y), stroke.width, StrokeCap.Round)
+            drawCircle(tint, radius = w * 0.10f, center = Offset(w * kx, h * y))
+        }
+    }
+}
+
+/**
+ * 技能面板。
+ *
+ * 只做三件事：勾选（写进当前会话）、上传 zip、删自己传的。技能正文在这里不显示全文，
+ * 只显示字数和描述——用户要确认的是「带了哪几个」，不是逐字校对。
+ */
+@Composable
+private fun SkillSheet(
+    vm: AppViewModel,
+    chatId: String,
+    onDismiss: () -> Unit,
+    onPickFile: () -> Unit
+) {
+    val data by vm.data.collectAsStateWithLifecycle()
+    val chat = data.chats.find { it.id == chatId }
+    val enabled = chat?.enabledSkills.orEmpty().toSet()
+    var deleting by remember { mutableStateOf<SkillItem?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable { onDismiss() },
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.72f)
+                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                    .background(Ink.Bar)
+                    .clickable { }
+                    .padding(horizontal = 18.dp)
+            ) {
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier
+                        .width(34.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Ink.Line)
+                        .align(Alignment.CenterHorizontally)
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("技能", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.Text))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "只对当前会话生效",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "完成",
+                        style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Gold),
+                        modifier = Modifier.clickable { onDismiss() }.padding(6.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "勾选的技能会原文放在系统提示最前面，一个字都不改。字越多越挤占上下文，长技能建议单独开一个会话。",
+                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim, lineHeight = 17.sp)
+                )
+                Spacer(Modifier.height(10.dp))
+
+                if (!vm.cloud.loggedIn) {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Text(
+                            "先登录云账号，才能下载你上传的技能",
+                            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
+                        )
+                    }
+                } else if (vm.skillsLoading && vm.skills.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Text("加载中…", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint))
+                    }
+                } else if (vm.skills.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("还没有技能", style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim))
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "把 Claude 的 skill 打包成 zip 传上来",
+                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
+                        items(vm.skills, key = { it.id }) { s ->
+                            val on = s.id in enabled
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { vm.toggleSkill(chatId, s.id) }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(if (on) Ink.Gold else Color.Transparent)
+                                        .border(1.dp, if (on) Ink.Gold else Ink.Line, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (on) {
+                                        Text(
+                                            "✓",
+                                            style = TextStyle(fontSize = 11.sp, color = Ink.OnGold, fontWeight = FontWeight.Bold)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        s.name,
+                                        style = TextStyle(
+                                            fontFamily = Body,
+                                            fontSize = 14.sp,
+                                            color = if (on) Ink.Text else Ink.TextDim
+                                        ),
+                                        maxLines = 1
+                                    )
+                                    if (s.summary.isNotBlank()) {
+                                        Text(
+                                            s.summary,
+                                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "${s.body.length} 字",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                )
+                                if (s.mine) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "删",
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.Rose.copy(alpha = 0.8f)),
+                                        modifier = Modifier
+                                            .clickable { deleting = s }
+                                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft.copy(alpha = 0.5f)))
+                        }
+                    }
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Ink.SurfaceHi)
+                            .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
+                            .clickable(enabled = vm.cloud.loggedIn && !busy) { onPickFile() }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "＋ 上传 skill（zip）",
+                            style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = if (vm.cloud.loggedIn) Ink.Gold else Ink.TextFaint)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        "刷新",
+                        style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim),
+                        modifier = Modifier
+                            .clickable(enabled = !vm.skillsLoading) {
+                                busy = true
+                                vm.refreshSkills(quiet = false)
+                                busy = false
+                            }
+                            .padding(8.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    deleting?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            containerColor = Ink.SurfaceHi,
+            title = { Text("删掉「${target.name}」？", fontFamily = Display, color = Ink.Text) },
+            text = {
+                Text(
+                    "云端和本地都会删掉，正在启用它的会话下次也不再生效。",
+                    fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    vm.deleteSkill(target.id) { _, _ -> }
+                }) { Text("删除", color = Ink.Rose) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text("取消", color = Ink.TextDim) }
+            }
+        )
+    }
+}
+
+/** 上传前的确认：名称、描述、字数、正文开头。正文本身不会被改写。 */
+@Composable
+private fun UploadSkillDialog(
+    parsed: SkillZip.Parsed,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Ink.SurfaceHi)
+                    .padding(18.dp)
+            ) {
+                Text("上传技能", style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text))
+                Spacer(Modifier.height(10.dp))
+                Text(parsed.name, style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.Gold))
+                if (parsed.summary.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        parsed.summary,
+                        style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "${parsed.body.length} 字 · 正文原样保存",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                )
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Ink.Surface)
+                        .border(1.dp, Ink.LineSoft, RoundedCornerShape(10.dp))
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        parsed.body.take(1200) + if (parsed.body.length > 1200) "\n…" else "",
+                        style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim, lineHeight = 17.sp)
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("取消", color = Ink.TextDim) }
+                    TextButton(onClick = onConfirm) { Text("上传", color = Ink.Gold) }
+                }
+            }
+        }
     }
 }

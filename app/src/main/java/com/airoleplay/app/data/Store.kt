@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import com.airoleplay.app.domain.TextRepair
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
 
@@ -182,6 +183,38 @@ class Store(context: Context) {
         preDocCache = ""
         _preDocName.value = ""
         configPrefs.edit().remove("predoc_name").apply()
+    }
+
+    // ---------- 技能 ----------
+
+    private val skillsFile = File(appContext.filesDir, "skills.json")
+    private var skillsCache: List<SkillItem>? = null
+
+    /**
+     * 云端技能的本地副本。
+     *
+     * 必须落到磁盘：拼提示词是同步的，等不了网络；而且用户断网时也得照常带上技能，
+     * 否则「昨天还生效的写法，今天开飞行模式就没了」。
+     */
+    fun skills(): List<SkillItem> {
+        skillsCache?.let { return it }
+        val list = runCatching {
+            if (skillsFile.exists()) {
+                json.decodeFromString(ListSerializer(SkillItem.serializer()), skillsFile.readText())
+            } else {
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
+        skillsCache = list
+        return list
+    }
+
+    fun saveSkills(items: List<SkillItem>) {
+        skillsCache = items
+        runCatching {
+            skillsFile.parentFile?.mkdirs()
+            skillsFile.writeText(json.encodeToString(ListSerializer(SkillItem.serializer()), items))
+        }
     }
 
     companion object {

@@ -15,9 +15,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -64,6 +66,25 @@ class LocalImageClient {
 
     /** 轮询间隔。单测里调小，避免为了等三秒轮询把测试拖慢。 */
     internal var pollIntervalMs: Long = 1500
+
+    /**
+     * 出图专用 client：**不复用连接**。
+     *
+     * `unexpected end of stream` 最典型的来源是复用了对面已经关掉的 keep-alive 连接：
+     * LocalDream 的 SSE 服务端一轮生成结束就 close，却不发 `Connection: close`，
+     * OkHttp 按连接池策略把这条死连接留给下一个请求，请求一发出去就读到 EOF。
+     * 连接池置零 + 请求头 `Connection: close`，每次生成都新建连接——局域网里
+     * 一次 TCP 握手是毫秒级，换掉一整类假故障很值。
+     *
+     * 读超时放到 5 分钟：SDXL 在 1024 上跑 20 步，中端机三分钟以上很常见。
+     * SSE 每步都有 progress，真有数据在流动就不会触发。
+     */
+    private val generateClient by lazy {
+        client.newBuilder()
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+            .readTimeout(300, TimeUnit.SECONDS)
+            .build()
+    }
 
     /** 探活只等 4 秒：本机连接 4 秒没回应，再多等也没意义。 */
     private val probeClient by lazy {
@@ -308,51 +329,99 @@ class LocalImageClient {
         }.toString().toRequestBody(jsonMedia)
 
         try {
-            client.newCall(Request.Builder().url("$base/generate").post(payload).build())
-                .execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IOException("本地服务返回 ${resp.code}，${explainCode(resp.code)}")
-                    }
-                    val source = resp.body?.source() ?: throw IOException("本地服务没有返回内容")
-                    var image: String? = null
-                    var format: String? = null
-                    var width = 0
-                    var height = 0
-                    var channels = 0
-                    var remoteError: String? = null
-
-                    while (!source.exhausted()) {
-                        val line = source.readUtf8Line() ?: break
-                        // SSE 的 event: 行只是类型标签，真正的数据在 data: 行
-                        if (!line.startsWith("data:")) continue
-                        val body = line.removePrefix("data:").trim()
-                        if (body.isEmpty() || body == "[DONE]") continue
-                        val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-                            ?: continue
-                        when (obj["type"]?.jsonPrimitive?.contentOrNull) {
-                            "complete" -> {
-                                image = obj["image"]?.jsonPrimitive?.contentOrNull
-                                format = obj["format"]?.jsonPrimitive?.contentOrNull
-                                width = obj["width"]?.jsonPrimitive?.intOrNull ?: 0
-                                height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
-                                channels = obj["channels"]?.jsonPrimitive?.intOrNull ?: 0
-                                // 拿到图就收手。服务端不一定在 complete 之后立刻关连接，
-                                // 继续读会阻塞到 180 秒读超时，把已经解出来的图白白丢掉。
-                                break
-                            }
-                            "error", "request_error" -> {
-                                remoteError = obj["message"]?.jsonPrimitive?.contentOrNull
-                                break
-                            }
-                        }
-                    }
-
-                    val b64 = image ?: throw IOException(remoteError ?: "本地服务没返回图片")
-                    decodeImage(b64, format, width, height, channels)
-                }
+            try {
+                streamOnce(base, payload)
+            } catch (e: IOException) {
+                // 只重试「连接级」的断开：一条进度都没收到就断了，多半是复用了一条
+                // 对面已经关掉的连接，或者上一张刚结束时对面还在收尾。重发一次的
+                // 代价只有一个 TCP 握手。已经跑出进度再断的，是对面推理中途崩了
+                // （内存不够/被冻结），重试只会白等一遍，直接把真实原因报给用户。
+                if (!retryable(e)) throw e
+                streamOnce(base, payload)
+            }
         } catch (e: IOException) {
             throw IOException(hint(e, base), e)
         }
+    }
+
+    /** 这个异常值不值得换条新连接重发一次。 */
+    private fun retryable(e: IOException): Boolean {
+        if (e is PrematureDrop) return !e.gotData
+        val m = e.message.orEmpty()
+        return m.contains("unexpected end", true) ||
+            m.contains("Connection reset", true) ||
+            m.contains("Broken pipe", true) ||
+            m.contains("Socket closed", true) ||
+            m.contains("connection closed", true)
+    }
+
+    /** 对面在响应中途关掉连接。带「是否已经出过进度」标记，决定要不要重试。 */
+    private class PrematureDrop(message: String, val gotData: Boolean) : IOException(message)
+
+    /**
+     * 发一次 `/generate`，读完整个 SSE 流。
+     *
+     * 单独拆出来是为了让 [generate] 能安全重试；状态全在局部，重试不会串。
+     */
+    private fun streamOnce(base: String, payload: RequestBody): ByteArray {
+        var image: String? = null
+        var format: String? = null
+        var width = 0
+        var height = 0
+        var channels = 0
+        var remoteError: String? = null
+        var gotData = false
+
+        generateClient.newCall(
+            Request.Builder().url("$base/generate").post(payload)
+                .header("Accept", "text/event-stream")
+                // 明确告诉对面这张连接用完就废，别让两边对 keep-alive 的理解打架
+                .header("Connection", "close")
+                .build()
+        ).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IOException("本地服务返回 ${resp.code}，${explainCode(resp.code)}")
+            }
+            val source = resp.body?.source() ?: throw IOException("本地服务没有返回内容")
+            try {
+                while (true) {
+                    // 用 readUtf8Line 的 null 当正常结束，不要用 exhausted()：
+                    // 它在 chunked 流上会先探一个字节，对面没发终止块时同样抛 EOF，
+                    // 但异常位置更靠前，把「图其实已经收到」的情况也一起打成失败。
+                    val line = source.readUtf8Line() ?: break
+                    // SSE 的 event: 行只是类型标签，真正的数据在 data: 行
+                    if (!line.startsWith("data:")) continue
+                    val body = line.removePrefix("data:").trim()
+                    if (body.isEmpty() || body == "[DONE]") continue
+                    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                        ?: continue
+                    gotData = true
+                    when (obj["type"]?.jsonPrimitive?.contentOrNull) {
+                        "complete" -> {
+                            image = obj["image"]?.jsonPrimitive?.contentOrNull
+                            format = obj["format"]?.jsonPrimitive?.contentOrNull
+                            width = obj["width"]?.jsonPrimitive?.intOrNull ?: 0
+                            height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
+                            channels = obj["channels"]?.jsonPrimitive?.intOrNull ?: 0
+                            // 拿到图就收手。服务端不一定在 complete 之后立刻关连接，
+                            // 继续读会阻塞到读超时，把已经解出来的图白白丢掉。
+                            break
+                        }
+                        "error", "request_error" -> {
+                            remoteError = obj["message"]?.jsonPrimitive?.contentOrNull
+                            break
+                        }
+                    }
+                }
+            } catch (e: IOException) {
+                // 图已经完整收到，只是末尾没按 chunked 规范收尾：当成功。
+                // 为一个少掉的 0 长度块把整张图丢掉，是最冤的一种失败。
+                if (image == null) throw PrematureDrop(e.message ?: "连接被对面关掉了", gotData)
+            }
+        }
+
+        val b64 = image ?: throw IOException(remoteError ?: "本地服务没返回图片")
+        return decodeImage(b64, format, width, height, channels)
     }
 
     /**
@@ -426,11 +495,15 @@ class LocalImageClient {
      * 「网络异常」是最没用的错误文案：它让人去查 WiFi，而真实原因八成是
      * 用户切回「境」的时候按了返回键，把 LocalDream 的后台进程关掉了。
      */
-    private fun hint(e: IOException, base: String): String = when (e) {
-        is ConnectException -> "连不上本地出图服务（$base）：8081 没有在监听。先在 LocalDream 里加载模型，再按 Home 回桌面切过来——按返回键会把它关掉。"
-        is SocketTimeoutException -> {
+    private fun hint(e: IOException, base: String): String = when {
+        e is PrematureDrop && e.gotData ->
+            "生成到一半连接断了（$base）：LocalDream 那台设备多半锁屏了、被系统冻结，或者内存不够把进程杀了。让它保持前台、插着电再试；总在同一张图上断就把尺寸降到 512。"
+        e is PrematureDrop ->
+            "连上了 $base，但对面收下请求就关了连接：多数是 LocalDream 里模型还没加载。先去 LocalDream 点一次「生成图像」，再按 Home 切回来出图。"
+        e is ConnectException -> "连不上本地出图服务（$base）：8081 没有在监听。先在 LocalDream 里加载模型，再按 Home 回桌面切过来——按返回键会把它关掉。"
+        e is SocketTimeoutException -> {
             if (e.message?.contains("connect", true) != true) {
-                "本地出图超时了。NPU 第一次加载模型比较慢，等它加载完再点一次。"
+                "本地出图超时了。NPU 第一次加载模型比较慢，等它加载完再点一次；尺寸或步数调太高也会变慢。"
             } else {
                 "连不上本地出图服务（$base）：8081 没有在监听。先在 LocalDream 里加载模型，再按 Home 回桌面切过来。"
             }

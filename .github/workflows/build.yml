@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.13.0'
+      VERSION_NAME: '3.14.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,7 +81,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
-          NOTES="境 3.13.0：技能改成完整安装包。以前只认 SKILL.md，references/ 和 scripts/ 会被丢掉；现在整包上传（SKILL.md + references + scripts + 安装说明），启用后正文和附件全部拼进提示词，原样不改。技能详情里能看附件清单和安装说明——安装说明只给人看，不进提示词。超过 2 万字的技能会标红提醒：全量注入很容易超出模型上下文，长包建议少开几个。上一版传过的纯 SKILL.md 技能照常能用，重新传一次就会带上附件。"
+          NOTES="境 3.14.0：本地出图支持选模型。LocalDream 3.x 已经能跑 FLUX.2 Klein 与 Qwen-Image 2.1（DiT 管线），设置页「本地 LocalDream」里多了一块模型选择：读 8808 的模型列表，点一下自动加载并等到 running，出图不用再切回 LocalDream 手动点。提示词也分了两套——这两类模型用 Qwen3 文本编码器，不再受 77 token 限制，改成把外貌、穿着、场景、动作、神态写成完整段落（Qwen 走中文，FLUX 走英文）；SD1.5 / SDXL / Anima 仍用 tag 七槽位，也可以在设置里强制指定。跨设备可用：把生成端口与控制端口填成另一台设备的局域网 IP。"
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

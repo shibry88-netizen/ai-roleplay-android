@@ -65,6 +65,80 @@ object ImagePrompt {
      * 槽位顺序就是权重顺序：人 → 景 → 衣 → 神态 → 动作 → 景别。
      * 前两个槽位一辈子不许动，它们是「每张图都是同一个人」的唯一保证。
      */
+    /**
+     * 长提示词版本，给 DiT 模型用（FLUX.2 Klein / Qwen-Image 2.1 / Z-Image）。
+     *
+     * 这些模型用 Qwen3 文本编码器，能读完整句子，77 token 的限制不存在。所以不再做
+     * 词表压缩，而是把「长什么样 / 穿什么 / 在哪 / 在做什么 / 什么神情」写成一段。
+     *
+     * [chinese] 为 true 时写中文——Qwen-Image 对中文长描述的理解明显更好；FLUX 系
+     * 仍然用英文，它对中文的细节还原不如英文稳定。
+     */
+    fun buildProse(
+        character: Character,
+        state: CharState,
+        frame: String = "",
+        moment: String = "",
+        styleKey: String = "anime",
+        chinese: Boolean = false
+    ): String {
+        val look = character.appearance.trim().ifBlank { character.desc.trim() }
+        val outfit = state.outfit.trim().ifBlank { TagDict.outfitFor(state.scene) }
+        val scene = state.scene.trim().ifBlank { moment.trim() }
+        val act = frame.trim().ifBlank { moment.trim() }
+        val mood = if (chinese) moodZh(state) else emotionList(state).joinToString(", ")
+
+        return if (chinese) buildString {
+            append("画面主体是${character.name}")
+            if (look.isNotBlank()) append("，$look")
+            if (outfit.isNotBlank()) append("，身穿$outfit")
+            append("。")
+            if (scene.isNotBlank()) append("场景：$scene。")
+            if (act.isNotBlank()) append("动作：$act。")
+            if (mood.isNotBlank()) append("神情：$mood。")
+            append(styleZh(styleKey))
+            append("。人物面部清晰，构图自然，光影与场景一致，画面完整、细节丰富。")
+        } else buildString {
+            append("A detailed scene featuring ${character.name}")
+            if (look.isNotBlank()) append(", $look")
+            if (outfit.isNotBlank()) append(", wearing $outfit")
+            append(". ")
+            if (scene.isNotBlank()) append("Setting: $scene. ")
+            if (act.isNotBlank()) append("Action: $act. ")
+            if (mood.isNotBlank()) append("Expression: $mood. ")
+            append(styleOf(styleKey).tags)
+            append(". Clear face, natural composition, coherent lighting, full frame, rich detail.")
+        }
+    }
+
+    /** 中文神态词，和 [emotionTags] 一一对应。 */
+    private fun moodZh(state: CharState): String {
+        val out = mutableListOf<String>()
+        when {
+            state.shame >= 75 -> out += listOf("脸颊泛红", "目光躲闪")
+            state.shame >= 50 -> out += "脸上带着淡淡红晕"
+            state.shame >= 30 -> out += "脸颊微微发红"
+        }
+        when {
+            state.m < 30 -> out += listOf("神情低落", "微微低着头")
+            state.m < 45 -> out += "眼神有些疲惫"
+            state.m >= 76 -> out += "嘴角带着浅浅的笑"
+        }
+        when {
+            state.d >= 70 -> out += "身体自然地靠近对方"
+            state.d >= 40 -> out += "姿态放松"
+        }
+        return out.joinToString("，")
+    }
+
+    private fun styleZh(key: String): String = when (key) {
+        "photoreal" -> "写实摄影风格，自然肤质，柔和窗光，细节锐利"
+        "anime" -> "精致动漫插画风格，干净线条，柔和赛璐璐上色，眼睛有神"
+        "ink" -> "传统水墨画风格，宣纸质感，克制的笔触与淡墨晕染"
+        "film" -> "胶片摄影质感，柯达 Portra 400，暖色高光，轻微颗粒"
+        else -> "电影剧照风格，变形宽银幕，浅景深，青橙色调，细微颗粒"
+    }
+
     fun buildLocal(
         character: Character,
         state: CharState,
@@ -95,7 +169,15 @@ object ImagePrompt {
      * 和云端版 [emotion] 分开写，因为那边是给 gpt-image 读的散文，这边只有几个 token 的额度。
      * 羞耻度排第一：它是最视觉化的维度，也是养成系统里玩家最想「看见」的进度。
      */
-    fun emotionTags(state: CharState): String {
+    fun emotionTags(state: CharState): String = emotionList(state).joinToString(" ")
+
+    /**
+     * 和 [emotionTags] 是同一份数据，只是没拼成字符串。
+     *
+     * tag 版只有 77 token 的额度，词与词之间用空格最省；长段落版要给 DiT 模型读句子，
+     * 空格连缀会变成「faint blush tired eyes arms crossed」这种读不通的串，得用逗号。
+     */
+    fun emotionList(state: CharState): List<String> {
         val out = mutableListOf<String>()
         when {
             state.shame >= 75 -> out += listOf("heavy blush", "averted eyes")
@@ -112,7 +194,7 @@ object ImagePrompt {
             state.d < 30 -> out += "arms crossed"
         }
         if (state.de >= 60) out += "relaxed"
-        return out.distinct().take(5).joinToString(" ")
+        return out.distinct().take(5)
     }
 
     /**

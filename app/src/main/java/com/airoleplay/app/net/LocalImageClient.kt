@@ -4,11 +4,13 @@ import android.graphics.Bitmap
 import android.util.Base64
 import com.airoleplay.app.data.ImageConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -59,6 +61,9 @@ class LocalImageClient {
         .proxy(Proxy.NO_PROXY)
         .build()
 
+    /** 轮询间隔。单测里调小，避免为了等三秒轮询把测试拖慢。 */
+    internal var pollIntervalMs: Long = 1500
+
     /** 探活只等 4 秒：本机连接 4 秒没回应，再多等也没意义。 */
     private val probeClient by lazy {
         client.newBuilder().readTimeout(4, TimeUnit.SECONDS).build()
@@ -81,6 +86,137 @@ class LocalImageClient {
 
     private fun baseOf(img: ImageConfig): String =
         img.localBase.trim().trimEnd('/').ifBlank { "http://127.0.0.1:8081" }
+
+    /** 控制端口：设备互联的 8808，管模型列表、加载与状态。 */
+    private fun ctlOf(img: ImageConfig): String =
+        img.localCtl.trim().trimEnd('/').ifBlank { "http://127.0.0.1:8808" }
+
+    /**
+     * LocalDream 里一个可用的模型。
+     *
+     * [kind] 是归一化后的类型：`klein` / `qwen21` / `zimage` 属于 DiT（Qwen3 文本编码器，
+     * 无 77 token 限制），`sdxl` / `sd15` / `anima` 走老的 tag 路线。
+     */
+    data class LocalModel(
+        val id: String,
+        val name: String,
+        val kind: String,
+        val generationSize: Int = 512
+    ) {
+        val isDit: Boolean get() = kind in setOf("klein", "qwen21", "zimage")
+        val prefersChinese: Boolean get() = kind == "qwen21"
+    }
+
+    /**
+     * 读 LocalDream 的模型列表。
+     *
+     * 走 8808 `/models`；老版本没有这个端点时再试 `/info` 确认身份，都没有就报清楚。
+     */
+    suspend fun models(img: ImageConfig): Result<List<LocalModel>> = withContext(Dispatchers.IO) {
+        val ctl = ctlOf(img)
+        runCatching {
+            val text = ctlGet("$ctl/models")
+            val root = json.parseToJsonElement(text).jsonObject
+            val arr = root["models"]?.let { runCatching { it.jsonArray }.getOrNull() }
+                ?: throw IOException("返回里没有 models")
+            arr.mapNotNull { el ->
+                val o = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val dit = o["dit_kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val kind = when {
+                    dit.isNotBlank() -> dit.lowercase()
+                    o["is_sdxl"]?.jsonPrimitive?.contentOrNull == "true" -> "sdxl"
+                    o["is_anima"]?.jsonPrimitive?.contentOrNull == "true" -> "anima"
+                    else -> "sd15"
+                }
+                LocalModel(
+                    id = id,
+                    name = o["name"]?.jsonPrimitive?.contentOrNull?.ifBlank { id } ?: id,
+                    kind = kind,
+                    generationSize = o["generation_size"]?.jsonPrimitive?.intOrNull ?: 512
+                )
+            }
+        }.recoverCatching { e ->
+            throw IOException("读不到模型列表（$ctl）：${e.message ?: "控制端口没响应"}。确认 LocalDream 开着「设备互联」。")
+        }
+    }
+
+    /** 让 LocalDream 加载指定模型，并给到指定分辨率。 */
+    suspend fun select(img: ImageConfig, modelId: String, size: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        val ctl = ctlOf(img)
+        runCatching {
+            val body = buildJsonObject {
+                put("model_id", modelId)
+                put("width", size)
+                put("height", size)
+            }.toString().toRequestBody(jsonMedia)
+            val text = ctlPost("$ctl/select", body)
+            val ok = runCatching {
+                json.parseToJsonElement(text).jsonObject["ok"]?.jsonPrimitive?.contentOrNull == "true"
+            }.getOrDefault(true)
+            if (!ok) throw IOException("LocalDream 拒绝了这次加载：$text")
+        }
+    }
+
+    /** 当前后端状态：state + serving_model_id。 */
+    private fun statusRaw(img: ImageConfig): Pair<String, String> {
+        val text = ctlGet("${ctlOf(img)}/status")
+        val o = json.parseToJsonElement(text).jsonObject
+        val state = o["state"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val id = o["serving_model_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        return state to id
+    }
+
+    /**
+     * 出图前把选中的模型拉起来。
+     *
+     * 只在配置了 [ImageConfig.localModel] 时生效：留空表示「用你现在加载的那个」，
+     * 不碰 8808。选中了就轮询到 running 为止——NPPU 加载 9B 要几十秒，给到 150 秒。
+     */
+    suspend fun ensureReady(img: ImageConfig, onHint: (String) -> Unit = {}): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val want = img.localModel.trim()
+            if (want.isEmpty()) return@withContext Result.success(Unit)
+
+            val ctl = ctlOf(img)
+            runCatching {
+                val size = img.localSize.coerceIn(256, 1536)
+                val now = runCatching { statusRaw(img) }.getOrNull()
+                if (now != null && now.first == "running" && now.second == want) return@runCatching
+
+                onHint("正在加载 ${img.localModelName.ifBlank { want }}…")
+                select(img, want, size).getOrThrow()
+                onHint("模型加载中，第一次要几十秒…")
+
+                repeat(100) {
+                    delay(pollIntervalMs)
+                    val st = runCatching { statusRaw(img) }.getOrNull() ?: return@repeat
+                    when {
+                        st.first == "running" && st.second == want -> return@runCatching
+                        st.first == "error" -> throw IOException("LocalDream 加载失败，回 App 里看看模型是不是缺文件")
+                    }
+                }
+                throw IOException("等了 150 秒还没加载完，模型可能太大，先去 LocalDream 里手动加载一次")
+            }.recoverCatching { e ->
+                throw IOException("切换模型失败（$ctl）：${e.message ?: "控制端口没响应"}")
+            }
+        }
+
+    private fun ctlGet(url: String): String {
+        probeClient.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+            return body
+        }
+    }
+
+    private fun ctlPost(url: String, body: okhttp3.RequestBody): String {
+        probeClient.newCall(Request.Builder().url(url).post(body).build()).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}: ${text.take(160)}")
+            return text
+        }
+    }
 
     /** 探活结果：成功时 detail 带一句能证明「对面是 LocalDream」的话。 */
     data class Probe(val ok: Boolean, val detail: String)
@@ -131,7 +267,7 @@ class LocalImageClient {
         val base = baseOf(img)
         if (prompt.isBlank()) throw IOException("提示词为空")
 
-        val size = img.localSize.coerceIn(256, 768)
+        val size = img.localSize.coerceIn(256, 1536)
         val payload = buildJsonObject {
             put("prompt", prompt)
             put("negative_prompt", negative)

@@ -103,6 +103,8 @@ fun SettingsScreen(
     var imageError by remember { mutableStateOf<String?>(null) }
     var testingLocal by remember { mutableStateOf(false) }
     var localTestMsg by remember { mutableStateOf<String?>(null) }
+    var localModelOpen by remember { mutableStateOf(false) }
+    var localModelMsg by remember { mutableStateOf<String?>(null) }
     var localTestOk by remember { mutableStateOf(false) }
     var imagePickerOpen by remember { mutableStateOf(false) }
 
@@ -880,6 +882,115 @@ fun SettingsScreen(
                                         )
                                     )
                                 }
+                                Spacer(Modifier.height(14.dp))
+                                JingField(
+                                    "控制端口",
+                                    imageCfg.localCtl,
+                                    { updateImage(imageCfg.copy(localCtl = it.trim())) },
+                                    placeholder = "http://127.0.0.1:8808",
+                                    singleLine = true,
+                                    keyboardType = KeyboardType.Uri,
+                                    hint = "设备互联的 8808：列模型、切模型、查状态；生成端口仍是上面的 8081"
+                                )
+
+                                Spacer(Modifier.height(16.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("本地模型", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        if (localModelOpen) "收起" else "更换",
+                                        style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold),
+                                        modifier = Modifier
+                                            .clickable {
+                                                localModelOpen = !localModelOpen
+                                                if (localModelOpen && vm.localModels.isEmpty()) {
+                                                    vm.loadLocalModels(imageCfg) { _, msg -> localModelMsg = msg }
+                                                }
+                                            }
+                                            .padding(6.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    if (imageCfg.localModel.isBlank()) "跟随 LocalDream 当前加载的模型"
+                                    else "${imageCfg.localModelName.ifBlank { imageCfg.localModel }} · ${imageCfg.localSize}px",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                                )
+                                if (localModelOpen) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Ink.SurfaceHi)
+                                            .border(1.dp, Ink.Line, RoundedCornerShape(10.dp))
+                                            .clickable(enabled = !vm.localModelsLoading) {
+                                                vm.loadLocalModels(imageCfg) { _, msg -> localModelMsg = msg }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            if (vm.localModelsLoading) "读取中…" else "读取本机模型",
+                                            style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold)
+                                        )
+                                    }
+                                    vm.localModels.forEach { m ->
+                                        val on = m.id == imageCfg.localModel
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (on) Ink.SurfaceMax else Color.Transparent)
+                                                .clickable {
+                                                    localModelMsg = "正在加载 ${m.name}…"
+                                                    vm.pickLocalModel(imageCfg, m) { _, msg -> localModelMsg = msg }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    m.name,
+                                                    style = TextStyle(
+                                                        fontFamily = Body, fontSize = 12.5.sp,
+                                                        color = if (on) Ink.Gold else Ink.Text
+                                                    ),
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    "${kindLabel(m.kind)} · ${m.generationSize}px",
+                                                    style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
+                                                )
+                                            }
+                                            if (on) {
+                                                Text("使用中", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
+                                            }
+                                        }
+                                    }
+                                }
+                                localModelMsg?.let {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(it, style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim, lineHeight = 16.sp))
+                                }
+
+                                Spacer(Modifier.height(16.dp))
+                                Text("提示词形态", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                                Spacer(Modifier.height(7.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    MiniChip("自动", imageCfg.localPrompt == "auto") {
+                                        updateImage(imageCfg.copy(localPrompt = "auto"))
+                                    }
+                                    MiniChip("标签", imageCfg.localPrompt == "tags") {
+                                        updateImage(imageCfg.copy(localPrompt = "tags"))
+                                    }
+                                    MiniChip("长段落", imageCfg.localPrompt == "prose") {
+                                        updateImage(imageCfg.copy(localPrompt = "prose"))
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "自动：FLUX.2 Klein / Qwen-Image 2.1 / Z-Image 写完整段落（不受 77 token 限制），SD1.5 / SDXL / Anima 仍用 tag。Qwen 走中文，FLUX 走英文。",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                                )
                             } else {
                                 ToggleRow(
                                     label = "沿用对话模型的地址与密钥",
@@ -1707,4 +1818,14 @@ private fun AboutRow(label: String, value: String) {
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+/** 本地模型类型 → 设置页上的中文标签。 */
+private fun kindLabel(kind: String): String = when (kind) {
+    "klein" -> "FLUX.2 Klein"
+    "qwen21" -> "Qwen-Image 2.1"
+    "zimage" -> "Z-Image"
+    "sdxl" -> "SDXL"
+    "anima" -> "Anima"
+    else -> "SD1.5"
 }

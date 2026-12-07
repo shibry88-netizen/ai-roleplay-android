@@ -322,7 +322,30 @@ data class ImageConfig(
     /** 采样步数。NPU 上 8 步够用，拉到 20 步会慢一倍多。 */
     val localSteps: Int = 8,
     /** 本地出图尺寸。SD1.5 在移动端只稳 512×512，其它值容易出畸形。 */
-    val localSize: Int = 512
+    val localSize: Int = 512,
+    /**
+     * LocalDream 的控制端口（设备互联，默认 8808）。
+     *
+     * 和生成端口 8081 是两个服务：8081 只在模型加载后监听，8808 一直开着，
+     * 能列模型、切模型、查状态。留空就用 http://127.0.0.1:8808。
+     */
+    val localCtl: String = "http://127.0.0.1:8808",
+    /**
+     * 选中的本地模型 id（LocalDream 里的模型目录名）。
+     *
+     * 留空 = 沿用 LocalDream 当前已加载的模型。非空时出图前会自动 /select 拉起它，
+     * 这样换模型不用切回 LocalDream 手动点。
+     */
+    val localModel: String = "",
+    /** 选中的模型显示名，仅用于设置页展示。 */
+    val localModelName: String = "",
+    /**
+     * 提示词形态：auto | tags | prose。
+     *
+     * auto = 按模型判断：klein / qwen21 / zimage 这类 DiT 用长段落（它们用 Qwen3 文本
+     * 编码器，没有 77 token 上限），SD1.5 / SDXL / Anima 继续用 tag 七槽位。
+     */
+    val localPrompt: String = "auto"
 )
 
 /**

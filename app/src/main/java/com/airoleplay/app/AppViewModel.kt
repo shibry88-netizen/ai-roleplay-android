@@ -106,6 +106,20 @@ class AppViewModel @JvmOverloads constructor(
     var skillsError by mutableStateOf<String?>(null)
         private set
 
+    // ---------- 本地出图的模型 ----------
+
+    /** 从 LocalDream 8808 读到的模型列表（只在设置页用，不持久化）。 */
+    var localModels by mutableStateOf<List<LocalImageClient.LocalModel>>(emptyList())
+        private set
+    var localModelsLoading by mutableStateOf(false)
+        private set
+    /** 切模型时的进度文案（「正在加载 FLUX.2 Klein 9B…」）。 */
+    var localModelMsg by mutableStateOf<String?>(null)
+        private set
+    /** 出图前的准备提示（加载模型、等待 running），显示在生成占位行里。 */
+    var imageHint by mutableStateOf("")
+        private set
+
     init {
         skills = store.skills()
         // 连续改动只在停手 8 秒后推一次，避免每敲一个字都发请求
@@ -696,6 +710,67 @@ class AppViewModel @JvmOverloads constructor(
         }
     }
 
+    /** 读 LocalDream 的模型列表（8808）。 */
+    fun loadLocalModels(cfg: ImageConfig, onDone: (Boolean, String) -> Unit) {
+        if (localModelsLoading) return
+        localModelsLoading = true
+        viewModelScope.launch {
+            localPainter.models(cfg)
+                .onSuccess {
+                    localModels = it
+                    onDone(true, if (it.isEmpty()) "LocalDream 里还没有下载模型" else "找到 ${it.size} 个模型")
+                }
+                .onFailure { onDone(false, it.message ?: "读取模型失败") }
+            localModelsLoading = false
+        }
+    }
+
+    /**
+     * 选中一个模型：先存配置，再让 LocalDream 加载它。
+     *
+     * 存配置放在加载之前，是因为 ensureReady 读的就是配置里的 localModel；即使这次
+     * 加载失败，用户重试时也不用再选一遍。分辨率跟着模型的 generation_size 走——
+     * NPU 模式要求生成尺寸与加载尺寸完全一致，用 512 去跑 1024 的模型会直接报错。
+     */
+    fun pickLocalModel(
+        cfg: ImageConfig,
+        model: LocalImageClient.LocalModel,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val next = cfg.copy(
+                localModel = model.id,
+                localModelName = model.name,
+                localSize = model.generationSize.coerceIn(256, 1536)
+            )
+            store.saveImageConfig(next)
+            localModelMsg = "正在加载 ${model.name}…"
+            val r = localPainter.ensureReady(next) { hint -> localModelMsg = hint }
+            r.onSuccess {
+                localModelMsg = "已加载 ${model.name}"
+                onDone(true, "已切换到 ${model.name}")
+            }.onFailure {
+                localModelMsg = null
+                onDone(false, it.message ?: "加载失败")
+            }
+        }
+    }
+
+    /** 当前配置指向的模型类型；没读过列表时按 id 关键词猜。 */
+    private fun localModelKind(img: ImageConfig): LocalImageClient.LocalModel {
+        localModels.firstOrNull { it.id == img.localModel }?.let { return it }
+        val l = img.localModel.lowercase()
+        val kind = when {
+            l.contains("qwen") -> "qwen21"
+            l.contains("klein") || l.contains("flux") -> "klein"
+            l.contains("z-image") || l.contains("zimage") -> "zimage"
+            l.contains("sdxl") -> "sdxl"
+            l.contains("anima") -> "anima"
+            else -> ""
+        }
+        return LocalImageClient.LocalModel(img.localModel, img.localModelName, kind, img.localSize)
+    }
+
     fun testLocalImage(img: ImageConfig, onDone: (Boolean, String) -> Unit) {
         viewModelScope.launch {
             // 探活走 POST /tokenize，返回的 detail 已经把「端口没开 / 被冻结 / HTTP 错误码」分开了
@@ -748,12 +823,31 @@ class AppViewModel @JvmOverloads constructor(
         // 两条链路要的提示词形状完全不同：云端 gpt-image 读中文散文，
         // 本地 CLIP 只认英文 tag，超 77 个还会被 NPU 截断。
         val prompt = if (local) {
-            ImagePrompt.buildLocal(
-                character = who,
-                state = currentState,
-                frame = lastCard?.frame.orEmpty(),
-                styleKey = img.style
-            )
+            // DiT 模型（FLUX.2 Klein / Qwen-Image 2.1 / Z-Image）读长句，SD 系读 tag。
+            // auto 时按模型判断，用户也可以在设置里强制成某一种。
+            val model = localModelKind(img)
+            val prose = when (img.localPrompt) {
+                "prose" -> true
+                "tags" -> false
+                else -> model.isDit
+            }
+            if (prose) {
+                ImagePrompt.buildProse(
+                    character = who,
+                    state = currentState,
+                    frame = lastCard?.frame.orEmpty(),
+                    moment = moment.orEmpty(),
+                    styleKey = img.style,
+                    chinese = model.prefersChinese
+                )
+            } else {
+                ImagePrompt.buildLocal(
+                    character = who,
+                    state = currentState,
+                    frame = lastCard?.frame.orEmpty(),
+                    styleKey = img.style
+                )
+            }
         } else {
             ImagePrompt.build(
                 character = who,
@@ -770,8 +864,15 @@ class AppViewModel @JvmOverloads constructor(
             try {
                 // 本地失败直接报错，不自动回退云端：悄悄换成 gpt-image 会扣额度，
                 // 风格也和 anythingv5 差得远，用户会以为模型坏了。
-                val bytes = if (local) localPainter.generate(img, prompt)
-                else painter.generate(img, store.config.value, prompt)
+                val bytes = if (local) {
+                    // 选了模型就先把它拉起来；没选（localModel 为空）就直接用当前加载的，
+                    // 老用法不受影响。
+                    localPainter.ensureReady(img) { hint -> imageHint = hint }
+                        .getOrElse { throw it }
+                    localPainter.generate(img, prompt)
+                } else {
+                    painter.generate(img, store.config.value, prompt)
+                }
                 val path = ImageStore.saveImage(getApplication(), bytes)
                     ?: throw java.io.IOException("返回的不是有效图片")
                 val now = System.currentTimeMillis()

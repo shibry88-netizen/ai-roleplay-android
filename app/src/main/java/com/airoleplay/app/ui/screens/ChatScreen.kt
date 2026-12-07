@@ -198,7 +198,7 @@ fun ChatScreen(
                     }
                 }
                 if (vm.imaging) {
-                    item { DevelopingRow(character, group) }
+                    item { DevelopingRow(character, group, vm.imageHint) }
                 }
                 item { Spacer(Modifier.height(6.dp)) }
             }
@@ -514,7 +514,7 @@ private fun ImageBubble(speaker: Character?, name: String?, path: String, onOpen
 
 /** 出图没有 token 流，只能给一个会呼吸的占位，让等待有形状。 */
 @Composable
-private fun DevelopingRow(character: Character?, group: GroupChat?) {
+private fun DevelopingRow(character: Character?, group: GroupChat?, hint: String = "") {
     val transition = rememberInfiniteTransition(label = "developing")
     val glow by transition.animateFloat(
         initialValue = 0.35f,
@@ -527,7 +527,8 @@ private fun DevelopingRow(character: Character?, group: GroupChat?) {
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                if (group != null) "正在显影…" else "${character?.name ?: "她"}正在显影…",
+                if (hint.isNotBlank()) hint
+                else if (group != null) "正在显影…" else "${character?.name ?: "她"}正在显影…",
                 style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.GoldDeep)
             )
             Spacer(Modifier.height(5.dp))

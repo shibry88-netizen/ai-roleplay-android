@@ -424,11 +424,21 @@ data class StateDelta(
  * 技能约束模型靠的就是那些具体措辞，动一个字都可能换一种行为。
  */
 @Serializable
+data class SkillFile(
+    /** zip 里的相对路径，例如 references/engines.md */
+    val path: String,
+    val text: String = "",
+    /** reference = 拼进提示词；manual = 只给人看；script = 源码，能看不能跑 */
+    val kind: String = "reference"
+)
+
+@Serializable
 data class SkillItem(
     val id: Long,
     val name: String,
     val summary: String = "",
     val body: String = "",
+    val files: List<SkillFile> = emptyList(),
     val size: Long = 0,
     val author: String = "",
     val mine: Boolean = false,

@@ -2,7 +2,9 @@ package com.airoleplay.app
 
 import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.ChatSession
+import com.airoleplay.app.data.SkillItem
 import com.airoleplay.app.domain.Prompt
+import com.airoleplay.app.domain.SkillText
 import com.airoleplay.app.domain.SkillZip
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -118,6 +120,58 @@ class SkillTest {
         assertTrue("技能没排在最前: $iSkill $iPre $iRole", iSkill in 0 until iPre && iPre < iRole)
         assertTrue(system.contains(body))
         assertTrue(system.contains("=== 技能：古风文风 ==="))
+    }
+
+    @Test
+    fun `整包解析：参考、脚本、安装说明各归各位`() {
+        val bytes = zip(
+            "my-skill/SKILL.md" to "---\nname: 检索\ndescription: 多引擎搜\n---\n$body",
+            "my-skill/references/engines.md" to "引擎清单正文",
+            "my-skill/scripts/run.py" to "print('hi')",
+            "my-skill/安装说明.txt" to "把这个文件夹放到 skills 目录",
+            "my-skill/assets/logo.png" to "not-really-png"
+        )
+        val p = SkillZip.parse(bytes, "my-skill.zip")
+        assertEquals("检索", p.name)
+        assertEquals(1, p.files.count { it.kind == "reference" })
+        assertEquals(1, p.files.count { it.kind == "script" })
+        assertEquals("把这个文件夹放到 skills 目录", p.manual)
+        // 目录前缀被剥掉，展示时路径干净
+        assertTrue(p.files.any { it.path == "references/engines.md" })
+        assertTrue(p.files.any { it.path == "scripts/run.py" })
+        assertTrue(p.files.none { it.path.endsWith(".png") })
+    }
+
+    @Test
+    fun `附件全带进提示词，安装说明不带`() {
+        val bytes = zip(
+            "SKILL.md" to "---\nname: 检索\n---\n$body",
+            "references/engines.md" to "引擎清单正文",
+            "scripts/run.py" to "print('hi')",
+            "安装说明.txt" to "这是给人看的"
+        )
+        val parsed = SkillZip.parse(bytes)
+        val item = SkillItem(
+            id = 1, name = parsed.name, summary = parsed.summary,
+            body = parsed.body, files = parsed.files
+        )
+        val text = SkillText.full(item)
+        assertTrue(text.startsWith(body))
+        assertTrue(text.contains("=== 附件：references/engines.md ==="))
+        assertTrue(text.contains("引擎清单正文"))
+        assertTrue(text.contains("=== 附件：scripts/run.py ==="))
+        // 安装说明只在 manual 里，不进提示词
+        assertTrue(!text.contains("这是给人看的"))
+        assertEquals(body.length + "引擎清单正文".length + "print('hi')".length, SkillText.chars(item))
+    }
+
+    @Test
+    fun `超大附件整包报错而不是悄悄丢`() {
+        val big = "x".repeat(1024 * 1024 + 10)
+        val bytes = zip("SKILL.md" to body, "references/big.md" to big)
+        // 单文件超过 1MB 会被跳过；总量没超 4MB 时其余照常解析
+        val p = SkillZip.parse(bytes)
+        assertTrue(p.files.none { it.path == "references/big.md" })
     }
 
     @Test

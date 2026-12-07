@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.airoleplay.app.data.SkillFile
 import com.airoleplay.app.data.SkillItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -130,7 +131,12 @@ private data class TemplateList(val items: List<TemplateItem> = emptyList())
 private data class SkillList(val items: List<SkillItem> = emptyList())
 
 @Serializable
-private data class SkillUpload(val name: String, val summary: String, val body: String)
+private data class SkillUpload(
+    val name: String,
+    val summary: String,
+    val body: String,
+    val files: List<SkillFile> = emptyList()
+)
 
 @Serializable
 private data class UserList(val items: List<AdminUser> = emptyList())
@@ -460,8 +466,13 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
         json.decodeFromString(SkillItem.serializer(), execAuth(build("GET", "/api/v1/skills/$id")))
     }
 
-    suspend fun uploadSkill(name: String, summary: String, body: String): Result<Long> = io {
-        val payload = json.encodeToString(SkillUpload.serializer(), SkillUpload(name, summary, body))
+    suspend fun uploadSkill(
+        name: String,
+        summary: String,
+        body: String,
+        files: List<SkillFile> = emptyList()
+    ): Result<Long> = io {
+        val payload = json.encodeToString(SkillUpload.serializer(), SkillUpload(name, summary, body, files))
         val text = execAuth(build("POST", "/api/v1/skills", payload.toRequestBody("application/json".toMediaType())))
         runCatching { text.substringAfter("\"id\":").substringBefore(",").substringBefore("}").trim().toLong() }
             .getOrElse { 0L }

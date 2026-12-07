@@ -821,8 +821,18 @@ private fun SkillUploadPane(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                "${p.body.length} 字 · 来自 $fileName",
-                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                buildString {
+                    append(p.chars)
+                    append(" 字")
+                    if (p.files.isNotEmpty()) append(" · ${p.files.size} 份附件")
+                    append(" · 来自 $fileName")
+                    if (p.chars > 20000) append("\n整包会全部拼进提示词，这个长度多数模型装不下")
+                },
+                style = TextStyle(
+                    fontFamily = Body, fontSize = 10.sp,
+                    color = if (p.chars > 20000) Ink.Rose.copy(alpha = 0.85f) else Ink.TextFaint,
+                    lineHeight = 15.sp
+                )
             )
             Spacer(Modifier.height(10.dp))
             Box(

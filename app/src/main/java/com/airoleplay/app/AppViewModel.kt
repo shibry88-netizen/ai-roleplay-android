@@ -39,6 +39,7 @@ import com.airoleplay.app.domain.MemoryPick
 import com.airoleplay.app.domain.PlanBook
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.StateText
+import com.airoleplay.app.domain.SkillText
 import com.airoleplay.app.domain.SkillZip
 import com.airoleplay.app.domain.Summary
 import com.airoleplay.app.domain.TextRepair
@@ -519,7 +520,7 @@ class AppViewModel @JvmOverloads constructor(
             planStrong = PlanBook.strongToday(save?.plans.orEmpty(), promptDay).isNotEmpty(),
             plansTomorrow = PlanBook.tomorrow(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
             // 技能原文放在系统提示最前面：用户要的是「AI 先读技能再说话」。
-            skills = enabledSkillsOf(chat.id).map { it.name to it.body }
+            skills = enabledSkillsOf(chat.id).map { it.name to SkillText.full(it) }
         )
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
@@ -652,7 +653,7 @@ class AppViewModel @JvmOverloads constructor(
 
     fun uploadSkill(chatId: String?, parsed: SkillZip.Parsed, onDone: (Boolean, String) -> Unit) {
         viewModelScope.launch {
-            cloud.uploadSkill(parsed.name, parsed.summary, parsed.body)
+            cloud.uploadSkill(parsed.name, parsed.summary, parsed.body, parsed.files)
                 .onSuccess { id ->
                     // 先把刚上传的塞进本地列表再勾选：不等下一次列表请求，传完立刻能用。
                     val now = System.currentTimeMillis()
@@ -661,7 +662,8 @@ class AppViewModel @JvmOverloads constructor(
                         name = parsed.name,
                         summary = parsed.summary,
                         body = parsed.body,
-                        size = parsed.body.toByteArray().size.toLong(),
+                        files = parsed.files,
+                        size = parsed.chars.toLong(),
                         mine = true,
                         createdAt = now,
                         updatedAt = now

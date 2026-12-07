@@ -876,6 +876,7 @@ private fun SkillSheet(
     val chat = data.chats.find { it.id == chatId }
     val enabled = chat?.enabledSkills.orEmpty().toSet()
     var deleting by remember { mutableStateOf<SkillItem?>(null) }
+    var detail by remember { mutableStateOf<SkillItem?>(null) }
     var busy by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
@@ -998,9 +999,27 @@ private fun SkillSheet(
                                         )
                                     }
                                 }
+                                val total = if (s.size > 0) s.size else s.body.length.toLong()
                                 Text(
-                                    "${s.body.length} 字",
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                    buildString {
+                                        append(total)
+                                        append(" 字")
+                                        val n = s.files.count { it.kind != "manual" && it.text.isNotBlank() }
+                                        if (n > 0) append(" · $n 份")
+                                        if (total > 20000) append(" · 偏长")
+                                    },
+                                    style = TextStyle(
+                                        fontFamily = Body, fontSize = 10.sp,
+                                        color = if (total > 20000) Ink.Rose.copy(alpha = 0.85f) else Ink.TextFaint
+                                    )
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "详情",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.Gold.copy(alpha = 0.75f)),
+                                    modifier = Modifier
+                                        .clickable { detail = s }
+                                        .padding(horizontal = 3.dp, vertical = 6.dp)
                                 )
                                 if (s.mine) {
                                     Spacer(Modifier.width(8.dp))
@@ -1052,6 +1071,10 @@ private fun SkillSheet(
                 }
             }
         }
+    }
+
+    detail?.let { item ->
+        SkillDetailDialog(item) { detail = null }
     }
 
     deleting?.let { target ->
@@ -1106,8 +1129,17 @@ private fun UploadSkillDialog(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "${parsed.body.length} 字 · 正文原样保存",
-                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                    buildString {
+                        append(parsed.chars)
+                        append(" 字 · 正文原样保存")
+                        if (parsed.files.isNotEmpty()) append("，另带 ${parsed.files.size} 份附件")
+                        if (parsed.chars > 20000) append("。整包会全部拼进提示词，这个长度多数模型装不下")
+                    },
+                    style = TextStyle(
+                        fontFamily = Body, fontSize = 10.5.sp,
+                        color = if (parsed.chars > 20000) Ink.Rose.copy(alpha = 0.85f) else Ink.TextFaint,
+                        lineHeight = 16.sp
+                    )
                 )
                 Spacer(Modifier.height(10.dp))
                 Box(
@@ -1129,6 +1161,126 @@ private fun UploadSkillDialog(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("取消", color = Ink.TextDim) }
                     TextButton(onClick = onConfirm) { Text("上传", color = Ink.Gold) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 技能详情：正文之外的东西都在这里——附件清单和安装说明。
+ *
+ * 安装说明只给人看，不进提示词；附件则相反，是会被整份拼进去的，所以这里把
+ * 每份的字数标出来，用户能提前知道勾上它要付多少上下文。
+ */
+@Composable
+private fun SkillDetailDialog(skill: SkillItem, onDismiss: () -> Unit) {
+    val attachments = skill.files.filter { it.kind != "manual" && it.text.isNotBlank() }
+    val manual = skill.files.firstOrNull { it.kind == "manual" && it.text.isNotBlank() }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .clickable { onDismiss() }
+                .padding(horizontal = 18.dp, vertical = 48.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.86f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Ink.SurfaceHi)
+                    .clickable { }
+                    .padding(18.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(skill.name, style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text))
+                        if (skill.summary.isNotBlank()) {
+                            Text(
+                                skill.summary,
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim),
+                                maxLines = 2
+                            )
+                        }
+                    }
+                    Text(
+                        "关闭",
+                        style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold),
+                        modifier = Modifier.clickable { onDismiss() }.padding(6.dp)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "正文 ${skill.body.length} 字 · ${attachments.size} 份附件共 ${attachments.sumOf { it.text.length }} 字 · 启用后全部拼进提示词",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                )
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
+                LazyColumn(Modifier.weight(1f).padding(top = 10.dp)) {
+                    if (attachments.isEmpty()) {
+                        item {
+                            Text(
+                                "这个技能没有附件，只有 SKILL.md 正文。",
+                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
+                            )
+                        }
+                    } else {
+                        items(attachments, key = { it.path }) { f ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (f.kind == "script") "脚本" else "参考",
+                                    style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Ink.SurfaceMax)
+                                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    f.path,
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    "${f.text.length} 字",
+                                    style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
+                                )
+                            }
+                        }
+                    }
+                    if (manual != null) {
+                        item {
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "安装说明",
+                                style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Text)
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Ink.Surface)
+                                    .border(1.dp, Ink.LineSoft, RoundedCornerShape(10.dp))
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    manual.text,
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim, lineHeight = 16.sp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

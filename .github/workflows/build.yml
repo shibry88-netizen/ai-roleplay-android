@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.12.1'
+      VERSION_NAME: '3.13.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,7 +81,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
-          NOTES="境 3.12.1：上传页补上技能入口。云端页的「上传」现在有两个页签——角色模板 / 技能，技能页签选 zip 就能传，不用再绕到对话页；传完仍要去对话页勾选启用（每个会话单独选）。技能本身同 3.12.0：只读 SKILL.md 正文，原样保存、原文放在系统提示最前面，不改写、不摘要、不截断。"
+          NOTES="境 3.13.0：技能改成完整安装包。以前只认 SKILL.md，references/ 和 scripts/ 会被丢掉；现在整包上传（SKILL.md + references + scripts + 安装说明），启用后正文和附件全部拼进提示词，原样不改。技能详情里能看附件清单和安装说明——安装说明只给人看，不进提示词。超过 2 万字的技能会标红提醒：全量注入很容易超出模型上下文，长包建议少开几个。上一版传过的纯 SKILL.md 技能照常能用，重新传一次就会带上附件。"
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

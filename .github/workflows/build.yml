@@ -11,6 +11,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # 升版本只改这一处：产物名、release tag、标题都跟着走
+      VERSION_NAME: '3.11.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -63,12 +66,12 @@ jobs:
           echo "APK: $APK"
           "$SIGNER" verify --print-certs "$APK"
           mkdir -p dist
-          cp "$APK" "dist/jing-3.10.1-${{ github.run_number }}.apk"
+          cp "$APK" "dist/jing-${VERSION_NAME}-${{ github.run_number }}.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: jing-3.10.1-${{ github.run_number }}
+          name: jing-${{ env.VERSION_NAME }}-${{ github.run_number }}
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -77,14 +80,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v3.10.1-build${{ github.run_number }}"
-          NOTES="境 3.10.1：修出图跟剧情对不上的问题——上一轮明明写着「两人在超市牵手结账」，画面却只画了她的脸。现在状态卡里那句「这一轮发生了什么」会直接作为画面内容，出现牵手、拥抱时画成两个人，镜头也放宽到半身带环境，纯对白不再占画面描述的位置。另外跨日判定收窄：回忆里的「第二天」不再触发羞耻减半，「……，然后到了第二天」照常触发。"
+          TAG="v${VERSION_NAME}-build${{ github.run_number }}"
+          NOTES="境 3.11.0：一、本地出图提示词重做——不再把整段中文描述丢给 SD，改成「画质 / 角色外观 / 场景 / 穿着 / 神态 / 动作 / 景别」七槽位拼英文 tag，实测约 40 token，77 token 的 NPU 上限留足余量；新增中文到英文标签词典，角色编辑页可手填，手填优先、留空自动翻译。二、记忆拆两层——「核心记忆」单条整段注入永不淘汰，随对话记忆累积自动重写，超长时按「人物与关系 / 已发生的事 / 约定与承诺 / 未解悬念」四节裁剪；「对话记忆」仍是每几轮一条的碎片。8K 上下文模型会自动收窄注入量，记忆页显示实际注入字数。"
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0
           for i in 1 2 3 4 5 6; do
             if gh release create "$TAG" dist/*.apk \
-              --title "境 3.10.1 原生版 (build ${{ github.run_number }})" \
+              --title "境 ${VERSION_NAME} 原生版 (build ${{ github.run_number }})" \
               --notes "$NOTES" --latest; then
               ok=1; break
             fi

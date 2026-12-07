@@ -254,6 +254,10 @@ object TagDict {
     }
 
     private val places = linkedMapOf(
+        // 搬家这类剧情会把场景长期停在「新家」，翻不出来等于出图没有背景。
+        "新家" to "new home interior", "旧公寓" to "old apartment", "出租屋" to "old apartment",
+        "玄关" to "entryway", "走廊" to "hallway", "楼道" to "stairwell", "楼梯间" to "stairwell",
+        "阳台" to "balcony", "书房" to "study room", "商场" to "shopping mall", "机场" to "airport",
         "浴室" to "bathroom", "淋浴" to "bathroom", "浴缸" to "bathroom",
         "卧室" to "bedroom", "床" to "bedroom",
         "客厅" to "living room", "沙发" to "living room",

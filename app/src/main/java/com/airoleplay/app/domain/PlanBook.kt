@@ -132,4 +132,64 @@ object PlanBook {
      * 写成中性陈述，既不和剧情打架，也能被她以后翻出来。
      */
     fun missedMemory(plan: Plan): String = "你们之前约好${plan.text}，后来这件事没有再被提起。"
+
+    /**
+     * 这一轮做完了某件约定的事，把它摘掉。
+     *
+     * 为什么要单独一条通路：计划原本只能靠 [tick] 按天数过期，而天数只在玩家写
+     * 「第二天」时才前进。玩家改用旁白推进场景（「东西都搬到新家了」）时，
+     * 卡片会永远挂在「明天」，每轮往 prompt 里注入一句「你们约好明天搬家」，
+     * 剧情就被锁死在搬家前一天。完成态是一条不依赖天数的出口。
+     *
+     * 匹配刻意宽松：模型可能把「搬家」写成「搬新家」「把家搬完」，精确相等会漏，
+     * 卡片留着就继续污染下一轮。先用包含判断，再退到字符重叠率。
+     */
+    fun complete(plans: List<Plan>, what: String): Pair<List<Plan>, List<Plan>> {
+        val key = what.trim()
+        if (key.isEmpty()) return plans to emptyList()
+        val hit = plans.filter { p ->
+            if (p.status != "active" || p.text.isBlank()) return@filter false
+            val a = p.text
+            // 长度必须接近才允许「互相包含」：否则「搬家工具买好了」会把「搬家」摘掉。
+            val ratio = key.length.toFloat() / a.length
+            val near = ratio in 0.5f..2f && (key.contains(a) || a.contains(key))
+            // 兜底走字符重叠，双向阈值：
+            //  - 计划本身的字要有一半以上出现在「做完了什么」里
+            //  - 反过来那句话也不能比计划长太多
+            val overlap = a.count { it in key }
+            val similar = overlap >= 2 &&
+                overlap.toFloat() / a.length > 0.5f &&
+                overlap.toFloat() / key.length >= 0.3f
+            a == key || (a.length >= 2 && key.length >= 2 && (near || similar))
+        }
+        if (hit.isEmpty()) return plans to emptyList()
+        val ids = hit.map { it.id }.toHashSet()
+        return plans.filterNot { it.id in ids } to hit
+    }
+
+    /** 完成态的说法。只收具体动词，单字「完」会把「说完」「看完」全误判成完成。 */
+    private val doneMarks = listOf(
+        "搬完", "搬好", "搬到", "收拾完", "整理完", "吃完", "到了", "到家",
+        "结束", "搞定", "办完", "见完", "去过", "出发", "抵达"
+    )
+
+    /** 「差点搬完」也是含「搬完」的，不能当成做完了。 */
+    private val vetoes = listOf("差点", "几乎", "还没", "没有", "未能", "没来得及")
+
+    /**
+     * 模型没给 planDone 时的兜底：从这一轮的话里认出「哪件约定的事做完了」。
+     *
+     * 必须同时有完成态词和「了 / 已经」，否则「明天搬到新家」会被当成已经搬完，
+     * 卡片提前摘掉，之后她再也不提这件事。
+     */
+    fun doneFrom(text: String, plans: List<Plan>): Plan? {
+        if (text.isBlank()) return null
+        if (vetoes.any { text.contains(it) }) return null
+        if (!text.contains("了") && !text.contains("已经")) return null
+        if (doneMarks.none { text.contains(it) }) return null
+        return plans.firstOrNull { p ->
+            if (p.status != "active" || p.text.length < 2) return@firstOrNull false
+            p.text.count { it in text }.toFloat() / p.text.length >= 0.6f
+        }
+    }
 }

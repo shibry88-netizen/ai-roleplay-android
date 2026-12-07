@@ -101,6 +101,9 @@ fun SettingsScreen(
     var imageModels by remember { mutableStateOf(vm.imageModelCache) }
     var imageLoading by remember { mutableStateOf(false) }
     var imageError by remember { mutableStateOf<String?>(null) }
+    var testingLocal by remember { mutableStateOf(false) }
+    var localTestMsg by remember { mutableStateOf<String?>(null) }
+    var localTestOk by remember { mutableStateOf(false) }
     var imagePickerOpen by remember { mutableStateOf(false) }
 
     var profile by remember { mutableStateOf(vm.profile()) }
@@ -153,6 +156,10 @@ fun SettingsScreen(
     }
 
     fun updateImage(new: ImageConfig) {
+        // 换了后端或地址，上一次「连接正常」就不再代表当前配置，先清掉
+        if (new.backend != imageCfg.backend || new.localBase != imageCfg.localBase) {
+            localTestMsg = null
+        }
         imageCfg = new
         vm.saveImageConfig(new)
     }
@@ -178,6 +185,17 @@ fun SettingsScreen(
                 else if (openWhenReady) imagePickerOpen = true
             }
             result.onFailure { imageError = it.message ?: "拉取失败" }
+        }
+    }
+
+    /** 探一下 LocalDream 在不在。本机连接，失败几乎都是「后台被杀了」。 */
+    fun testLocal() {
+        testingLocal = true
+        localTestMsg = null
+        vm.testLocalImage(imageCfg) { ok, msg ->
+            testingLocal = false
+            localTestOk = ok
+            localTestMsg = msg
         }
     }
 
@@ -792,109 +810,182 @@ fun SettingsScreen(
                 item {
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
-                            ToggleRow(
-                                label = "沿用对话模型的地址与密钥",
-                                desc = if (imageCfg.reuseChatApi) "同一个网关同时提供对话与出图，最省事" else "分别填：常见于对话走官方、出图走中转",
-                                checked = imageCfg.reuseChatApi
-                            ) { updateImage(imageCfg.copy(reuseChatApi = it)) }
+                            // 后端二选一放最上面：它决定下面哪些字段还有意义。
+                            // 放中间的话，用户会先填完一堆云端参数才发现能用本地。
+                            Text("出图方式", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                            Spacer(Modifier.height(7.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                MiniChip("云端接口", imageCfg.backend != "local") {
+                                    updateImage(imageCfg.copy(backend = "cloud"))
+                                }
+                                MiniChip("本地 LocalDream", imageCfg.backend == "local") {
+                                    updateImage(imageCfg.copy(backend = "local"))
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
 
-                            if (!imageCfg.reuseChatApi) {
-                                Spacer(Modifier.height(16.dp))
+                            if (imageCfg.backend == "local") {
                                 JingField(
-                                    "生图 API 地址",
-                                    imageCfg.base,
-                                    { updateImage(imageCfg.copy(base = it)) },
-                                    placeholder = "https://api.openai.com/v1",
+                                    "本地服务地址",
+                                    imageCfg.localBase,
+                                    { updateImage(imageCfg.copy(localBase = it.trim())) },
+                                    placeholder = "http://127.0.0.1:8081",
                                     singleLine = true,
-                                    keyboardType = KeyboardType.Uri
+                                    keyboardType = KeyboardType.Uri,
+                                    hint = "LocalDream 的生成端口，不是控制端口 8808"
                                 )
                                 Spacer(Modifier.height(14.dp))
-                                JingField(
-                                    "生图 API Key",
-                                    imageCfg.key,
-                                    { updateImage(imageCfg.copy(key = it.trim())) },
-                                    placeholder = "留空则沿用对话模型的密钥",
-                                    singleLine = true,
-                                    keyboardType = KeyboardType.Password
+                                StepperRow(
+                                    "采样步数",
+                                    "${imageCfg.localSteps} 步",
+                                    onMinus = { updateImage(imageCfg.copy(localSteps = (imageCfg.localSteps - 2).coerceIn(4, 30))) },
+                                    onPlus = { updateImage(imageCfg.copy(localSteps = (imageCfg.localSteps + 2).coerceIn(4, 30))) }
                                 )
-                            }
-
-                            Spacer(Modifier.height(16.dp))
-                            JingField(
-                                "生图模型",
-                                imageCfg.model,
-                                { updateImage(imageCfg.copy(model = it.trim())) },
-                                placeholder = "gpt-image-1 / dall-e-3 / flux-1.1-pro",
-                                singleLine = true
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (imageLoading) Ink.SurfaceMax else Ink.SurfaceHi)
-                                        .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
-                                        .clickable(enabled = !imageLoading) {
-                                            if (imageModels.isNotEmpty()) {
-                                                imagePickerOpen = true
-                                            } else {
-                                                pullImageModels(openWhenReady = true)
-                                            }
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 9.dp)
-                                ) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "NPU 上 8 步够用，拉到 20 步会慢一倍多。尺寸固定 512——SD1.5 在手机上只稳这个值。",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (testingLocal) Ink.SurfaceMax else Ink.SurfaceHi)
+                                            .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
+                                            .clickable(enabled = !testingLocal) { testLocal() }
+                                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            if (testingLocal) "测试中…" else "测试连接",
+                                            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
                                     Text(
-                                        if (imageLoading) "拉取中…" else "拉取可用模型",
-                                        style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
+                                        "出图前先在 LocalDream 加载模型，再按 Home 回桌面切过来——按返回键会把它关掉。",
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 14.sp),
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    vm.imageModelStat.ifBlank { "从上游接口读取，不用手敲模型名" },
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 14.sp),
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                localTestMsg?.let {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        it,
+                                        style = TextStyle(
+                                            fontFamily = Body,
+                                            fontSize = 11.sp,
+                                            color = if (localTestOk) Ink.Gold else Ink.Rose,
+                                            lineHeight = 17.sp
+                                        )
+                                    )
+                                }
+                            } else {
+                                ToggleRow(
+                                    label = "沿用对话模型的地址与密钥",
+                                    desc = if (imageCfg.reuseChatApi) "同一个网关同时提供对话与出图，最省事" else "分别填：常见于对话走官方、出图走中转",
+                                    checked = imageCfg.reuseChatApi
+                                ) { updateImage(imageCfg.copy(reuseChatApi = it)) }
+
+                                if (!imageCfg.reuseChatApi) {
+                                    Spacer(Modifier.height(16.dp))
+                                    JingField(
+                                        "生图 API 地址",
+                                        imageCfg.base,
+                                        { updateImage(imageCfg.copy(base = it)) },
+                                        placeholder = "https://api.openai.com/v1",
+                                        singleLine = true,
+                                        keyboardType = KeyboardType.Uri
+                                    )
+                                    Spacer(Modifier.height(14.dp))
+                                    JingField(
+                                        "生图 API Key",
+                                        imageCfg.key,
+                                        { updateImage(imageCfg.copy(key = it.trim())) },
+                                        placeholder = "留空则沿用对话模型的密钥",
+                                        singleLine = true,
+                                        keyboardType = KeyboardType.Password
+                                    )
+                                }
+
+                                Spacer(Modifier.height(16.dp))
+                                JingField(
+                                    "生图模型",
+                                    imageCfg.model,
+                                    { updateImage(imageCfg.copy(model = it.trim())) },
+                                    placeholder = "gpt-image-1 / dall-e-3 / flux-1.1-pro",
+                                    singleLine = true
                                 )
-                            }
-                            imageError?.let {
                                 Spacer(Modifier.height(10.dp))
-                                Text(
-                                    it,
-                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose, lineHeight = 17.sp)
-                                )
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            // 模型名较长，分两行摆，比横向滚动更省事，也不会出现半个芯片被切掉
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                IMAGE_MODELS.chunked(3).forEach { row ->
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        row.forEach { m ->
-                                            MiniChip(m, imageCfg.model == m) { updateImage(imageCfg.copy(model = m)) }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (imageLoading) Ink.SurfaceMax else Ink.SurfaceHi)
+                                            .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
+                                            .clickable(enabled = !imageLoading) {
+                                                if (imageModels.isNotEmpty()) {
+                                                    imagePickerOpen = true
+                                                } else {
+                                                    pullImageModels(openWhenReady = true)
+                                                }
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            if (imageLoading) "拉取中…" else "拉取可用模型",
+                                            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        vm.imageModelStat.ifBlank { "从上游接口读取，不用手敲模型名" },
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 14.sp),
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                imageError?.let {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        it,
+                                        style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose, lineHeight = 17.sp)
+                                    )
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                // 模型名较长，分两行摆，比横向滚动更省事，也不会出现半个芯片被切掉
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    IMAGE_MODELS.chunked(3).forEach { row ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            row.forEach { m ->
+                                                MiniChip(m, imageCfg.model == m) { updateImage(imageCfg.copy(model = m)) }
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            Spacer(Modifier.height(16.dp))
+                                Spacer(Modifier.height(16.dp))
 
-                            Text("画幅", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
-                            Spacer(Modifier.height(7.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(SIZES) { (value, label) ->
-                                    MiniChip(label, imageCfg.size == value) { updateImage(imageCfg.copy(size = value)) }
+                                Text("画幅", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                                Spacer(Modifier.height(7.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(SIZES) { (value, label) ->
+                                        MiniChip(label, imageCfg.size == value) { updateImage(imageCfg.copy(size = value)) }
+                                    }
                                 }
-                            }
-                            Spacer(Modifier.height(16.dp))
+                                Spacer(Modifier.height(16.dp))
 
-                            Text("精细度", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
-                            Spacer(Modifier.height(7.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(QUALITIES) { (value, label) ->
-                                    MiniChip(label, imageCfg.quality == value) { updateImage(imageCfg.copy(quality = value)) }
+                                Text("精细度", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                                Spacer(Modifier.height(7.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(QUALITIES) { (value, label) ->
+                                        MiniChip(label, imageCfg.quality == value) { updateImage(imageCfg.copy(quality = value)) }
+                                    }
                                 }
+                                Spacer(Modifier.height(16.dp))
                             }
-                            Spacer(Modifier.height(16.dp))
 
+                            // 风格两边都认：本地只分 anime / realistic，云端影响质感描述
                             Text("画面风格", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
                             Spacer(Modifier.height(7.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -902,16 +993,19 @@ fun SettingsScreen(
                                     MiniChip(s.label, imageCfg.style == s.key) { updateImage(imageCfg.copy(style = s.key)) }
                                 }
                             }
-                            Spacer(Modifier.height(16.dp))
 
-                            JingField(
-                                "补充要求",
-                                imageCfg.suffix,
-                                { updateImage(imageCfg.copy(suffix = it)) },
-                                placeholder = "每次出图都会带上，例如「同一张脸、同一套衣服，不要换发型」",
-                                minHeight = 70,
-                                hint = "可选，拼在提示词末尾"
-                            )
+                            // 补充要求是拼在云端提示词末尾的中文，本地走 tag 拼装用不上
+                            if (imageCfg.backend != "local") {
+                                Spacer(Modifier.height(16.dp))
+                                JingField(
+                                    "补充要求",
+                                    imageCfg.suffix,
+                                    { updateImage(imageCfg.copy(suffix = it)) },
+                                    placeholder = "每次出图都会带上，例如「同一张脸、同一套衣服，不要换发型」",
+                                    minHeight = 70,
+                                    hint = "可选，拼在提示词末尾"
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(26.dp))

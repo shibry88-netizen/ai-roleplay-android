@@ -33,6 +33,7 @@ import com.airoleplay.app.data.World
 import com.airoleplay.app.data.newId
 import com.airoleplay.app.domain.DaySkip
 import com.airoleplay.app.domain.ImagePrompt
+import com.airoleplay.app.domain.LocationPick
 import com.airoleplay.app.domain.MemoryPick
 import com.airoleplay.app.domain.PlanBook
 import com.airoleplay.app.domain.Prompt
@@ -42,6 +43,7 @@ import com.airoleplay.app.domain.TextRepair
 import com.airoleplay.app.data.CloudSync
 import com.airoleplay.app.net.CloudClient
 import com.airoleplay.app.net.ImageClient
+import com.airoleplay.app.net.LocalImageClient
 import com.airoleplay.app.net.Announcement
 import com.airoleplay.app.net.LlmClient
 import com.airoleplay.app.net.UpdateClient
@@ -233,6 +235,9 @@ class AppViewModel @JvmOverloads constructor(
 
     private val llm = LlmClient()
     private val painter = ImageClient()
+
+    /** 本地出图（LocalDream）。和云端客户端分开持有：超时、重试策略完全不同。 */
+    private val localPainter = LocalImageClient()
 
     var activeChatId by mutableStateOf<String?>(null)
         private set
@@ -567,6 +572,23 @@ class AppViewModel @JvmOverloads constructor(
 
     fun saveImageConfig(cfg: ImageConfig) = store.saveImageConfig(cfg)
 
+    /**
+     * 设置页的「测试连接」：只探活，不出图。
+     *
+     * 单独做一条而不是让用户点一次出图去试，是因为出图失败要等 5 秒连接超时，
+     * 而且分不清「服务没开」和「模型没加载」。
+     */
+    fun testLocalImage(img: ImageConfig, onDone: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            val ok = localPainter.health(img)
+            onDone(
+                ok,
+                if (ok) "连接正常，LocalDream 在 ${img.localBase} 上"
+                else "连不上 ${img.localBase}。先在 LocalDream 里加载模型，再按 Home 回桌面切过来。"
+            )
+        }
+    }
+
     // ---------------- 玩家画像 ----------------
 
     fun profile(): PlayerProfile = store.profile.value
@@ -600,25 +622,41 @@ class AppViewModel @JvmOverloads constructor(
             return
         }
         val img = store.imageConfig.value
+        val local = img.backend == "local"
         // 这一轮到底发生了什么，只有状态卡的 reason 说得清：
         // 消息气泡往往是「……刚才，谢谢你。」这种对白，既没有地点也没有动作。
         val lastCard = chat.messages.lastOrNull { it.role == "ai" && it.card != null }?.card
         val moment = lastCard?.reason.orEmpty()
             .takeIf { it.isNotBlank() && it != Prompt.FALLBACK_REASON }
             ?: lastCard?.thought.orEmpty()
-        val prompt = ImagePrompt.build(
-            character = who,
-            state = store.save(chat.saveId)?.state ?: who.state,
-            recent = chat.messages,
-            styleKey = img.style,
-            suffix = listOf(img.suffix, extra).filter { it.isNotBlank() }.joinToString("，"),
-            moment = moment
-        )
+        val currentState = store.save(chat.saveId)?.state ?: who.state
+        // 两条链路要的提示词形状完全不同：云端 gpt-image 读中文散文，
+        // 本地 CLIP 只认英文 tag，超 77 个还会被 NPU 截断。
+        val prompt = if (local) {
+            ImagePrompt.buildLocal(
+                character = who,
+                state = currentState,
+                frame = lastCard?.frame.orEmpty(),
+                styleKey = img.style
+            )
+        } else {
+            ImagePrompt.build(
+                character = who,
+                state = currentState,
+                recent = chat.messages,
+                styleKey = img.style,
+                suffix = listOf(img.suffix, extra).filter { it.isNotBlank() }.joinToString("，"),
+                moment = moment
+            )
+        }
         lastImagePrompt = prompt
         imaging = true
         imageJob = viewModelScope.launch {
             try {
-                val bytes = painter.generate(img, store.config.value, prompt)
+                // 本地失败直接报错，不自动回退云端：悄悄换成 gpt-image 会扣额度，
+                // 风格也和 anythingv5 差得远，用户会以为模型坏了。
+                val bytes = if (local) localPainter.generate(img, prompt)
+                else painter.generate(img, store.config.value, prompt)
                 val path = ImageStore.saveImage(getApplication(), bytes)
                     ?: throw java.io.IOException("返回的不是有效图片")
                 val now = System.currentTimeMillis()
@@ -702,6 +740,14 @@ class AppViewModel @JvmOverloads constructor(
             day += 1
         }
 
+        // 玩家用旁白说明换了地方（「东西都搬到新家了」），模型却没更新 scene 时，
+        // 用旁白里的地点兜底。只在模型没给、或给的和上一轮一模一样时才覆盖——
+        // 它真换了场就听它的，词典不可能比模型更清楚现场。
+        val moveTo = LocationPick.from(userText)
+        if (moveTo != null && (delta.scene.isNullOrBlank() || delta.scene == state.scene)) {
+            newState = newState.copy(scene = moveTo)
+        }
+
         // 新约定：模型给了就用，没给走本地正则兜底。兜底只认字面时间词，宁可漏。
         val found = planFrom(delta) ?: PlanBook.extract(userText) ?: PlanBook.extract(visible)
         if (found != null) {
@@ -715,6 +761,31 @@ class AppViewModel @JvmOverloads constructor(
                     createdAt = System.currentTimeMillis()
                 )
             )
+        }
+
+        // 完成态：这一轮把某件约定的事做完了，立刻摘卡，不等天数。
+        // 玩家改用旁白推进场景时 day 根本不前进，卡片会永远挂在「明天」，
+        // 每轮往 prompt 里注入「你们约好明天搬家」，剧情就锁死在搬家前一天。
+        // 模型给了 plan.done 就用，没给就从这一轮的话里认。
+        val doneWhat = delta.planDone?.takeIf { it.isNotBlank() }
+            ?: PlanBook.doneFrom(userText, plans)?.text
+        if (doneWhat != null) {
+            val (rest, done) = PlanBook.complete(plans, doneWhat)
+            if (done.isNotEmpty()) {
+                plans = rest
+                val now = System.currentTimeMillis()
+                // 进记忆时用中性陈述：下一轮她靠这条知道「已经搬完了」，
+                // 不至于又去整理「最后一摞书」。
+                done.forEach { p ->
+                    store.addMemory(
+                        MemoryNode(
+                            id = newId("mem_"), ownerId = chat.ownerId, chatId = chat.id, saveId = chat.saveId,
+                            text = "你们一起把「${p.text}」这件事做完了。",
+                            ts = now
+                        )
+                    )
+                }
+            }
         }
 
         // 到期没去成 → 转成一条普通记忆，角色以后还能提起这次爽约
@@ -746,7 +817,8 @@ class AppViewModel @JvmOverloads constructor(
             dm = delta.m, dd = delta.d, dde = delta.de, dshame = shameDelta,
             reason = delta.reason.ifBlank { Prompt.FALLBACK_REASON },
             scene = newState.scene,
-            thought = newState.thought
+            thought = newState.thought,
+            frame = delta.frame.orEmpty()
         )
 
         val newMessages = mutableListOf<ChatMessage>()

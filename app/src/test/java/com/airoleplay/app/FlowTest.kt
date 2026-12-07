@@ -404,7 +404,8 @@ class FlowTest {
         assertTrue("请求体里缺少知情边界", body.contains("她一律不知道"))
         assertTrue("编号应顺延到 3", body.contains("3. 回复 2-5 句"))
         // 旁白要在输入端就打标，不能只靠 system 里一条规则
-        assertTrue("玩家消息里的旁白没有打标", body.contains("旁白·非对白"))
+        // 「推门进来」现在归到场外事实那一类，断言放宽到「打了标」即可
+        assertTrue("玩家消息里的旁白没有打标", body.contains("旁白·"))
     }
 
     /**

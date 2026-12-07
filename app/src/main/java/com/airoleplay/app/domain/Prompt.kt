@@ -201,8 +201,10 @@ object Prompt {
 
         appendLine("【表演要求】")
         appendLine("1. 用动作、停顿、视线和环境细节代替直白抒情；对白用「」包裹，动作描写用 *斜体* 包裹。")
-        appendLine("2. 圆括号（）里是旁白：镜头外的叙述、动作或心理，不是她说出口的话，不要用「」包起来。")
-        appendLine("   旁白不是她获取信息的渠道：她只知道自己在场时看得见、听得见的部分。旁白里写明她没发现、没听见，或是你背着她做的事（例如「趁她没发现，我订了两张票」），她一律不知道，之后也不得提起、暗示或据此改变态度。")
+        appendLine("2. 圆括号（）里是旁白：镜头外的叙述、动作或心理，不是她说出口的话，不要用「」包起来。旁白分三类，按标注区别对待：")
+        appendLine("   ① 标着「场外事实」的：当下真实发生的场景、位置或时间变化（搬进新家、推门进来、天亮了）。这是真的发生了，不能当成没发生，也不能问「搬完了吗」「还没到吗」这种话，scene 必须跟着更新。她本人是否直接看见，按「她在不在场」判断——但世界已经变了，她的反应要建立在新场景上。")
+        appendLine("   ② 标着「她无从得知」的：她不在场、没察觉，或是你背着她做的事（例如「趁她没发现，我订了两张票」）。她一律不知道，之后也不得提起、暗示或据此改变态度。")
+        appendLine("   ③ 没有标注的普通旁白：只说明这不是说出口的话；她能不能感知，按「她在不在场」判断。")
         appendLine("3. 回复 2-5 句，不要长篇独白，不要替玩家行动或决定。")
         appendLine("4. m 低时冷淡、句子变短；d 高时会主动靠近、追问；de 高时允许更近的身体距离；shame 高时口是心非、被戳穿会恼。")
         appendLine("5. 玩家的言行必须先被「感受」，再被回应；被冒犯时不要立刻原谅。")
@@ -230,10 +232,14 @@ object Prompt {
         appendLine("frame 每轮都给：3-6 个英文小写词，写这一轮的身体动作，例如 \"sitting on bed knees drawn up\"。只写动作，不写心情、不写场景、不写句子、不许出现中文。")
         // scene 直接决定出图的背景。原来写「可留空」，模型就一路留空，画面永远停在角色卡的初始地点。
         appendLine("scene 写这一轮结束时人在哪、周围什么样（地点、光线、两人的位置），会直接用于出图。换场了必须写；只有完全没挪地方、也没换时间才留空。")
+        // 玩家常把换场写在旁白里。只交代「换场要写 scene」不够，模型会沿用上一轮的旧地点，
+        // 于是 prompt 里的「当前场景」自我强化，剧情永远停在原地。
+        appendLine("若玩家用旁白明确说了换地方（搬到新家、走进客厅、到了车站），scene 必须写成那个新地点，不能沿用上一轮的旧场景。")
+        appendLine("若这一轮把某件约定的事做完了（搬完家、吃了那顿饭、见了那个人），把 plan 写成 {\"done\":\"那件事\"}；没有就写 null。")
         // 减半由 DaySkip 在代码里结算（见 AppViewModel.commit）。这里只交代「别重复扣」，
         // 否则模型再给一笔负增量，一夜之间会掉两遍。
         appendLine("若本轮推进到第二天/次日（隔夜），羞耻度会由系统自动减半；你只需演出这个变化，不要为此额外扣减 shame。")
-        appendLine("若这一轮两人约定了以后要做的事（例如「后天去露营」），把 plan 写成 {\"when\":\"后天\",\"what\":\"去露营\"}；没有约定就写 null。when 只用 明天 / 后天 / 大后天 / N天后 这几种说法。")
+        appendLine("plan 只有两种情况要写，其余一律 null：① 约定以后要做的事 → {\"when\":\"后天\",\"what\":\"去露营\"}，when 只用 明天 / 后天 / 大后天 / N天后 这几种说法；② 这一轮做完了某件之前约好的事 → {\"done\":\"搬家\"}。")
         appendLine("状态块之后换行，再输出角色台词。")
     }
 
@@ -255,7 +261,14 @@ object Prompt {
             val body = m.groupValues[2].trim()
             when {
                 body.isEmpty() -> m.value
-                hiddenWords.any { body.contains(it) } -> "（旁白·她无从得知：$body）"
+                // 真正的隐蔽行为优先：句子里同时有「趁」和「搬到」时，
+                // 那是玩家背着她做的事，不能当成她看见的事实。
+                hiddenStrict.any { body.contains(it) } -> "（旁白·她无从得知：$body）"
+                // 换场/换时间的旁白要先于「心里 / 假装」这类心理词：
+                // 「（搬进新家，她心里发慌）」整句的重点是场景变了，
+                // 被判成「她无从得知」会把场景推进一起吞掉，等于原地复现老 bug。
+                sceneWords.any { body.contains(it) } -> "（旁白·场外事实：$body）"
+                hiddenSoft.any { body.contains(it) } -> "（旁白·她无从得知：$body）"
                 else -> "（旁白·非对白：$body）"
             }
         }
@@ -274,7 +287,15 @@ object Prompt {
         if (!text.contains('（') && !text.contains('(')) return text
         val kept = asideRe.replace(text) { m ->
             val body = m.groupValues[2].trim()
-            if (body.isEmpty()) "" else if (hiddenWords.any { body.contains(it) }) "" else m.value
+            // 和 annotateUser 保持同一套判定：换场事实即使夹着「假装」也要留下，
+            // 否则记忆里没有「已经搬到新家」，下一轮又会去整理旧公寓的书。
+            when {
+                body.isEmpty() -> ""
+                hiddenStrict.any { body.contains(it) } -> ""
+                sceneWords.any { body.contains(it) } -> m.value
+                hiddenSoft.any { body.contains(it) } -> ""
+                else -> m.value
+            }
         }
         return kept.replace(Regex("[ \\t]{2,}"), " ")
             .replace(Regex("\\n{3,}"), "\n")
@@ -288,9 +309,35 @@ object Prompt {
      * 这些词说明玩家在写「她不知道的事」。命中就把旁白标成不可知，
      * 而不是只标「非对白」——后者对「订票」这种暗中行为约束不够。
      */
-    private val hiddenWords = listOf(
-        "偷偷", "悄悄", "趁", "背着", "没发现", "没注意", "没看见", "没听见",
+    /**
+     * 真的「她不可能知道」的动作。这一组优先于换场词。
+     */
+    private val hiddenStrict = listOf(
+        "偷偷", "悄悄", "趁", "背着", "没发现", "没注意", "没看见", "没听见"
+    )
+
+    /**
+     * 心理与伪装。它们说明这是内心活动或演出来的样子，不是场景变化。
+     *
+     * 排在换场词之后判：「（搬进新家，她假装高兴）」场景确实变了，
+     * 不能因为句子里有「假装」就把整句判成她不知道。
+     */
+    private val hiddenSoft = listOf(
         "不知道", "心里", "暗想", "默念", "暗自", "不动声色", "假装", "忍住", "克制"
+    )
+
+    /**
+     * 这些词说明旁白在推进场景或时间，是「真的发生了」而不是说话。
+     *
+     * 之前的规则把所有旁白都归成「她不是从这个渠道获取信息」，玩家用
+     * 「（东西全部搬到新家了）」换场时，模型判定她不知道，于是继续演搬家前，
+     * 还反问「搬完了吗」——剧情就卡在原地。这里单独分出一类，让它变成既成事实。
+     */
+    private val sceneWords = listOf(
+        "搬到", "搬进", "搬回", "搬完", "搬家到",
+        "到了", "回到", "来到", "抵达", "赶到",
+        "走进", "走入", "进了", "进门", "推门", "出门", "离开", "上车", "下车",
+        "天亮", "天黑", "入夜", "第二天", "次日", "隔天", "翌日", "一觉醒来"
     )
 
     /** 从模型输出里剥离状态块，返回 [纯文本, 增量]。任何解析异常都不应中断这一轮对话。 */
@@ -360,7 +407,8 @@ object Prompt {
                 outfit = s("outfit")?.let { langGuard(it) },
                 frame = s("frame")?.let { langGuard(it) },
                 planWhen = planStr("when"),
-                planWhat = planStr("what")
+                planWhat = planStr("what"),
+                planDone = planStr("done")
             )
         } catch (t: Throwable) {
             null

@@ -38,10 +38,10 @@ class AsideLeakTest {
 
     @Test
     fun plainAsideIsMarkedButNotHidden() {
-        // 「推门进来」她看得见，不能一刀切标成不可知
+        // 「推门走进来」是换场动作，归到场外事实——但绝不是「她无从得知」
         val out = Prompt.annotateUser("（我推开门走进来）")
 
-        assertTrue(out.contains("旁白·非对白"))
+        assertTrue(out, out.contains("旁白·场外事实"))
         assertFalse(out.contains("她无从得知"))
     }
 
@@ -125,9 +125,9 @@ class AsideLeakTest {
     fun promptStatesTheBoundaryExplicitly() {
         val text = build()
 
-        // 三条缺一不可：旁白是什么、她只能知道什么、知道之后的禁令
-        assertTrue(text.contains("旁白不是她获取信息的渠道"))
-        assertTrue(text.contains("看得见、听得见"))
+        // 四条缺一不可：旁白是什么、哪些是既成事实、哪些她不知道、知道之后的禁令
+        assertTrue(text.contains("圆括号（）里是旁白"))
+        assertTrue(text.contains("场外事实"))
         assertTrue(text.contains("她一律不知道"))
         assertTrue(text.contains("不得提起、暗示"))
     }

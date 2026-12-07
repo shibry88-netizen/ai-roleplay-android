@@ -111,7 +111,14 @@ data class StateCard(
     val dshame: Int = 0,
     val reason: String = "",
     val scene: String = "",
-    val thought: String = ""
+    val thought: String = "",
+    /**
+     * 这一轮的身体动作，英文 tag（例：`sitting on bed knees drawn up`）。
+     *
+     * 只活在状态卡上、不进 [CharState]：动作是「这一帧」的，不是持续状态。
+     * 存下来是为了点出图时能拿到最近一帧，而不是让模型再猜一次。
+     */
+    val frame: String = ""
 )
 
 /**
@@ -294,7 +301,20 @@ data class ImageConfig(
     /** 画面风格 key，见 ImagePrompt.styles */
     val style: String = "cinematic",
     /** 每次出图固定拼在提示词后面的话，例如「同一张脸，同一套衣服」 */
-    val suffix: String = ""
+    val suffix: String = "",
+    /**
+     * 出图后端：cloud = OpenAI 兼容的 /images/generations；local = LocalDream。
+     *
+     * 本地那条不走网络也不花钱，但要用户先在同机的 LocalDream 里加载好模型。
+     * 失败直接报错不自动回退——悄悄换成云端会扣额度，风格也完全不同。
+     */
+    val backend: String = "cloud",
+    /** LocalDream 的生成端口。它和控制端口 8808 是两个服务，这里只填 8081 那个。 */
+    val localBase: String = "http://127.0.0.1:8081",
+    /** 采样步数。NPU 上 8 步够用，拉到 20 步会慢一倍多。 */
+    val localSteps: Int = 8,
+    /** 本地出图尺寸。SD1.5 在移动端只稳 512×512，其它值容易出畸形。 */
+    val localSize: Int = 512
 )
 
 /**
@@ -375,6 +395,14 @@ data class StateDelta(
     /** 本轮提到的新约定，模型给了就用；没给走本地正则兜底。 */
     val planWhen: String? = null,
     val planWhat: String? = null,
+    /**
+     * 这一轮把哪件约定的事**做完了**，写那件事的短语（例：「搬家」）。
+     *
+     * 没有完成态的话，计划只能靠游戏内天数过期。而天数只在玩家写「第二天」
+     * 时才前进，玩家改用旁白推进场景（「东西都搬到新家了」）就会卡死：
+     * 卡片永远挂在「明天」，每轮都注入一句「你们约好明天搬家」，剧情原地打转。
+     */
+    val planDone: String? = null,
     /** 换装时才给，英文小写 tag。null 表示没换，沿用上一轮的。 */
     val outfit: String? = null,
     /** 这一帧的身体动作，3-6 个英文小写词。每轮都给，出图用。 */

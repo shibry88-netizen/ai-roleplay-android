@@ -5,6 +5,7 @@ import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,11 +19,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -34,7 +32,6 @@ import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -57,30 +54,25 @@ fun PredictiveBackLayer(
 ) {
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    var gesturing by remember { mutableStateOf(false) }
     // Android 13 只会在手指抬起时给一个 1.0；照着它画会让页面闪一下再退。
     val live = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
     PredictiveBackHandler(enabled = enabled) { events ->
-        gesturing = true
         try {
             events.collect { event: BackEventCompat ->
                 if (live) progress.snapTo(event.progress.coerceIn(0f, 1f))
             }
+            // 松手完成：先让页面顺着惯性整块滑出屏幕，再真的出栈。
+            // 少了这一步，换页那一帧会把已经移开一半的旧页拉回原位再淡出，
+            // 看起来是一次闪回；滑到 1.95 时页面已经全在屏幕外，撤掉不会有痕迹。
+            progress.animateTo(1.95f, tween(90, easing = LinearOutSlowInEasing))
             onBack()
-            // 退场转场大约 420ms，等它跑完再把位移收回 0，
-            // 否则旧页会先弹回屏幕中间再淡出，看着像闪回。
-            scope.launch {
-                delay(420)
-                if (!gesturing) progress.snapTo(0f)
-            }
+            progress.snapTo(0f)
         } catch (cancel: CancellationException) {
             scope.launch {
                 progress.animateTo(0f, tween(240, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)))
             }
             throw cancel
-        } finally {
-            gesturing = false
         }
     }
 

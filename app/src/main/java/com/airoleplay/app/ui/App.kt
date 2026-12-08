@@ -2,6 +2,7 @@ package com.airoleplay.app.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloat
@@ -55,6 +56,7 @@ import com.airoleplay.app.ui.screens.WorldsScreen
 import com.airoleplay.app.ui.screens.AnnounceDialog
 import com.airoleplay.app.ui.screens.UpdateDialog
 import com.airoleplay.app.ui.theme.Ink
+import kotlinx.coroutines.delay
 
 sealed interface Route {
     data object Home : Route
@@ -100,6 +102,18 @@ fun JingApp(vm: AppViewModel = viewModel()) {
     // 转场方向。前进时新页从虚化里浮现，返回时旧页往右滑走——
     // 跟系统返回手势的位移方向对齐，手势松手后不会看到页面往回折。
     var forward by remember { mutableStateOf(true) }
+
+    // 这一次返回是不是手势完成的。手势已经把旧页滑出屏幕，
+    // 换页时不能再播一遍退场，否则旧页会被拉回原位。
+    var gestureSettled by remember { mutableStateOf(false) }
+
+    // 转场结束后清掉标记，下一次按钮返回照常播滑出。
+    LaunchedEffect(current) {
+        if (gestureSettled) {
+            delay(360)
+            gestureSettled = false
+        }
+    }
 
     // 所有返回都从这里走：手势、顶栏按钮、编辑页保存后回退，行为只有一份。
     fun goBack() {
@@ -161,7 +175,10 @@ fun JingApp(vm: AppViewModel = viewModel()) {
     PredictiveBackLayer(
         enabled = stack.size > 1,
         title = peekTitle(stack.dropLast(1).lastOrNull()),
-        onBack = { goBack() }
+        onBack = {
+            gestureSettled = true
+            goBack()
+        }
     ) {
     Scaffold(
         containerColor = Ink.Bg,
@@ -211,15 +228,19 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                                 scaleOut(tween(420, easing = focusEase), targetScale = 1.038f)
                         )
                     } else {
-                        // 返回：旧页顺着手指的方向继续往右滑走，新页从略小放大到原尺寸。
-                        // 旧页只再走 1/6 屏——手势本身已经把它推到 30% 了。
+                        // 返回：新页从略小放大到原尺寸。
+                        // 手势完成时旧页已经滑出屏幕，直接撤掉（None）；
+                        // 按钮返回没经过手势，仍按原来的方向滑出 1/6 屏。
+                        val exit = if (gestureSettled) {
+                            ExitTransition.None
+                        } else {
+                            fadeOut(tween(220, easing = dropEase)) +
+                                slideOutHorizontally(tween(280, easing = dropEase)) { it / 6 }
+                        }
                         (
                             fadeIn(tween(280, delayMillis = 60, easing = focusEase)) +
                                 scaleIn(tween(340, easing = focusEase), initialScale = 0.978f)
-                            ).togetherWith(
-                            fadeOut(tween(220, easing = dropEase)) +
-                                slideOutHorizontally(tween(280, easing = dropEase)) { it / 6 }
-                        )
+                            ).togetherWith(exit)
                     }
                 },
                 label = "route"

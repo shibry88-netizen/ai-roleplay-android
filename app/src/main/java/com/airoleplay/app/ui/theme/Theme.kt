@@ -19,10 +19,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
+ * 风格族。
+ *
+ * 配色决定「什么颜色」，风格决定「什么形状」：圆角多大、卡片有没有描边、
+ * 气泡带不带尾巴、标题用衬线还是无衬线。两件事分开，是因为用户换主题时
+ * 往往先认风格（像不像 MIUI / 像不像苹果），再挑深浅。
+ */
+enum class UiStyle(val label: String, val caption: String) {
+    Jing("境", "水墨底色，衬线标题，细描边"),
+    Miuix("Miuix", "大圆角，浅灰分层，无边框"),
+    Material("Material", "色块填充，中等圆角，胶囊按钮"),
+    IMessage("iMessage", "气泡对话，纯色干净，四角同圆"),
+    Glass("液态玻璃", "半透明，磨砂高光，超大圆角")
+}
+
+/**
  * 一套完整色板。
  *
- * 名字沿用「墨 / 纸」这一路，是因为界面本身的语汇是水墨：底色是纸或夜，
- * 强调色是金缮的漆。八个主题共用同一组语义槽位，换主题只换值，不换布局。
+ * 名字沿用「墨 / 纸」这一路，是因为「境」这一族的界面语汇是水墨：底色是纸或夜，
+ * 强调色是金缮的漆。所有风格共用同一组语义槽位，换主题只换值，不换布局。
+ *
+ * 末尾的形状字段都有默认值，且默认值就是「境」原本的数值——
+ * 老配色一行都不用改，也不会因为新增字段而变样。
  */
 data class Palette(
     val key: String,
@@ -58,7 +76,31 @@ data class Palette(
     /** AI 气泡底色 */
     val Bubble: Color,
     /** 叠在任意底色上的细白线（深色）或细黑线（浅色） */
-    val Glass: Color
+    val Glass: Color,
+
+    // ---- 风格：形状与质感。默认值 = 「境」原来的样子 ----
+    val style: UiStyle = UiStyle.Jing,
+    /** 卡片圆角 */
+    val radiusCard: Int = 22,
+    /** 输入框圆角 */
+    val radiusField: Int = 14,
+    /** 主按钮圆角。999 = 胶囊 */
+    val radiusButton: Int = 16,
+    /** 气泡圆角 */
+    val radiusBubble: Int = 18,
+    /** 气泡是否带「尖角」（对方左上、自己右下收窄） */
+    val bubbleTail: Boolean = true,
+    /** 自己的气泡底色 / 字色。不填沿用 SurfaceHi / Text */
+    val bubbleUser: Color = SurfaceHi,
+    val onBubbleUser: Color = Text,
+    /** 对方气泡底色与描边。不填沿用 Bubble / LineSoft */
+    val bubbleAi: Color = Bubble,
+    val bubbleAiLine: Color = LineSoft,
+    /** 背景顶部光晕强度，玻璃风格更亮 */
+    val glow: Float = 0.10f,
+    /** 标题字体。默认衬线，非「境」风格统一无衬线 */
+    val displayFont: FontFamily = FontFamily.Serif,
+    val bodyFont: FontFamily = FontFamily.SansSerif
 )
 
 private val Mojin = Palette(
@@ -165,7 +207,179 @@ private val Yingxue = Palette(
     Glass = Color(0x14000000)
 )
 
-val Palettes: List<Palette> = listOf(Mojin, Danye, Songyan, Jiangzi, Xuanzhi, Yuebai, Chayan, Yingxue)
+// ---------------- Miuix ----------------
+// 参考 Miuix（top.yukonga.miuix.kmp）的形状语汇：大圆角、无描边、
+// 靠浅灰分层；强调色取 MIUI 的天青蓝，按钮做胶囊。
+private val MiuixLight = Palette(
+    key = "miuix_light", name = "米柚 · 晴", caption = "白底，天青", dark = false,
+    Bg = Color(0xFFF2F3F5), BgGlow = Color(0xFFE7EEF9),
+    Surface = Color(0xFFFFFFFF), SurfaceHi = Color(0xFFF7F8FA), SurfaceMax = Color(0xFFEDEFF3),
+    Line = Color(0xFFE4E6EB), LineSoft = Color(0xFFF0F1F4),
+    Gold = Color(0xFF3482FF), GoldBright = Color(0xFF5B9BFF), GoldDeep = Color(0xFF1F5FC4),
+    OnGold = Color(0xFFFFFFFF),
+    Text = Color(0xFF14161A), TextDim = Color(0xFF5A5E66), TextFaint = Color(0xFF9096A0),
+    Rose = Color(0xFFE5484D), Sage = Color(0xFF2FA36B), Blue = Color(0xFF3482FF),
+    Bar = Color(0xF7FFFFFF), Card = Color(0xFFFFFFFF), Bubble = Color(0xFFFFFFFF),
+    Glass = Color(0x14000000),
+    style = UiStyle.Miuix, radiusCard = 24, radiusField = 18, radiusButton = 999,
+    radiusBubble = 22, bubbleTail = false,
+    bubbleUser = Color(0xFFE4EEFF), onBubbleUser = Color(0xFF10233F),
+    bubbleAi = Color(0xFFFFFFFF), bubbleAiLine = Color(0x00000000),
+    displayFont = FontFamily.SansSerif, bodyFont = FontFamily.SansSerif
+)
+
+private val MiuixDark = Palette(
+    key = "miuix_dark", name = "米柚 · 夜", caption = "纯黑，冷蓝", dark = true,
+    Bg = Color(0xFF000000), BgGlow = Color(0xFF101720),
+    Surface = Color(0xFF1A1B1E), SurfaceHi = Color(0xFF26282C), SurfaceMax = Color(0xFF32353A),
+    Line = Color(0xFF34373C), LineSoft = Color(0xFF232528),
+    Gold = Color(0xFF4C9AFF), GoldBright = Color(0xFF76B2FF), GoldDeep = Color(0xFF2E6FC4),
+    OnGold = Color(0xFF04121F),
+    Text = Color(0xFFE9EAEC), TextDim = Color(0xFFA0A4AB), TextFaint = Color(0xFF6B7077),
+    Rose = Color(0xFFFF6B6B), Sage = Color(0xFF4CC38A), Blue = Color(0xFF4C9AFF),
+    Bar = Color(0xF2000000), Card = Color(0xFF1A1B1E), Bubble = Color(0xFF26282C),
+    Glass = Color(0x1FFFFFFF),
+    style = UiStyle.Miuix, radiusCard = 24, radiusField = 18, radiusButton = 999,
+    radiusBubble = 22, bubbleTail = false,
+    bubbleUser = Color(0xFF1E3A5F), onBubbleUser = Color(0xFFDCE9FF),
+    bubbleAi = Color(0xFF26282C), bubbleAiLine = Color(0x00000000),
+    displayFont = FontFamily.SansSerif, bodyFont = FontFamily.SansSerif
+)
+
+// ---------------- Material ----------------
+// 参考 Material 3：surface 为带主色调的浅紫，卡片靠 tonal 色块分层，
+// 按钮全圆角（Stadium），气泡四角同圆。
+private val MaterialLight = Palette(
+    key = "material_light", name = "材料 · 紫", caption = "浅紫，tonal 分层", dark = false,
+    Bg = Color(0xFFFEF7FF), BgGlow = Color(0xFFF2E6FF),
+    Surface = Color(0xFFF7F2FA), SurfaceHi = Color(0xFFEDE6F4), SurfaceMax = Color(0xFFE6DEF0),
+    Line = Color(0xFFD8CEE6), LineSoft = Color(0xFFEDE7F3),
+    Gold = Color(0xFF6750A4), GoldBright = Color(0xFF7F67BE), GoldDeep = Color(0xFF4F378B),
+    OnGold = Color(0xFFFFFFFF),
+    Text = Color(0xFF1D1B20), TextDim = Color(0xFF49454F), TextFaint = Color(0xFF79747E),
+    Rose = Color(0xFFB3261E), Sage = Color(0xFF3E6B48), Blue = Color(0xFF4A6FA5),
+    Bar = Color(0xF7FEF7FF), Card = Color(0xFFF7F2FA), Bubble = Color(0xFFF3EDF7),
+    Glass = Color(0x14000000),
+    style = UiStyle.Material, radiusCard = 16, radiusField = 12, radiusButton = 999,
+    radiusBubble = 16, bubbleTail = false,
+    bubbleUser = Color(0xFFEADDFF), onBubbleUser = Color(0xFF21005D),
+    bubbleAi = Color(0xFFF3EDF7), bubbleAiLine = Color(0x00000000),
+    displayFont = FontFamily.SansSerif, bodyFont = FontFamily.SansSerif
+)
+
+private val MaterialDark = Palette(
+    key = "material_dark", name = "材料 · 夜", caption = "深紫，低调", dark = true,
+    Bg = Color(0xFF141218), BgGlow = Color(0xFF201A2C),
+    Surface = Color(0xFF1D1B20), SurfaceHi = Color(0xFF2B2930), SurfaceMax = Color(0xFF3A3740),
+    Line = Color(0xFF49454F), LineSoft = Color(0xFF332F38),
+    Gold = Color(0xFFD0BCFF), GoldBright = Color(0xFFE8DDFF), GoldDeep = Color(0xFF9A82DB),
+    OnGold = Color(0xFF381E72),
+    Text = Color(0xFFE6E1E5), TextDim = Color(0xFFCAC4D0), TextFaint = Color(0xFF938F99),
+    Rose = Color(0xFFF2B8B5), Sage = Color(0xFF9BD4A8), Blue = Color(0xFFA8C7FA),
+    Bar = Color(0xF2141218), Card = Color(0xFF1D1B20), Bubble = Color(0xFF2B2930),
+    Glass = Color(0x1FFFFFFF),
+    style = UiStyle.Material, radiusCard = 16, radiusField = 12, radiusButton = 999,
+    radiusBubble = 16, bubbleTail = false,
+    bubbleUser = Color(0xFF4F378B), onBubbleUser = Color(0xFFEADDFF),
+    bubbleAi = Color(0xFF2B2930), bubbleAiLine = Color(0x00000000),
+    displayFont = FontFamily.SansSerif, bodyFont = FontFamily.SansSerif
+)
+
+// ---------------- iMessage ----------------
+// 参考 iMessage 的结构：纯底、无描边、四角同圆的胶囊气泡，
+// 自己的消息蓝底白字，对方浅灰底。强调色就是系统蓝。
+private val IMessageLight = Palette(
+    key = "imessage_light", name = "信息 · 白", caption = "纯白，系统蓝", dark = false,
+    Bg = Color(0xFFFFFFFF), BgGlow = Color(0xFFF4F6FA),
+    Surface = Color(0xFFFFFFFF), SurfaceHi = Color(0xFFF2F2F7), SurfaceMax = Color(0xFFE5E5EA),
+    Line = Color(0xFFE2E2E7), LineSoft = Color(0xFFF0F0F4),
+    Gold = Color(0xFF007AFF), GoldBright = Color(0xFF3395FF), GoldDeep = Color(0xFF0055B3),
+    OnGold = Color(0xFFFFFFFF),
+    Text = Color(0xFF000000), TextDim = Color(0xFF636366), TextFaint = Color(0xFF8E8E93),
+    Rose = Color(0xFFFF3B30), Sage = Color(0xFF34C759), Blue = Color(0xFF007AFF),
+    Bar = Color(0xF7F9F9FB), Card = Color(0xFFFFFFFF), Bubble = Color(0xFFE9E9EB),
+    Glass = Color(0x14000000),
+    style = UiStyle.IMessage, radiusCard = 18, radiusField = 14, radiusButton = 999,
+    radiusBubble = 20, bubbleTail = false,
+    bubbleUser = Color(0xFF0B84FF), onBubbleUser = Color(0xFFFFFFFF),
+    bubbleAi = Color(0xFFE9E9EB), bubbleAiLine = Color(0x00000000),
+    displayFont = FontFamily.SansSerif, bodyFont = FontFamily.SansSerif
+)
+
+private val IMessageDark = Palette(
+    key = "imessage_dark", name = "信息 · 黑", caption = "纯黑，气泡分层", dark = true,
+    Bg = Color(0xFF000000), BgGlow = Color(0xFF0B0B10),
+    Surface = Color(0xFF1C1C1E), SurfaceHi = Color(0xFF2C2C2E), SurfaceMax = Color(0xFF3A3A3C),
+    Line = Color(0xFF3A3A3C), LineSoft = Color(0xFF2A2A2C),
+    Gold = Color(0xFF0A84FF), GoldBright = Color(0xFF409CFF), GoldDeep = Color(0xFF0060C0),
+    OnGold = Color(0xFFFFFFFF),
+    Text = Color(0xFFFFFFFF), TextDim = Color(0xFFAEAEB2), TextFaint = Color(0xFF8E8E93),
+    Rose = Color(0xFFFF453A), Sage = Color(0xFF30D158), Blue = Color(0xFF0A84FF),
+    Bar = Color(0xF7000000), Card = Color(0xFF1C1C1E), Bubble = Color(0xFF26252A),
+    Glass = Color(0x1FFFFFFF),
+    style = UiStyle.IMessage, radiusCard = 18, radiusField = 14, radiusButton = 999,
+    radiusBubble = 20, bubbleTail = false,
+    bubbleUser = Color(0xFF0B84FF), onBubbleUser = Color(0xFFFFFFFF),
+    bubbleAi = Color(0xFF26252A), bubbleAiLine = Color(0x00000000),
+    displayFont = FontFamily.SansSerif, bodyFont = FontFamily.SansSerif
+)
+
+// ---------------- 液态玻璃 ----------------
+// 参考 iOS 26 的 Liquid Glass：半透明表面、亮边高光、超大圆角。
+// 这里不引入真实模糊（低端机会掉帧，且 Compose 的 blur 在滚动列表里很贵），
+// 改用「半透明层 + 高光描边 + 背景光晕」模拟同一观感。
+private val GlassLight = Palette(
+    key = "glass_light", name = "玻璃 · 天光", caption = "半透明白，蓝光", dark = false,
+    Bg = Color(0xFFE9EEF7), BgGlow = Color(0xFFD8E4FA),
+    Surface = Color(0xCCFFFFFF), SurfaceHi = Color(0x99FFFFFF), SurfaceMax = Color(0x66FFFFFF),
+    Line = Color(0x66FFFFFF), LineSoft = Color(0x33FFFFFF),
+    Gold = Color(0xFF3E6BEA), GoldBright = Color(0xFF5B85F5), GoldDeep = Color(0xFF2A4FB8),
+    OnGold = Color(0xFFFFFFFF),
+    Text = Color(0xFF12203A), TextDim = Color(0xFF4A5A75), TextFaint = Color(0xFF7A889D),
+    Rose = Color(0xFFD14848), Sage = Color(0xFF2E9968), Blue = Color(0xFF3E6BEA),
+    Bar = Color(0xCCF7F9FD), Card = Color(0xCCFFFFFF), Bubble = Color(0x99FFFFFF),
+    Glass = Color(0x80FFFFFF),
+    style = UiStyle.Glass, radiusCard = 28, radiusField = 20, radiusButton = 999,
+    radiusBubble = 24, bubbleTail = false, glow = 0.20f,
+    bubbleUser = Color(0xCC3E6BEA), onBubbleUser = Color(0xFFFFFFFF),
+    bubbleAi = Color(0xB3FFFFFF), bubbleAiLine = Color(0x66FFFFFF),
+    displayFont = FontFamily.SansSerif, bodyFont = FontFamily.SansSerif
+)
+
+private val GlassDark = Palette(
+    key = "glass_dark", name = "玻璃 · 夜玻", caption = "深蓝半透，冷光", dark = true,
+    Bg = Color(0xFF070A12), BgGlow = Color(0xFF16233C),
+    Surface = Color(0xB31A2338), SurfaceHi = Color(0x80141C2E), SurfaceMax = Color(0x4DFFFFFF),
+    Line = Color(0x33FFFFFF), LineSoft = Color(0x1FFFFFFF),
+    Gold = Color(0xFF9CB8FF), GoldBright = Color(0xFFC2D4FF), GoldDeep = Color(0xFF5C7BC4),
+    OnGold = Color(0xFF081020),
+    Text = Color(0xFFF0F4FF), TextDim = Color(0xFFB4C0DA), TextFaint = Color(0xFF7C8AA6),
+    Rose = Color(0xFFFF8A80), Sage = Color(0xFF7ED9A6), Blue = Color(0xFF9CB8FF),
+    Bar = Color(0xCC080B14), Card = Color(0xB31A2338), Bubble = Color(0x801A2338),
+    Glass = Color(0x40FFFFFF),
+    style = UiStyle.Glass, radiusCard = 28, radiusField = 20, radiusButton = 999,
+    radiusBubble = 24, bubbleTail = false, glow = 0.18f,
+    bubbleUser = Color(0xCC4468D8), onBubbleUser = Color(0xFFFFFFFF),
+    bubbleAi = Color(0x801A2338), bubbleAiLine = Color(0x33FFFFFF),
+    displayFont = FontFamily.SansSerif, bodyFont = FontFamily.SansSerif
+)
+
+/**
+ * 全部配色。前 8 套是「境」，顺序不能动：老用户存的是 key，
+ * 但测试与截图按索引取色（Palettes[0] / Palettes[4]），换序会让断言漂移。
+ */
+val Palettes: List<Palette> = listOf(
+    Mojin, Danye, Songyan, Jiangzi, Xuanzhi, Yuebai, Chayan, Yingxue,
+    MiuixLight, MiuixDark,
+    MaterialLight, MaterialDark,
+    IMessageLight, IMessageDark,
+    GlassLight, GlassDark
+)
+
+fun palettesOf(style: UiStyle): List<Palette> = Palettes.filter { it.style == style }
+
+/** 每个风格取第一套当封面，用于风格卡的小样。 */
+fun coverOf(style: UiStyle): Palette = palettesOf(style).first()
 
 /**
  * 全局色板入口。
@@ -178,6 +392,7 @@ object Ink {
 
     val isDark: Boolean get() = current.dark
     val key: String get() = current.key
+    val style: UiStyle get() = current.style
 
     val Bg: Color get() = current.Bg
     val BgGlow: Color get() = current.BgGlow
@@ -205,6 +420,18 @@ object Ink {
     val Bubble: Color get() = current.Bubble
     val Glass: Color get() = current.Glass
 
+    // 形状：组件层只读这几个，不在各处硬编码圆角
+    val radiusCard: Int get() = current.radiusCard
+    val radiusField: Int get() = current.radiusField
+    val radiusButton: Int get() = current.radiusButton
+    val radiusBubble: Int get() = current.radiusBubble
+    val bubbleTail: Boolean get() = current.bubbleTail
+    val bubbleUser: Color get() = current.bubbleUser
+    val onBubbleUser: Color get() = current.onBubbleUser
+    val bubbleAi: Color get() = current.bubbleAi
+    val bubbleAiLine: Color get() = current.bubbleAiLine
+    val glow: Float get() = current.glow
+
     fun current(): Palette = current
 
     fun apply(p: Palette) {
@@ -222,8 +449,14 @@ object Ink {
     }
 }
 
-val Display = FontFamily.Serif
-val Body = FontFamily.SansSerif
+/**
+ * 字体入口。
+ *
+ * 同样写成 getter：全项目 `fontFamily = Display` 的引用一处都不用改，
+ * 换个风格标题就从衬线变成无衬线。
+ */
+val Display: FontFamily get() = Ink.current().displayFont
+val Body: FontFamily get() = Ink.current().bodyFont
 
 private fun scheme(p: Palette) = if (p.dark) darkColorScheme(
     primary = p.Gold,
@@ -264,20 +497,20 @@ private fun scheme(p: Palette) = if (p.dark) darkColorScheme(
 )
 
 private fun type(p: Palette) = Typography(
-    displayLarge = TextStyle(fontFamily = Display, fontWeight = FontWeight.Normal, fontSize = 56.sp, lineHeight = 60.sp, letterSpacing = 2.sp, color = p.Text),
-    displayMedium = TextStyle(fontFamily = Display, fontWeight = FontWeight.Normal, fontSize = 40.sp, lineHeight = 46.sp, letterSpacing = 1.sp, color = p.Text),
-    headlineLarge = TextStyle(fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 28.sp, lineHeight = 34.sp, color = p.Text),
-    headlineMedium = TextStyle(fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 23.sp, lineHeight = 30.sp, color = p.Text),
-    headlineSmall = TextStyle(fontFamily = Display, fontWeight = FontWeight.Medium, fontSize = 19.sp, lineHeight = 26.sp, color = p.Text),
-    titleLarge = TextStyle(fontFamily = Body, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 24.sp, color = p.Text),
-    titleMedium = TextStyle(fontFamily = Body, fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 21.sp, color = p.Text),
-    titleSmall = TextStyle(fontFamily = Body, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp, color = p.TextDim),
-    bodyLarge = TextStyle(fontFamily = Body, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 24.sp, color = p.Text),
-    bodyMedium = TextStyle(fontFamily = Body, fontWeight = FontWeight.Normal, fontSize = 13.5.sp, lineHeight = 21.sp, color = p.TextDim),
-    bodySmall = TextStyle(fontFamily = Body, fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 18.sp, color = p.TextFaint),
-    labelLarge = TextStyle(fontFamily = Body, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = 0.4.sp, color = p.Text),
-    labelMedium = TextStyle(fontFamily = Body, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.6.sp, color = p.TextDim),
-    labelSmall = TextStyle(fontFamily = Body, fontWeight = FontWeight.Medium, fontSize = 9.5.sp, lineHeight = 12.sp, letterSpacing = 1.sp, color = p.TextFaint)
+    displayLarge = TextStyle(fontFamily = p.displayFont, fontWeight = FontWeight.Normal, fontSize = 56.sp, lineHeight = 60.sp, letterSpacing = 2.sp, color = p.Text),
+    displayMedium = TextStyle(fontFamily = p.displayFont, fontWeight = FontWeight.Normal, fontSize = 40.sp, lineHeight = 46.sp, letterSpacing = 1.sp, color = p.Text),
+    headlineLarge = TextStyle(fontFamily = p.displayFont, fontWeight = FontWeight.Medium, fontSize = 28.sp, lineHeight = 34.sp, color = p.Text),
+    headlineMedium = TextStyle(fontFamily = p.displayFont, fontWeight = FontWeight.Medium, fontSize = 23.sp, lineHeight = 30.sp, color = p.Text),
+    headlineSmall = TextStyle(fontFamily = p.displayFont, fontWeight = FontWeight.Medium, fontSize = 19.sp, lineHeight = 26.sp, color = p.Text),
+    titleLarge = TextStyle(fontFamily = p.bodyFont, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 24.sp, color = p.Text),
+    titleMedium = TextStyle(fontFamily = p.bodyFont, fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 21.sp, color = p.Text),
+    titleSmall = TextStyle(fontFamily = p.bodyFont, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp, color = p.TextDim),
+    bodyLarge = TextStyle(fontFamily = p.bodyFont, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 24.sp, color = p.Text),
+    bodyMedium = TextStyle(fontFamily = p.bodyFont, fontWeight = FontWeight.Normal, fontSize = 13.5.sp, lineHeight = 21.sp, color = p.TextDim),
+    bodySmall = TextStyle(fontFamily = p.bodyFont, fontWeight = FontWeight.Normal, fontSize = 12.sp, lineHeight = 18.sp, color = p.TextFaint),
+    labelLarge = TextStyle(fontFamily = p.bodyFont, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = 0.4.sp, color = p.Text),
+    labelMedium = TextStyle(fontFamily = p.bodyFont, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 0.6.sp, color = p.TextDim),
+    labelSmall = TextStyle(fontFamily = p.bodyFont, fontWeight = FontWeight.Medium, fontSize = 9.5.sp, lineHeight = 12.sp, letterSpacing = 1.sp, color = p.TextFaint)
 )
 
 private val JingShapes = Shapes(

@@ -96,13 +96,17 @@ fun SettingsScreen(
     onOpenTheme: () -> Unit = {},
     initialTab: Int = 0
 ) {
-    // 设置改成「主页 + 子页」：0 主页，1 我的形象，2 API 设置，3 云端。
-    // 之前是三个 Tab，模型和生成参数混在「对话模型」页里，找一样东西要翻两屏。
+    // 设置改成「主页 + 子页」：0 主页，1 我的形象，2 对话与生成，
+    // 3 云端，4 备份与迁移，5 记忆与上下文，6 出图与画面。
+    // 之前是三个 Tab，模型、出图和生成参数混在一页里，找一样东西要翻三屏。
+    // initialTab 保留老语义（1=API、2=云端），额外的 5/6 给深链和测试直达用。
     var page by remember {
         mutableStateOf(
             when (initialTab) {
                 2 -> 3
                 1 -> 2
+                5 -> 5
+                6 -> 6
                 else -> 0
             }
         )
@@ -342,7 +346,7 @@ fun SettingsScreen(
 
     // 进 API 设置页时自动拉生图模型。本地出图走 LocalDream 的 8808，不需要这份列表。
     LaunchedEffect(page) {
-        if (page == 2 && imageModels.isEmpty() && !imageLoading &&
+        if (page == 6 && imageModels.isEmpty() && !imageLoading &&
             imageCfg.backend != "local" && (imageCfg.key.isNotBlank() || cfg.key.isNotBlank())
         ) {
             pullImageModels()
@@ -358,7 +362,7 @@ fun SettingsScreen(
 
     // 本地出图 + 翻译单独走一个模型时，进 API 页顺手把翻译模型列表拉好
     LaunchedEffect(page) {
-        if (page == 2 && imageCfg.backend == "local" && !imageCfg.localTranslateReuse &&
+        if (page == 6 && imageCfg.backend == "local" && !imageCfg.localTranslateReuse &&
             translateModels.isEmpty() && !translateLoading &&
             (imageCfg.localTranslateKey.isNotBlank() || cfg.key.isNotBlank())
         ) {
@@ -368,7 +372,7 @@ fun SettingsScreen(
 
     // 核心记忆单独填了地址/密钥时，进主页就把它那份模型列表也拉好
     LaunchedEffect(page, summaryCfg.enabled, summaryCfg.reuseChatApi, summaryCfg.base, summaryCfg.key) {
-        if (page == 0 && summaryCfg.enabled && !summaryCfg.reuseChatApi &&
+        if (page == 5 && summaryCfg.enabled && !summaryCfg.reuseChatApi &&
             summaryModels.isEmpty() && !summaryLoading &&
             (summaryCfg.key.isNotBlank() || cfg.key.isNotBlank())
         ) {
@@ -392,7 +396,7 @@ fun SettingsScreen(
                     Text("设置", style = TextStyle(fontFamily = Display, fontSize = 38.sp, color = Ink.Text))
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "对话、出图与状态引擎",
+                        "模型、记忆、外观与数据",
                         style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint)
                     )
                     Spacer(Modifier.height(20.dp))
@@ -437,25 +441,11 @@ fun SettingsScreen(
                         )
                     }
                     Spacer(Modifier.height(10.dp))
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Ink.Surface)
-                            .border(1.dp, Ink.Line, RoundedCornerShape(14.dp))
-                            .clickable { onOpenTheme() }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("外观", style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
-                            Text(
-                                "当前：" + com.airoleplay.app.ui.theme.Ink.current().name + " · 共 8 套",
-                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
-                            )
-                        }
-                        Text("›", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.TextFaint))
-                    }
+                    SettingsEntry(
+                        "对话与生成",
+                        "API 地址与密钥 · 模型 · 温度、回复长度、记忆间隔",
+                        onClick = { go(2) }
+                    )
                     Spacer(Modifier.height(10.dp))
                     SettingsEntry(
                         "我的形象",
@@ -465,9 +455,24 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     SettingsEntry(
-                        "API 设置",
-                        "对话模型 · 生图模型 · 生成参数，都能在这里拉列表和改",
-                        onClick = { go(2) }
+                        "记忆与上下文",
+                        if (summaryCfg.enabled) "前置文档 · 核心记忆每 ${summaryCfg.everyMemories} 条折叠一次 · 状态引擎"
+                        else "前置文档 · 核心记忆（未启用）· 状态引擎",
+                        onClick = { go(5) }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsEntry(
+                        "出图与画面",
+                        if (imageCfg.backend == "local") "本地 LocalDream · ${imageCfg.localSize}px · ${imageCfg.localSteps} 步"
+                        else "云端接口 · ${imageCfg.model.ifBlank { "还没选模型" }} · 画面风格与提示词顺序",
+                        onClick = { go(6) }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsEntry(
+                        "外观",
+                        "当前：${com.airoleplay.app.ui.theme.Ink.current().style.label} · " +
+                            com.airoleplay.app.ui.theme.Ink.current().name + " · 五种风格可切换",
+                        onClick = { onOpenTheme() }
                     )
                     Spacer(Modifier.height(10.dp))
                     SettingsEntry(
@@ -475,19 +480,29 @@ fun SettingsScreen(
                         "把角色、存档、对话、记忆打成一个文件 · 换手机时导回来",
                         onClick = { go(4) }
                     )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsEntry(
+                        "云端",
+                        if (vm.cloud.loggedIn) "额度、同步与账号" else "登录后可用：跨设备同步角色与对话",
+                        onClick = { if (vm.cloud.loggedIn) go(3) else onOpenAuth() }
+                    )
                     Spacer(Modifier.height(20.dp))
                 } else {
                     BackHeader(
                         title = when (page) {
                             1 -> "我的形象"
-                            2 -> "API 设置"
+                            2 -> "对话与生成"
                             4 -> "备份与迁移"
+                            5 -> "记忆与上下文"
+                            6 -> "出图与画面"
                             else -> "云端"
                         },
                         desc = when (page) {
                             1 -> "每轮对话都会带上，她按这个认识你"
-                            2 -> "对话模型、生图模型与生成参数"
+                            2 -> "模型、密钥与生成参数"
                             4 -> "导出成一个文件，随时导回来"
+                            5 -> "前置文档、核心记忆与状态引擎"
+                            6 -> "生图模型、提示词顺序与出图入口"
                             else -> "额度、同步与账号"
                         },
                         onBack = { go(0) }
@@ -603,7 +618,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (page == 0) {
+            if (page == 5) {
                 item {
                     SectionTitle("前置文档", "排在所有 prompt 最前面，每轮都带上")
                     Spacer(Modifier.height(12.dp))
@@ -950,7 +965,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (page == 0) {
+            if (page == 5) {
                 item {
                     SectionTitle("核心记忆", "聊得再久也不忘主线")
                     Spacer(Modifier.height(12.dp))
@@ -1093,7 +1108,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (page == 2) {
+            if (page == 6) {
                 item {
                     SectionTitle("接口与模型", "用她的外貌和当下这段剧情出画面")
                     Spacer(Modifier.height(12.dp))
@@ -1566,23 +1581,23 @@ fun SettingsScreen(
 
             if (page == 0) {
                 item {
-                    SectionTitle("关于")
-                    Spacer(Modifier.height(12.dp))
-                    GlassCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp)) {
-                            // 版本号从构建产物读：之前这里写死 3.9.0，发了十几个版本都没变
-                            AboutRow("版本", "境 ${BuildConfig.VERSION_NAME} · 原生 Kotlin")
-                            AboutRow("对话数据", if (vm.cloud.loggedIn) "本机 + 云端（已登录）" else "仅保存在本机")
-                            AboutRow("密钥", if (vm.cloud.syncSecrets) "已开启随云端备份" else "仅本机，不上云")
-                            AboutRow("生成的画面", "保存在应用目录，随聊天记录一起删除")
-                            AboutRow("离线", "无网络时可浏览角色，不能生成")
-                        }
+                    // 关于不是天天看的东西，收起来，主页留一个折叠头就够了
+                    ExpandableSection(
+                        title = "关于与诊断",
+                        subtitle = "版本 ${BuildConfig.VERSION_NAME} · 数据存在哪 · 拉不到模型怎么办"
+                    ) {
+                        // 版本号从构建产物读：之前这里写死 3.9.0，发了十几个版本都没变
+                        AboutRow("版本", "境 ${BuildConfig.VERSION_NAME} · 原生 Kotlin")
+                        AboutRow("对话数据", if (vm.cloud.loggedIn) "本机 + 云端（已登录）" else "仅保存在本机")
+                        AboutRow("密钥", if (vm.cloud.syncSecrets) "已开启随云端备份" else "仅本机，不上云")
+                        AboutRow("生成的画面", "保存在应用目录，随聊天记录一起删除")
+                        AboutRow("离线", "无网络时可浏览角色，不能生成")
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "修改会自动保存。\n如果拉取模型失败，多半是地址缺少 /v1，或密钥没有模型列表权限；仍可直接手填模型名。",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
+                        )
                     }
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "修改会自动保存。\n如果拉取模型失败，多半是地址缺少 /v1，或密钥没有模型列表权限；仍可直接手填模型名。",
-                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
-                    )
                     Spacer(Modifier.height(34.dp))
                 }
             }
@@ -2058,9 +2073,9 @@ private fun SettingsEntry(title: String, desc: String, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .pressScale(press)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(Ink.radiusField.dp))
             .background(Ink.Surface)
-            .border(1.dp, Ink.Line, RoundedCornerShape(14.dp))
+            .border(1.dp, Ink.Line, RoundedCornerShape(Ink.radiusField.dp))
             .clickable(interactionSource = press, indication = null) { onClick() }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically

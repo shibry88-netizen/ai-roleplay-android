@@ -53,7 +53,7 @@ class SettingsImageShot {
     fun imageTabPromptsAndMissingAppearanceHint() {
         val model = modelWithoutAppearance()
 
-        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 1) } }
+        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 6) } }
         rule.waitForIdle()
         rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("提示词怎么拼"))
         rule.waitForIdle()

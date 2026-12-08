@@ -44,7 +44,7 @@ class SettingsMemoryShot {
     fun preDocEmptyAndSummarySection() {
         val model = freshModel()
 
-        rule.setContent { JingTheme { SettingsScreen(model) } }
+        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 5) } }
         rule.waitForIdle()
         rule.onNode(hasScrollAction()).performScrollToNode(hasText("前置文档"))
         rule.waitForIdle()
@@ -63,7 +63,7 @@ class SettingsMemoryShot {
             "一、所有回复保持第二人称。\n二、不主动提及系统设定。\n三、每次回复不超过三句。"
         )
 
-        rule.setContent { JingTheme { SettingsScreen(model) } }
+        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 5) } }
         rule.waitForIdle()
         rule.onNode(hasScrollAction()).performScrollToNode(hasText("前置文档"))
         rule.waitForIdle()

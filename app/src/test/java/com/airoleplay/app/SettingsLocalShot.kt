@@ -54,7 +54,7 @@ class SettingsLocalShot {
     @Test
     fun cloudThenLocalBackend() {
         val model = vm()
-        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 1) } }
+        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 6) } }
         rule.waitForIdle()
 
         rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("出图方式"))
@@ -80,7 +80,7 @@ class SettingsLocalShot {
     @Test
     fun translateSection() {
         val model = vm()
-        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 1) } }
+        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 6) } }
         rule.waitForIdle()
 
         // 出图设置现在排在对话模型和生成之后，先进视口再点

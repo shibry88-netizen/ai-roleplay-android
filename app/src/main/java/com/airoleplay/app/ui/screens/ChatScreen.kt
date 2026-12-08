@@ -88,6 +88,7 @@ import com.airoleplay.app.data.ChatMessage
 import com.airoleplay.app.data.GroupChat
 import com.airoleplay.app.data.StateCard
 import com.airoleplay.app.ui.components.Avatar
+import com.airoleplay.app.ui.components.bubbleShape
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.DeltaText
 import com.airoleplay.app.ui.components.GlassCard
@@ -713,18 +714,18 @@ private fun MessageRow(
                     Box(
                         Modifier
                             .widthIn(max = 300.dp)
-                            .clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp))
+                            .clip(bubbleShape(true))
                             .combinedClickable(
                                 onClick = {},
                                 onLongClick = { onLongPress(m) }
                             )
-                            .background(Ink.SurfaceHi)
+                            .background(Ink.bubbleUser)
                             .alpha(fade)
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
                         Text(
                             m.text,
-                            style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.Text, lineHeight = 22.sp)
+                            style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.onBubbleUser, lineHeight = 22.sp)
                         )
                     }
                     MessageFlags(m)
@@ -750,18 +751,19 @@ private fun MessageRow(
                         Spacer(Modifier.height(3.dp))
                     }
                     val failed = m.failed
+                    val bubble = bubbleShape(false)
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
+                            .clip(bubble)
                             .combinedClickable(
                                 onClick = { if (failed) vm.retryLast() },
                                 onLongClick = { onLongPress(m) }
                             )
-                            .background(if (failed) Color(0x1ACE7C6C) else Ink.Bubble)
+                            .background(if (failed) Color(0x1ACE7C6C) else Ink.bubbleAi)
                             .border(
                                 1.dp,
-                                if (failed) Color(0x55CE7C6C) else Ink.LineSoft,
-                                RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp)
+                                if (failed) Color(0x55CE7C6C) else Ink.bubbleAiLine,
+                                bubble
                             )
                             .alpha(fade)
                             .padding(horizontal = 14.dp, vertical = 11.dp)
@@ -845,7 +847,7 @@ private fun MessageAction(title: String, desc: String, onClick: () -> Unit) {
 
 @Composable
 private fun ImageBubble(speaker: Character?, name: String?, path: String, onOpen: (String) -> Unit) {
-    val shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp)
+    val shape = bubbleShape(false)
     Row(Modifier.fillMaxWidth()) {
         Avatar(
             emoji = speaker?.emoji ?: "✦",

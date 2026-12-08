@@ -46,7 +46,7 @@ class MotionTest {
 
     @Test
     fun frontMatterIsCollapsedUntilTapped() {
-        rule.setContent { JingTheme { SettingsScreen(vm()) } }
+        rule.setContent { JingTheme { SettingsScreen(vm(), initialTab = 5) } }
         rule.waitForIdle()
 
         // 收起时只有标题行，上传按钮不该在
@@ -65,7 +65,7 @@ class MotionTest {
 
     @Test
     fun stateEngineExplanationIsCollapsed() {
-        rule.setContent { JingTheme { SettingsScreen(vm()) } }
+        rule.setContent { JingTheme { SettingsScreen(vm(), initialTab = 5) } }
         rule.waitForIdle()
 
         // 它在首屏下面，得先滚进来再点：屏幕外的节点点不到
@@ -81,7 +81,7 @@ class MotionTest {
 
     @Test
     fun promptStepsStayBehindTheirOwnFold() {
-        rule.setContent { JingTheme { SettingsScreen(vm(), initialTab = 1) } }
+        rule.setContent { JingTheme { SettingsScreen(vm(), initialTab = 6) } }
         rule.waitForIdle()
 
         // 六步说明默认收起，二级的「上一次提示词」也不该顺带露出来
@@ -97,7 +97,7 @@ class MotionTest {
         // 折叠不能顺手把入口藏了
         rule.setContent { JingTheme { SettingsScreen(vm()) } }
         rule.waitForIdle()
-        val found = listOf("我的形象", "API 设置", "外观").all { label ->
+        val found = listOf("我的形象", "对话与生成", "外观").all { label ->
             rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue("三个入口都应可见", found)

@@ -1,5 +1,6 @@
 package com.airoleplay.app.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -72,12 +73,36 @@ fun Backdrop(content: @Composable () -> Unit) {
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(Ink.Gold.copy(alpha = 0.10f), Color(0x00000000)),
+                        colors = listOf(Ink.Gold.copy(alpha = Ink.glow), Color(0x00000000)),
                         center = Offset(0f, 0f),
                         radius = 900f
                     )
                 )
         )
+        // 玻璃风格靠「底色里有东西」才透得出来。两团低饱和光斑压在底层，
+        // 半透明的卡片与气泡才会有厚度；其余风格不画，保持原来的纯净渐变。
+        if (Ink.style == com.airoleplay.app.ui.theme.UiStyle.Glass) {
+            Canvas(Modifier.fillMaxSize()) {
+                val r1 = size.width * 1.15f
+                val c1 = Offset(size.width * 0.12f, size.height * 0.08f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Ink.Gold.copy(alpha = 0.34f), Color(0x00000000)),
+                        center = c1, radius = r1
+                    ),
+                    radius = r1, center = c1
+                )
+                val r2 = size.width * 0.95f
+                val c2 = Offset(size.width * 0.96f, size.height * 0.82f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Ink.Rose.copy(alpha = 0.22f), Color(0x00000000)),
+                        center = c2, radius = r2
+                    ),
+                    radius = r2, center = c2
+                )
+            }
+        }
         content()
     }
 }
@@ -87,13 +112,14 @@ fun Backdrop(content: @Composable () -> Unit) {
 fun GlassCard(
     modifier: Modifier = Modifier,
     color: Color = Ink.Surface,
-    corner: Int = 22,
+    corner: Int = -1,
     borderColor: Color = Ink.Line,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    val shape = RoundedCornerShape(corner.dp)
+    // corner < 0 表示「跟主题走」：显式传值的调用点（首页大卡、角色头像位）保持原样
+    val shape = RoundedCornerShape((if (corner >= 0) corner else Ink.radiusCard).dp)
     // 能点的卡片按下时缩一点。纯展示的卡片没有 clickable，press 永远是 false，不会动
     val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val base = modifier
@@ -274,7 +300,7 @@ fun PrimaryButton(
         modifier
             .heightIn(min = 50.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(Ink.radiusButton.dp))
             .background(if (enabled) Ink.Gold else Ink.SurfaceMax)
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 14.dp, vertical = 13.dp),
@@ -303,8 +329,8 @@ fun GhostButton(
         modifier
             .heightIn(min = 50.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, Ink.Line, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(Ink.radiusButton.dp))
+            .border(1.dp, Ink.Line, RoundedCornerShape(Ink.radiusButton.dp))
             .clickable { onClick() }
             .padding(horizontal = 14.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center
@@ -346,9 +372,9 @@ fun JingField(
         Box(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(Ink.radiusField.dp))
                 .background(Ink.SurfaceHi)
-                .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
+                .border(1.dp, Ink.LineSoft, RoundedCornerShape(Ink.radiusField.dp))
                 .padding(horizontal = 14.dp, vertical = 13.dp)
         ) {
             if (value.isEmpty() && placeholder.isNotEmpty()) {
@@ -434,6 +460,19 @@ fun DeltaText(value: Int, suffix: String = "") {
     }
     val sign = if (value > 0) "+$value" else value.toString()
     Text(sign + suffix, style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = color, fontWeight = FontWeight.Medium))
+}
+
+/**
+ * 气泡形状。
+ *
+ * 「境」：自己右下收窄、对方左上收窄，像一张被翻起的纸角。
+ * 其余风格（Material / iMessage / 玻璃）四角同圆——它们的语汇里气泡是胶囊，不是纸片。
+ */
+fun bubbleShape(isUser: Boolean): RoundedCornerShape {
+    val r = Ink.radiusBubble
+    if (!Ink.bubbleTail) return RoundedCornerShape(r.dp)
+    return if (isUser) RoundedCornerShape(r.dp, r.dp, (r / 3).dp, r.dp)
+    else RoundedCornerShape((r / 4).dp, r.dp, r.dp, r.dp)
 }
 
 @Composable

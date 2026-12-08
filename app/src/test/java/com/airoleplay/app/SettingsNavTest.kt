@@ -22,10 +22,12 @@ import org.robolectric.annotation.Config
 /**
  * 设置页改版后的导航与版本号。
  *
- * 三件事必须钉死：
- * 1. 主页是入口列表（我的形象 / API 设置），不再把表单平铺出来；
- * 2. 两个子页能进能回，API 设置里确实装着对话模型、生成和生图接口；
- * 3. 「关于」里的版本号读构建产物，不再写死 3.9.0。
+ * 五件事必须钉死：
+ * 1. 主页是入口列表，表单不平铺；
+ * 2. 每个子页只装自己的东西，不再出现「一页翻三屏」；
+ * 3. 记忆、出图从「API 设置」里拆出来后，旧页不能再残留；
+ * 4. 关于收进折叠块，版本号仍读构建产物；
+ * 5. 进出子页后回到主页，不会卡在中间态。
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [33], qualifiers = "w393dp-h852dp-xxhdpi")
@@ -50,11 +52,19 @@ class SettingsNavTest {
         rule.setContent { JingTheme { SettingsScreen(model) } }
         rule.waitForIdle()
 
+        rule.onNodeWithText("对话与生成").assertExists()
         rule.onNodeWithText("我的形象").assertExists()
-        rule.onNodeWithText("API 设置").assertExists()
+        rule.onNodeWithText("记忆与上下文").assertExists()
+        rule.onNodeWithText("出图与画面").assertExists()
         rule.onNodeWithText("外观").assertExists()
+        rule.onNodeWithText("备份与迁移").assertExists()
 
-        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("版本"))
+        val list = rule.onAllNodes(hasScrollAction()).onFirst()
+        list.performScrollToNode(hasText("关于与诊断"))
+        rule.waitForIdle()
+        rule.onNodeWithText("关于与诊断").performClick()
+        rule.waitForIdle()
+        list.performScrollToNode(hasText("版本"))
         rule.waitForIdle()
         rule.onNodeWithText("境 ${BuildConfig.VERSION_NAME} · 原生 Kotlin").assertExists()
         rule.onAllNodesWithText("境 3.9.0 · 原生 Kotlin").assertCountEquals(0)
@@ -76,17 +86,17 @@ class SettingsNavTest {
 
         rule.onNodeWithText("‹ 返回").performClick()
         rule.waitForIdle()
-        rule.onNodeWithText("API 设置").assertExists()
+        rule.onNodeWithText("对话与生成").assertExists()
         rule.onNodeWithText("她怎么称呼你").assertDoesNotExist()
     }
 
     @Test
-    fun apiPageHoldsChatImageAndGeneration() {
+    fun chatPageHoldsChatAndGenerationOnly() {
         val model = vm()
         rule.setContent { JingTheme { SettingsScreen(model) } }
         rule.waitForIdle()
 
-        rule.onNodeWithText("API 设置").performClick()
+        rule.onNodeWithText("对话与生成").performClick()
         rule.waitForIdle()
 
         rule.onNodeWithText("对话模型").assertExists()
@@ -94,10 +104,49 @@ class SettingsNavTest {
         list.performScrollToNode(hasText("生成"))
         rule.waitForIdle()
         rule.onNodeWithText("温度").assertExists()
+        // 出图整块已经搬到独立子页
+        rule.onAllNodesWithText("接口与模型").assertCountEquals(0)
+        rule.onAllNodesWithText("出图方式").assertCountEquals(0)
+    }
+
+    @Test
+    fun memoryPageHoldsPreDocAndSummary() {
+        val model = vm()
+        rule.setContent { JingTheme { SettingsScreen(model) } }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("记忆与上下文").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithText("前置文档").assertExists()
+        val list = rule.onAllNodes(hasScrollAction()).onFirst()
+        list.performScrollToNode(hasText("核心记忆"))
+        rule.waitForIdle()
+        rule.onNodeWithText("启用核心记忆").assertExists()
+        list.performScrollToNode(hasText("状态引擎"))
+        rule.waitForIdle()
+        rule.onNodeWithText("状态是怎么算的").assertExists()
+        // 对话模型不在这页
+        rule.onAllNodesWithText("API Key").assertCountEquals(0)
+    }
+
+    @Test
+    fun imagePageHoldsImageInterface() {
+        val model = vm()
+        rule.setContent { JingTheme { SettingsScreen(model) } }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("出图与画面").performClick()
+        rule.waitForIdle()
+
+        val list = rule.onAllNodes(hasScrollAction()).onFirst()
         list.performScrollToNode(hasText("接口与模型"))
         rule.waitForIdle()
         rule.onNodeWithText("出图方式").assertExists()
-        // 前置文档不在这一页
+        list.performScrollToNode(hasText("提示词怎么拼"))
+        rule.waitForIdle()
+        rule.onNodeWithText("六步拼装顺序").assertExists()
+        // 前置文档不在这页
         rule.onAllNodesWithText("前置文档").assertCountEquals(0)
     }
 }

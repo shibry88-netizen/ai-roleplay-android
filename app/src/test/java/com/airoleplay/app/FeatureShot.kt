@@ -160,8 +160,8 @@ class FeatureShot {
     @Test
     fun settingsImageTab() {
         val model = vm()
-        // 标签页已经换成「API 设置」子页，生图设置就在里面
-        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 1) } }
+        // 生图整块搬到了独立的「出图与画面」子页
+        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 6) } }
         rule.waitForIdle()
         rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("画面风格"))
         rule.waitForIdle()

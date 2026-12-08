@@ -1,6 +1,5 @@
 package com.airoleplay.app.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -163,11 +162,8 @@ fun ChatScreen(
         vm.openChat(chatId)
         vm.takePendingInput()?.let { input = it }
     }
-    BackHandler {
-        vm.stopGenerating()
-        vm.stopImaging()
-        onBack()
-    }
+    // 返回不再在这里拦：App 的 goBack 会先停生成再出栈，
+    // 手势和顶栏按钮走同一条路，才都有跟手动画。
 
     val messages = chat?.messages.orEmpty()
     LaunchedEffect(messages.size, vm.streamingText, vm.imaging) {

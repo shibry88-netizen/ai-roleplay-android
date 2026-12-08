@@ -13,8 +13,8 @@ android {
         applicationId 'com.airoleplay.app'
         minSdk 26
         targetSdk 35
-        versionCode (System.getenv('VERSION_CODE') ? System.getenv('VERSION_CODE').toInteger() : 170)
-        versionName '3.21.0'
+        versionCode (System.getenv('VERSION_CODE') ? System.getenv('VERSION_CODE').toInteger() : 171)
+        versionName '3.22.0'
     }
 
     signingConfigs {

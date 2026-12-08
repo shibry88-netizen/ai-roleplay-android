@@ -1,6 +1,5 @@
 package com.airoleplay.app.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
@@ -12,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -97,11 +97,55 @@ fun JingApp(vm: AppViewModel = viewModel()) {
         UpdateDialog(vm, update)
     }
 
-    fun push(route: Route) { stack = stack + route }
-    fun pop() { if (stack.size > 1) stack = stack.dropLast(1) }
-    fun root(route: Route) { stack = listOf(route) }
+    // 转场方向。前进时新页从虚化里浮现，返回时旧页往右滑走——
+    // 跟系统返回手势的位移方向对齐，手势松手后不会看到页面往回折。
+    var forward by remember { mutableStateOf(true) }
 
-    BackHandler(enabled = stack.size > 1) { stack = stack.dropLast(1) }
+    // 所有返回都从这里走：手势、顶栏按钮、编辑页保存后回退，行为只有一份。
+    fun goBack() {
+        if (stack.size <= 1) return
+        // 离开聊天页时先收尾。原来只有系统返回会停，点顶栏返回会把生成留在后台继续烧 token。
+        if (stack.lastOrNull() is Route.Chat) {
+            vm.stopGenerating()
+            vm.stopImaging()
+        }
+        forward = false
+        stack = stack.dropLast(1)
+    }
+
+    fun push(route: Route) {
+        forward = true
+        stack = stack + route
+    }
+
+    fun pop() = goBack()
+
+    fun root(route: Route) {
+        forward = true
+        stack = listOf(route)
+    }
+
+    // 手势底下那张「上一页」的标题。查不到名字就退回一个泛称，
+    // 不为了一个预览去触发数据加载。
+    fun peekTitle(route: Route?): String = when (route) {
+        null, is Route.Home -> "境"
+        is Route.Chats -> "会话"
+        is Route.Worlds -> "世界书"
+        is Route.Template -> "角色卡"
+        is Route.Settings -> "设置"
+        is Route.Auth -> "账号"
+        is Route.Theme -> "外观"
+        is Route.Character -> vm.store.character(route.id)?.name ?: "角色"
+        is Route.CharacterEdit -> if (route.id == "new") "新的角色" else "角色设定"
+        is Route.Chat -> vm.store.chat(route.chatId)?.let { chat ->
+            vm.store.character(chat.ownerId)?.name ?: chat.ownerName
+        } ?: "对话"
+        is Route.WorldEdit -> vm.store.world(route.id)?.name ?: "世界书"
+        is Route.Group -> vm.store.group(route.id)?.name ?: "多人对话"
+        is Route.GroupEdit -> "多人对话"
+        is Route.Memory -> "${route.ownerName} · 记忆"
+        is Route.History -> "${route.ownerName} · 往事"
+    }
 
     val isRoot = current is Route.Home || current is Route.Chats || current is Route.Worlds ||
         current is Route.Template || current is Route.Settings
@@ -114,6 +158,11 @@ fun JingApp(vm: AppViewModel = viewModel()) {
         else -> NavKind.Home
     }
 
+    PredictiveBackLayer(
+        enabled = stack.size > 1,
+        title = peekTitle(stack.dropLast(1).lastOrNull()),
+        onBack = { goBack() }
+    ) {
     Scaffold(
         containerColor = Ink.Bg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -153,13 +202,25 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                     // 收尾很长、起手很快：像镜头对焦，而不是平移
                     val focusEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
                     val dropEase = CubicBezierEasing(0.4f, 0f, 0.6f, 1f)
-                    (
-                        fadeIn(tween(300, delayMillis = 40, easing = focusEase)) +
-                            scaleIn(tween(420, easing = focusEase), initialScale = 0.962f)
-                        ).togetherWith(
-                        fadeOut(tween(300, easing = dropEase)) +
-                            scaleOut(tween(420, easing = focusEase), targetScale = 1.038f)
-                    )
+                    if (forward) {
+                        (
+                            fadeIn(tween(300, delayMillis = 40, easing = focusEase)) +
+                                scaleIn(tween(420, easing = focusEase), initialScale = 0.962f)
+                            ).togetherWith(
+                            fadeOut(tween(300, easing = dropEase)) +
+                                scaleOut(tween(420, easing = focusEase), targetScale = 1.038f)
+                        )
+                    } else {
+                        // 返回：旧页顺着手指的方向继续往右滑走，新页从略小放大到原尺寸。
+                        // 旧页只再走 1/6 屏——手势本身已经把它推到 30% 了。
+                        (
+                            fadeIn(tween(280, delayMillis = 60, easing = focusEase)) +
+                                scaleIn(tween(340, easing = focusEase), initialScale = 0.978f)
+                            ).togetherWith(
+                            fadeOut(tween(220, easing = dropEase)) +
+                                slideOutHorizontally(tween(280, easing = dropEase)) { it / 6 }
+                        )
+                    }
                 },
                 label = "route"
             ) { route ->
@@ -252,7 +313,12 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                         chatId = route.chatId,
                         onBack = { pop() },
                         // 分叉后原地换成新会话：退回去还是原来那段对话，栈不会越按越深
-                        onSwitchChat = { id -> stack = stack.dropLast(1) + Route.Chat(id) },
+                        // 分叉后原地换成新会话：退回去还是原来那段对话，栈不会越按越深。
+                        // 换会话算前进，否则刚返回过再分叉会播一段「往回退」的转场。
+                        onSwitchChat = { id ->
+                            forward = true
+                            stack = stack.dropLast(1) + Route.Chat(id)
+                        },
                         onMemory = {
                             val chat = vm.store.chat(route.chatId)
                             if (chat != null) {
@@ -303,5 +369,6 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                 }
             }
         }
+    }
     }
 }

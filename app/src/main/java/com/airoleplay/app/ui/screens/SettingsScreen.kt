@@ -1,6 +1,7 @@
 package com.airoleplay.app.ui.screens
 
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -330,6 +331,10 @@ fun SettingsScreen(
         page = next
         scope.launch { listState.scrollToItem(0) }
     }
+
+    // 子页里的返回先回主页。以前在「出图与画面」按返回会直接退出设置，
+    // 连着两次就把 App 关了，手势滑起来特别容易误触。
+    BackHandler(enabled = page != 0) { go(0) }
 
     // 进设置就自动拉一次对话模型：模型名又长又容易敲错，能选就别让人手填。
     // 已经有缓存就不重复请求，避免每次进设置都打一次上游。

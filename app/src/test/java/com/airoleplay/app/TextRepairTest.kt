@@ -152,6 +152,38 @@ class TextRepairTest {
     }
 
     @Test
+    fun doubleMojibakeWithLostBytesStillReadable() {
+        // 真机上见到的那种：两层 cp1252，中途还撞上未定义字节。
+        // 期望：整段还原成中文，只丢一两个字，不残留 å / Ã 这种拉丁乱码。
+        val origin = "她声音闷在抱枕里，伸出一只白皙的手腕想把纸巾夺过去。"
+        val once = String(origin.toByteArray(Charsets.UTF_8), charset("windows-1252"))
+        val twice = String(once.toByteArray(Charsets.UTF_8), charset("windows-1252"))
+        assertTrue("前置条件：确实是两层乱码", twice.contains("Ã"))
+
+        val fixed = TextRepair.fix(twice)
+        assertFalse("不该残留拉丁乱码：$fixed", fixed.contains("Ã") || fixed.contains("å"))
+        assertFalse("丢字处不留替换字符：$fixed", fixed.contains("\uFFFD"))
+        assertTrue("主干应基本还原：$fixed", fixed.length >= origin.length - 4)
+    }
+
+    @Test
+    fun badParagraphDoesNotPoisonTheRest() {
+        // 截图里的真实排版：前面一整段坏了，后面一段是好的。
+        // 坏的那段要救回来，好的那段一个字都不能动。
+        val good = "她声音闷在抱枕里，整个人往角落里瑟缩了一下。"
+        val bad = String(
+            String("伸出一只白皙的手腕。".toByteArray(Charsets.UTF_8), charset("windows-1252"))
+                .toByteArray(Charsets.UTF_8),
+            charset("windows-1252")
+        )
+        val out = TextRepair.fixLines(bad + "\n" + good)
+        val lines = out.split("\n")
+        assertEquals("好的那段必须原样", good, lines[1])
+        assertFalse("坏的那段不该还是拉丁乱码：${lines[0]}", lines[0].contains("å"))
+        assertTrue("坏的那段应还原出中文：${lines[0]}", lines[0].contains("手腕"))
+    }
+
+    @Test
     fun neverInventsChineseFromNonChinese() {
         // 剥完仍然没有汉字时必须原样返回，宁可留着乱码也不能改成另一种乱码
         val s = "Ã§ã ¿Á¦Á¦ À¦Á¦ Á¤Ã¦"

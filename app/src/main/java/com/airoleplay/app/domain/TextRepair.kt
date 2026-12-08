@@ -7,20 +7,22 @@ import java.nio.charset.Charset
  * 修复「多字节字节流被当作单字节代码页解码」造成的乱码。
  *
  * 现象：`她抬了下眼` 变成 `å¥¹æŠ¬äº†ä¸‹çœ¼`（UTF-8 字节被当 cp1252 读），
- * 或者变成 `ËýÇáÇáºô³ö`（GBK 字节被当 Latin-1 读）。
+ * 也可能套了两层，变成 `Ã¥Â¥Â¹Ã¦Å Â¬`；或者 `ËýÇáÇáºô³ö`（GBK 字节被当 Latin-1 读）。
  *
- * 成因多半在网关侧：它把响应体按某个单字节代码页解码，再以 UTF-8 发出来。
+ * 成因在网关侧：它把响应体按某个单字节代码页解码，再以 UTF-8 发出来。
  * 客户端拿到的已经是「合法但错误」的字符，只能反向还原 —— 编回字节，再按正确的编码解码。
  *
  * 三条硬规矩，违反任何一条都宁可不修：
  *  1. 只动「整段都能用单字节表示」的文本。汉字、假名、emoji 混在里面说明是正常文本，不碰。
- *  2. 候选解码必须让文本变短（多字节还原成单字符），且丢字节不能太多。
+ *  2. 候选解码必须让文本变短（多字节还原成单字符），且丢字符不能太多。
  *  3. 最终结果必须真的含汉字。否则就算中间某层「看起来有进展」，也整体放弃 —— 宁可留着乱码，
  *     也不能把正常文本改成另一种乱码。
  *
- * 注意 cp1252 的 0x81 / 0x8D / 0x8F / 0x90 / 0x9D 五个位置是未定义的，
- * 网关若用 `errors=replace` 解码，这几个字节会变成 U+FFFD —— 那部分信息确实丢了，
- * 还原时只能保留一个占位符，其余字符照常恢复。
+ * cp1252 的 0x81 / 0x8D / 0x8F / 0x90 / 0x9D 五个位置没有定义。网关用 `errors=replace`
+ * 解码时这几个字节会变成 U+FFFD —— 那一个字确实救不回来了，但它只该带走自己：
+ * 之前的实现一遇到 U+FFFD 就把整段判死，结果一条 40 字的消息里丢了 2 个字，
+ * 剩下 38 个字陪着一起烂在屏幕上。现在按 UTF-8 的规则把这个字整字丢掉、接着往下解，
+ * 同一段里没坏的九成照常还原。
  */
 object TextRepair {
 
@@ -36,9 +38,13 @@ object TextRepair {
     )
 
     private const val LOST = '\uFFFD'
+    private const val LOST_STR = "\uFFFD"
 
     /** 网关可能套了两三层，按顺序剥。 */
-    private const val MAX_LAYERS = 3
+    private const val MAX_LAYERS = 4
+
+    /** 缺字节的位置最多容忍这个比例；再高说明不是在剥壳，是在瞎猜。 */
+    private const val MAX_LOST_RATIO = 8
 
     /** 单个字符能否编回一个字节。 */
     private fun representable(c: Char): Boolean {
@@ -60,17 +66,68 @@ object TextRepair {
         return high >= 3
     }
 
-    private fun toBytes(s: String): ByteArray? {
-        val out = ByteArrayOutputStream(s.length + 4)
+    /**
+     * 编回字节。U+FFFD 记成 -1：它代表「这个字节在上游就丢了」，
+     * 不是问号，也不是 0x3F —— 早先按 0x3F 写，等于往一串合法 UTF-8 里
+     * 硬塞一个 ASCII 字节，把它后面的整段都撞成非法序列，所以才一坏坏一片。
+     */
+    private fun toBytes(s: String): IntArray? {
+        val out = IntArray(s.length)
+        var n = 0
         for (c in s) {
             when {
-                c.code <= 0xFF -> out.write(c.code)
-                CP1252_REVERSE.containsKey(c) -> out.write(CP1252_REVERSE.getValue(c))
-                c == LOST -> out.write(0x3F) // 已丢失的字节，占位，避免错拼成别的字
+                c.code <= 0xFF -> out[n++] = c.code
+                CP1252_REVERSE.containsKey(c) -> out[n++] = CP1252_REVERSE.getValue(c)
+                c == LOST -> out[n++] = -1
                 else -> return null
             }
         }
-        return out.toByteArray()
+        return if (n == out.size) out else out.copyOf(n)
+    }
+
+    /**
+     * 按 UTF-8 规则解一遍，缺字节的字符整个丢掉。
+     *
+     * 丢掉而不是吐一个 `?`，是因为丢的位置本来就该少一个字：
+     * `伸出一[只]白皙的手腕` 读得下去，`伸出一?白皙的手腕` 每段都插一个问号，
+     * 反而像整条消息都坏了。
+     */
+    private fun decodeUtf8(bytes: IntArray): String {
+        val sb = StringBuilder(bytes.size)
+        var i = 0
+        while (i < bytes.size) {
+            val b = bytes[i]
+            if (b < 0) { i++; continue }                       // 上游已丢的字节
+            if (b < 0x80) { sb.append(b.toChar()); i++; continue }
+            val need = when (b) {
+                in 0xC2..0xDF -> 1
+                in 0xE0..0xEF -> 2
+                in 0xF0..0xF4 -> 3
+                else -> -1
+            }
+            if (need < 0 || i + need >= bytes.size) {
+                // 首字节本身不合法，或尾巴被截断：这个字废了，跳过首字节继续找下一个
+                sb.append(LOST); i++; continue
+            }
+            var cp = b and (0xFF shr (need + 1))
+            var missing = false
+            var bad = false
+            for (k in 1..need) {
+                val cb = bytes[i + k]
+                if (cb < 0) { missing = true; break }
+                if (cb < 0x80 || cb > 0xBF) { bad = true; break }
+                cp = (cp shl 6) or (cb and 0x3F)
+            }
+            if (missing) { i += need + 1; continue }            // 整字丢弃，不留痕
+            if (bad) { sb.append(LOST); i++; continue }
+            val min = when (need) { 1 -> 0x80; 2 -> 0x800; else -> 0x10000 }
+            if (cp < min || cp in 0xD800..0xDFFF || cp > 0x10FFFF) {
+                sb.append(LOST); i++; continue
+            }
+            sb.appendCodePoint(cp)
+            i += need + 1
+        }
+        return sb.toString()
     }
 
     private fun cjkCount(s: String): Int =
@@ -88,16 +145,24 @@ object TextRepair {
         if (!looksBroken(s)) return null
         val bytes = toBytes(s) ?: return null
 
-        runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()?.let { out ->
-            if (out.length < s.length && out.count { it == LOST } <= s.length / 3) return out
+        val utf8 = decodeUtf8(bytes)
+        if (utf8.length < s.length) {
+            val lost = utf8.count { it == LOST }
+            // 中间层解出来全是拉丁字母（汉字为 0）是正常的，两层 mojibake 就是这样；
+            // 只要这一层确实变短、丢字比例可控，就交回去再剥一层。
+            if (lost * MAX_LOST_RATIO <= utf8.length) return utf8
         }
 
-        for (cs in listOfNotNull(gbk(), gb18030())) {
-            val out = runCatching { String(bytes, cs) }.getOrNull() ?: continue
-            if (out.length >= s.length) continue
-            if (out.any { it == LOST }) continue
-            if (cjkCount(out) * 5 < out.length * 3) continue
-            return out
+        // GBK 那条路要求字节齐全：有一个洞就会解成问号，不如不试
+        if (bytes.none { it < 0 }) {
+            val raw = ByteArray(bytes.size) { bytes[it].toByte() }
+            for (cs in listOfNotNull(gbk(), gb18030())) {
+                val out = runCatching { String(raw, cs) }.getOrNull() ?: continue
+                if (out.length >= s.length) continue
+                if (out.any { it == LOST }) continue
+                if (cjkCount(out) * 5 < out.length * 3) continue
+                return out
+            }
         }
         return null
     }
@@ -107,17 +172,24 @@ object TextRepair {
         if (s.any { it.isSurrogate() }) return s
 
         var cur = s
-        var fixed: String? = null
+        var best = s
+        var bestCjk = cjkCount(s)
         for (layer in 0 until MAX_LAYERS) {
             val next = stepOnce(cur) ?: break
             cur = next
-            if (cjkCount(cur) > 0) {
-                fixed = cur
-                break
-            }
+            val c = cjkCount(cur)
+            if (c > bestCjk) { best = cur; bestCjk = c }
+            // 剥出中文且不再缺字，就是到底了；再剥会把正常汉字当成乱码
+            if (c > 0 && cur.none { it == LOST }) break
         }
-        // 剥完仍然没有汉字，说明判断错了，原样还回去
-        return fixed ?: s
+        if (bestCjk == 0) return s
+        // 只掉几个字时直接抹掉：少一个字读得下去，一串 � 会让人以为整条都废了
+        val lost = best.count { it == LOST }
+        return if (lost > 0 && lost * MAX_LOST_RATIO <= best.length) {
+            best.replace(LOST_STR, "")
+        } else {
+            best
+        }
     }
 
     /**
@@ -126,7 +198,8 @@ object TextRepair {
      */
     fun fixRuns(s: String): String {
         if (s.isEmpty()) return s
-        if (!s.any { it.code in 0x80..0xFF || it.code > 0xFF && it in CP1252_REVERSE }) return s
+        val maybe = s.any { it.code in 0x80..0xFF || (it.code > 0xFF && it in CP1252_REVERSE) }
+        if (!maybe) return s
         val sb = StringBuilder(s.length)
         var i = 0
         while (i < s.length) {
@@ -136,7 +209,8 @@ object TextRepair {
             var j = i
             while (j < s.length && representable(s[j])) j++
             val run = s.substring(i, j)
-            sb.append(if (run.length >= 4) fix(run) else run)
+            // 门槛 3：`å¥¹` 这种三字符正好是一个汉字，再短就没有还原价值
+            sb.append(if (run.length >= 3) fix(run) else run)
             i = j
         }
         return sb.toString()

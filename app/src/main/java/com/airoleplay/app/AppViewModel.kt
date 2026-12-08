@@ -1333,6 +1333,9 @@ class AppViewModel @JvmOverloads constructor(
             // 老消息里可能还留着网关的 <<<AT_END>>> / 半截状态 JSON。喂回模型前必须先洗：
             // 历史里带着这些标记，模型就会当成「自己的写法」继续照抄，越演越脏。
             if (m.role != "user") body = Prompt.stripResidue(body).trim()
+            // 洗完还是拉丁乱码，说明这一轮丢字节太多、救不回来了。
+            // 这种文本喂回去，模型会把它当成「自己上一条写的话」接着往下抄，越滚越脏。
+            if (TextRepair.looksBroken(body)) body = "（这一轮回复当时编码损坏，内容已无法读取）"
             if (body.isEmpty() || m.failed) null
             // 历史里的旁白同样要打标：前面那轮她「不该知道」的事，不能到下一轮又想起来
             else if (m.role == "user") "user" to Prompt.annotateUser(body)

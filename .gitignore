@@ -12,3 +12,4 @@ captures/
 signing/
 secrets.local.*
 app/release/
+.kotlin/

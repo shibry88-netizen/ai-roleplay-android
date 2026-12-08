@@ -95,6 +95,7 @@ import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.data.SkillItem
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.SkillZip
+import com.airoleplay.app.domain.TextRepair
 import com.airoleplay.app.ui.theme.Ink
 import android.provider.OpenableColumns
 import java.io.File
@@ -444,7 +445,11 @@ private fun MessageRow(
                             // 老版本存进库的消息里可能带着 <state> 和 <<<AT_BEG>>>，
                             // 已经落盘的回不了炉，显示时再洗一遍。remember 按文本缓存，
                             // 滚动重组不会重复跑正则。
-                            val shown = remember(m.text) { Prompt.stripResidue(m.text) }
+                            val shown = remember(m.text) {
+                                // 先剥残片再修乱码：老消息里两者可能同时存在，
+                                // Store 启动时洗过一次，这里兜住「这一版才修好」的那批。
+                                TextRepair.fixLines(Prompt.stripResidue(m.text))
+                            }
                             Text(
                                 // 错误信息原样显示：走 formatMessage 会把 pattern 里的 *
                                 // 当成斜体标记吃掉，用户看到的报错就失真了

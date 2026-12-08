@@ -33,6 +33,8 @@ import com.airoleplay.app.data.Store
 import com.airoleplay.app.data.SummaryConfig
 import com.airoleplay.app.data.World
 import com.airoleplay.app.data.newId
+import com.airoleplay.app.domain.ContextMeter
+import com.airoleplay.app.domain.ContextReport
 import com.airoleplay.app.domain.DaySkip
 import com.airoleplay.app.domain.ImagePrompt
 import com.airoleplay.app.domain.ImageTranslate
@@ -292,6 +294,15 @@ class AppViewModel @JvmOverloads constructor(
     var streamingText by mutableStateOf("")
         private set
     var generating by mutableStateOf(false)
+        private set
+
+    /**
+     * 每个会话最近一轮的请求构成，按会话 id 存。
+     *
+     * 只在内存里、只在发过请求之后才有：它描述的是「刚才那次到底发了什么」，
+     * 不是可以长期展示的统计。切换会话再切回来还能看到，进程重启就没了。
+     */
+    var contextReports by mutableStateOf<Map<String, ContextReport>>(emptyMap())
         private set
 
     /** 正在出图。与 generating 分开：一条对话和一张画面可以互不阻塞地提示。 */
@@ -833,6 +844,10 @@ class AppViewModel @JvmOverloads constructor(
         val memoriesAll = store.data.value.memories.filter {
             if (save != null) it.saveId == save.id else it.ownerId == chat.ownerId
         }
+        // 挑一次，两个地方用：拼 prompt 和给预算面板报「带了几条」。
+        // 各挑一次的话，面板上的条数和实际注入的可能对不上（相关度打分不该跑两遍）。
+        val pickedMemories = MemoryPick.pick(memoriesAll, text)
+        val coreText = coreTextFor(save)
         val system = Prompt.build(
             name = character?.name ?: group?.name ?: "角色",
             desc = character?.desc ?: group?.desc.orEmpty(),
@@ -843,7 +858,7 @@ class AppViewModel @JvmOverloads constructor(
             state = state,
             worlds = worldsOf(character, group, save),
             // 近的必带、远的按关键词捞：只 takeLast 会让聊得久的人「失忆」
-            memories = MemoryPick.pick(memoriesAll, text),
+            memories = pickedMemories,
             isGroup = ownerIsGroup,
             memberNames = memberNames,
             appearance = character?.appearance.orEmpty(),
@@ -855,7 +870,7 @@ class AppViewModel @JvmOverloads constructor(
             // 关掉「核心记忆」就既不生成也不注入：设置页写的是「只靠对话记忆」，
             // 留着旧核心记忆继续注入会和开关说明不符。
             // 事件簿跟着核心记忆一起开关：它也是「折叠过的记忆」。
-            summary = coreTextFor(save),
+            summary = coreText,
             // 计划按游戏内天数注入，不进记忆池：池子会淘汰，计划越久越不能丢。
             // 各取 3 条封顶：同一天堆七八个约定只会稀释注意力。
             plansToday = PlanBook.today(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
@@ -884,6 +899,33 @@ class AppViewModel @JvmOverloads constructor(
                 promptUser += "\n\n（本轮只让 ${mentioned.joinToString("、") { it.name }} 回应，其他人保持沉默）"
             }
         }
+
+        // 量一遍这一轮到底发了什么。放在真正发起请求之前，数字和接下来
+        // 交给 llm.stream 的四个参数完全同源，不存在「面板一套、实际一套」。
+        val historyDropped = run {
+            // 24 条是窗口，不是全部。被挤掉多少条，才是「她怎么忘了」的答案。
+            val eligible = historyMessages.count {
+                it.image == null && !it.hidden && !it.failed && it.text.isNotBlank()
+            }
+            (eligible - history.size).coerceAtLeast(0)
+        }
+        val summaryCfg = store.summaryConfig.value
+        contextReports = contextReports + (
+            chat.id to ContextMeter.measure(
+                chatId = chat.id,
+                model = cfgNow.model,
+                contextTokens = ModelCatalog.lookup(cfgNow.model).contextTokens ?: 8192,
+                system = system,
+                history = history,
+                historyDropped = historyDropped,
+                userText = promptUser,
+                noteText = note.orEmpty(),
+                memoryCount = pickedMemories.size,
+                pinnedCount = pickedMemories.count { it.pinned },
+                coreChars = coreText.length,
+                coreBudget = if (summaryCfg.enabled) coreBudgetChars(cfgNow.model, summaryCfg) else 0
+            )
+        )
 
         generating = true
         streamingText = ""

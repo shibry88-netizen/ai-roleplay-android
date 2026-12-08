@@ -119,4 +119,24 @@ class SilentReplyTest {
         assertTrue("错误原文要带出来", last.text.contains("insufficient quota"))
     }
 
+    @Test
+    fun `发过一轮之后能查到这一轮的真实构成`() {
+        server.enqueue(
+            MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody(frame("<state>{\"m\":1,\"d\":0,\"de\":0,\"shame\":0}</state>她点了点头。"))
+        )
+
+        vm.sendMessage("在吗")
+        assertTrue("这一轮没结束", pumpUntil { !vm.generating })
+
+        val report = vm.contextReports[chatId]
+        assertTrue("发过请求就必须有构成快照", report != null)
+        val r = report!!
+        assertTrue("总字数要大于零", r.totalChars > 0)
+        assertTrue("本条消息必须单独成块", r.parts.any { it.name == "本条消息" })
+        assertTrue("系统提示要按段落切开", r.parts.any { it.name == "人设与设定" })
+        assertTrue("上限来自模型目录", r.contextTokens > 0)
+        assertTrue("占比要在合理区间", r.percent in 1..100)
+    }
+
 }

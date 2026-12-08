@@ -130,6 +130,8 @@ fun ChatScreen(
     var rewinding by remember(chatId) { mutableStateOf<ChatMessage?>(null) }
     // 作者注释：顶栏「注」打开的临时指令弹窗
     var noteOpen by remember(chatId) { mutableStateOf(false) }
+    // 「这一轮发了什么」：顶栏那个百分比数字打开的预算面板
+    var contextOpen by remember(chatId) { mutableStateOf(false) }
     var noteDraft by remember(chatId) { mutableStateOf("") }
     var noteEvery by remember(chatId) { mutableStateOf(0) }
     val listState = rememberLazyListState()
@@ -199,7 +201,9 @@ fun ChatScreen(
                     noteEvery = chat.authorNoteEvery
                     noteOpen = true
                 },
-                onMemory = onMemory
+                onMemory = onMemory,
+                report = vm.contextReports[chatId],
+                onContext = { contextOpen = true }
             )
 
             LazyColumn(
@@ -474,6 +478,10 @@ fun ChatScreen(
         }
     }
 
+    if (contextOpen) {
+        ContextDialog(vm.contextReports[chatId]) { contextOpen = false }
+    }
+
     if (noteOpen) {
         JingDialog(onDismiss = { noteOpen = false }) { close ->
             Column(
@@ -601,9 +609,11 @@ private fun ChatHeader(
     ownerName: String,
     stateLine: String,
     noteActive: Boolean,
+    report: com.airoleplay.app.domain.ContextReport?,
     onBack: () -> Unit,
     onNote: () -> Unit,
-    onMemory: () -> Unit
+    onMemory: () -> Unit,
+    onContext: () -> Unit
 ) {
     Column {
         Row(
@@ -672,6 +682,9 @@ private fun ChatHeader(
             ) {
                 Text("记忆", style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim))
             }
+            Spacer(Modifier.width(6.dp))
+            // 百分比本身就是信息：不用点开就知道这一轮花了多少上下文
+            ContextChip(report) { onContext() }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
     }

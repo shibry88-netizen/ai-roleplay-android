@@ -13,8 +13,8 @@ android {
         applicationId 'com.airoleplay.app'
         minSdk 26
         targetSdk 35
-        versionCode (System.getenv('VERSION_CODE') ? System.getenv('VERSION_CODE').toInteger() : 168)
-        versionName '3.19.1'
+        versionCode (System.getenv('VERSION_CODE') ? System.getenv('VERSION_CODE').toInteger() : 169)
+        versionName '3.20.0'
     }
 
     signingConfigs {
@@ -75,11 +75,13 @@ android {
                 it.systemProperty 'robolectric.dependency.repo.id', 'aliyun'
                 it.systemProperty 'roborazzi.test.record', 'true'
                 it.maxHeapSize = '3g'
-                // 每 30 个用例换一个新 JVM。
+                // 每 20 个测试类换一个新 JVM。
                 // Robolectric 下每个用例都会 new 一个 ViewModel，它的协程在用例结束后还挂在主线程上，
                 // 攒到几十个之后，后面的界面测试会一直等不到 idle（AppNotIdleException）。
                 // 定时重启进程把「上一个用例留下的东西」彻底隔开，比在每个用例里手动清理可靠。
-                it.forkEvery = 30
+                // 从 30 调到 20：新增预算面板的截图测试后，设置页导航的三条用例被分到
+                // 同一个 JVM 里，前面几十个 ViewModel 的残留把它拖到 60 秒超时。
+                it.forkEvery = 20
             }
         }
     }

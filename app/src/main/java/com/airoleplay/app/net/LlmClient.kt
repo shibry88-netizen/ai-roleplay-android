@@ -209,7 +209,15 @@ class LlmClient {
             url = anthropicBase(cfg.base) + "/messages"
             bodyJson = buildJsonObject {
                 put("model", cfg.model)
-                put("system", system)
+                // Anthropic 不接受中途的 system 消息，只能把它们并进顶层 system。
+                // 位置会比原意靠前，但内容不丢 —— 比直接改写成 user 更像「指令」。
+                put("system", buildString {
+                    append(system)
+                    messages.filter { it.first == "system" }.forEach {
+                        append("\n\n")
+                        append(it.second)
+                    }
+                })
                 put("stream", true)
                 if (budget > 0) {
                     // 开启 thinking 时 temperature 必须为 1，且 max_tokens 要大于 budget
@@ -223,7 +231,7 @@ class LlmClient {
                     put("temperature", cfg.temperature)
                 }
                 put("messages", buildJsonArray {
-                    messages.forEach { (role, content) ->
+                    messages.filter { it.first != "system" }.forEach { (role, content) ->
                         add(buildJsonObject {
                             put("role", if (role == "assistant") "assistant" else "user")
                             put("content", content)
@@ -248,7 +256,12 @@ class LlmClient {
                     add(buildJsonObject { put("role", "system"); put("content", system) })
                     messages.forEach { (role, content) ->
                         add(buildJsonObject {
-                            put("role", if (role == "assistant") "assistant" else "user")
+                            // 三态透传：中途的 system 是「作者注释」，写成 user 会被当成玩家发言
+                            put("role", when (role) {
+                                "assistant" -> "assistant"
+                                "system" -> "system"
+                                else -> "user"
+                            })
                             put("content", content)
                         })
                     }

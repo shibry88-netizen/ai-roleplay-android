@@ -144,6 +144,31 @@ data class Plan(
 )
 
 /**
+ * 事件簿里的一条关键事件。
+ *
+ * 核心记忆是「越写越短的主线」，写到几千字以后，具体发生过什么会被压成一句概括。
+ * 事件簿补的就是这一层：一句话一条，永远注入、不参与折叠，用来回答
+ * 「她答应过什么」「那天到底谁先走」这种需要原话的问题。
+ *
+ * 和 [MemoryNode] 的区别：记忆是模型自己抽的碎片，会被淘汰、按相关度召回；
+ * 事件簿是长期留存的骨架，条数固定、每条都在。
+ */
+@Serializable
+data class KeyEvent(
+    val id: String,
+    /** 一句话，写清谁做了什么、结果如何。不写心理活动。 */
+    val text: String,
+    val ts: Long = 0L,
+    /**
+     * 用户手动加的。
+     *
+     * 摘要每次重写都是全量覆盖，模型生成的事件会跟着换一遍；
+     * 手动加的是「用户认定不能丢的事」，重写时必须原样留着。
+     */
+    val manual: Boolean = false
+)
+
+/**
  * 一份存档：某个角色（或多人对话）的一次游玩。
  *
  * 模板和存档刻意分成两套数据：
@@ -180,6 +205,13 @@ data class SaveSlot(
     val summary: String = "",
     /** 已经并进 [summary] 的记忆条数。只压新增的那部分，避免重复烧 token。 */
     val summarizedCount: Int = 0,
+    /**
+     * 事件簿：一句话一条的关键事件，和核心记忆一起注入，但不参与压缩。
+     *
+     * 核心记忆越写越概括，具体的事会被磨掉；事件簿固定在 16 条以内，
+     * 每条都完整，所以「她答应过什么」这类问题还能查到原话。默认空表，老存档直接读得动。
+     */
+    val keyEvents: List<KeyEvent> = emptyList(),
     /** 核心记忆上次重写的时间。0 表示还没生成过。 */
     val coreAt: Long = 0L,
     val createdAt: Long = 0L,
@@ -244,7 +276,19 @@ data class ChatSession(
      */
     val parentId: String? = null,
     /** 分叉点：原会话里第几条消息之后切开（从 1 数）。0 = 不是分支。 */
-    val forkAt: Int = 0
+    val forkAt: Int = 0,
+    /**
+     * 作者注释：插在历史末尾的临时指令，只影响接下来几轮的写法。
+     *
+     * 和人设 / 前置文档 / 状态卡都不同——它**不进历史、不改设定**，只在发送时
+     * 临时拼进 prompt，用来做「这几轮别推进剧情」「每句话不超过 15 字」这类
+     * 一次性的导演指令。空串 = 没有注释。
+     */
+    val authorNote: String = "",
+    /** 注入频率：0 = 只下一次；N = 从生效那轮起每 N 轮一次。 */
+    val authorNoteEvery: Int = 0,
+    /** 生效起点：设注释时的玩家发言轮数。只下一次靠它在下一轮命中一次。 */
+    val authorNoteAt: Int = 0
 )
 
 @Serializable

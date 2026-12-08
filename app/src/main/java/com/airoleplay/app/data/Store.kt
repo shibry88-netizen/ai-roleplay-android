@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.airoleplay.app.domain.Summary
 import com.airoleplay.app.domain.TextRepair
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -467,8 +468,8 @@ class Store(context: Context) {
             // 摘要也是记忆。只清条目不清摘要，用户点完「清空」她还会记得，
             // 而且 summarizedCount 不归零会让下一轮少压几条。
             saves = d.saves.map {
-                if (it.ownerId == ownerId && it.summary.isNotEmpty()) {
-                    it.copy(summary = "", summarizedCount = 0, coreAt = 0L)
+                if (it.ownerId == ownerId && (it.summary.isNotEmpty() || it.keyEvents.isNotEmpty())) {
+                    it.copy(summary = "", summarizedCount = 0, coreAt = 0L, keyEvents = emptyList())
                 } else it
             }
         )
@@ -479,7 +480,9 @@ class Store(context: Context) {
         d.copy(
             memories = d.memories.filterNot { it.saveId == saveId && !it.pinned },
             saves = d.saves.map {
-                if (it.id == saveId && it.summary.isNotEmpty()) it.copy(summary = "", summarizedCount = 0) else it
+                if (it.id == saveId && (it.summary.isNotEmpty() || it.keyEvents.isNotEmpty())) {
+                    it.copy(summary = "", summarizedCount = 0, keyEvents = emptyList())
+                } else it
             }
         )
     }
@@ -505,11 +508,47 @@ class Store(context: Context) {
     }
 
     /** 写核心记忆。[summarizedCount] 记录压到第几条记忆，下次只压新增部分。 */
-    fun updateSaveSummary(saveId: String, summary: String, summarizedCount: Int) = update { d ->
+    fun updateSaveSummary(
+        saveId: String,
+        summary: String,
+        summarizedCount: Int,
+        keyEvents: List<KeyEvent>? = null
+    ) = update { d ->
         d.copy(saves = d.saves.map {
             if (it.id == saveId) {
-                it.copy(summary = summary, summarizedCount = summarizedCount, coreAt = System.currentTimeMillis())
+                it.copy(
+                    summary = summary,
+                    summarizedCount = summarizedCount,
+                    // null = 这次只改正文（比如手动编辑），事件簿原样不动
+                    keyEvents = keyEvents ?: it.keyEvents,
+                    coreAt = System.currentTimeMillis()
+                )
             } else it
+        })
+    }
+
+    /** 手动往事件簿加一条。manual = true，摘要重写不会把它冲掉。 */
+    fun addKeyEvent(saveId: String, text: String) = update { d ->
+        val t = text.trim()
+        if (t.isEmpty()) return@update d
+        d.copy(saves = d.saves.map { s ->
+            if (s.id != saveId) s
+            else if (s.keyEvents.size >= Summary.EVENTS_MAX) s
+            else s.copy(
+                keyEvents = s.keyEvents + KeyEvent(
+                    id = "ev_m_${System.currentTimeMillis()}",
+                    text = t.take(80),
+                    ts = System.currentTimeMillis(),
+                    manual = true
+                ),
+                updatedAt = System.currentTimeMillis()
+            )
+        })
+    }
+
+    fun deleteKeyEvent(saveId: String, eventId: String) = update { d ->
+        d.copy(saves = d.saves.map {
+            if (it.id == saveId) it.copy(keyEvents = it.keyEvents.filterNot { e -> e.id == eventId }) else it
         })
     }
 
@@ -525,7 +564,9 @@ class Store(context: Context) {
         d.copy(
             memories = d.memories.filterNot { it.saveId == saveId && !it.pinned },
             saves = d.saves.map {
-                if (it.id == saveId) it.copy(summary = "", summarizedCount = 0, coreAt = 0L) else it
+                if (it.id == saveId) {
+                    it.copy(summary = "", summarizedCount = 0, coreAt = 0L, keyEvents = emptyList())
+                } else it
             }
         )
     }

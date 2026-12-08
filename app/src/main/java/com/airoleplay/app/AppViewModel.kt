@@ -478,6 +478,55 @@ class AppViewModel @JvmOverloads constructor(
         saveNow()
     }
 
+    // ---------- 作者注释 ----------
+
+    /**
+     * 这一轮该带哪段作者注释。
+     *
+     * [ChatSession.authorNoteAt] 是生效起点（设注释那一刻的玩家轮数）。
+     * 「只下一次」只在紧接着的那一轮命中；「每 N 轮」从下一轮起每 N 轮命中一次 ——
+     * 刚写完立刻生效，比「等 N 轮才第一次出现」符合直觉。
+     */
+    internal fun authorNoteFor(chat: ChatSession, rounds: Int): String? {
+        val note = chat.authorNote.trim()
+        if (note.isEmpty()) return null
+        val delta = rounds - chat.authorNoteAt
+        if (delta <= 0) return null
+        val every = chat.authorNoteEvery
+        val hit = if (every <= 0) delta == 1 else (delta - 1) % every == 0
+        if (!hit) return null
+        // 明确写「不要复述本段」：这类指令最容易被模型当成台词念出来
+        return "【作者注释 · 只影响接下来这几轮的写法，不要复述本段】\n$note"
+    }
+
+    /**
+     * 写作者注释。[every] = 0 表示只下一次，N 表示每 N 轮一次。
+     *
+     * 存的是「生效起点」而不是 `used` 标记：只有下一次时靠 `delta == 1` 天然只命中一次，
+     * 之后用户想再用，重新保存一次就会把起点挪到当前轮。
+     */
+    fun setAuthorNote(chatId: String, text: String, every: Int) {
+        val chat = store.chat(chatId) ?: return
+        val rounds = chat.messages.count { it.role == "user" }
+        store.upsertChat(
+            chat.copy(
+                authorNote = text.trim().take(600),
+                authorNoteEvery = every.coerceIn(0, 20),
+                authorNoteAt = rounds
+            )
+        )
+        saveNow()
+    }
+
+    /** 作者注释是否还在生效（只下一次的，过了那一轮就不再生效）。 */
+    fun authorNoteActive(chat: ChatSession): Boolean {
+        if (chat.authorNote.isBlank()) return false
+        val rounds = chat.messages.count { it.role == "user" }
+        return if (chat.authorNoteEvery <= 0) {
+            rounds - chat.authorNoteAt < 1
+        } else true
+    }
+
     /**
      * 从某条消息分叉：复制切点之前的消息到新会话，另开一份存档，原会话原样保留。
      *
@@ -505,6 +554,8 @@ class AppViewModel @JvmOverloads constructor(
             // 有隐藏消息时整段作废 —— 摘要里可能已经写了被藏起来的事，摘不出单句，
             // 宁可让这条线重新记一遍，也不能让她带着用户明确抹掉的东西继续。
             summary = if (hadHidden) "" else oldSave.summary,
+            // 事件簿同理：它是「原话级别」的记录，比摘要更容易留下被藏起来的那一轮
+            keyEvents = if (hadHidden) emptyList() else oldSave.keyEvents,
             summarizedCount = 0,
             coreAt = now,
             // 心里话是最后一轮的心理活动，最直接地泄漏刚被藏起来的那一轮
@@ -526,7 +577,12 @@ class AppViewModel @JvmOverloads constructor(
             saveId = newSave?.id ?: chat.saveId,
             enabledSkills = chat.enabledSkills,
             parentId = chat.id,
-            forkAt = idx + 1
+            forkAt = idx + 1,
+            // 注释跟着世界线走：用户写的是「接下来这几轮怎么写」，换条线通常还想接着用。
+            // 生效起点重设到分支的当前轮数，否则「只下一次」在分支里永远不会命中。
+            authorNote = chat.authorNote,
+            authorNoteEvery = chat.authorNoteEvery,
+            authorNoteAt = visible.count { it.role == "user" }
         )
         store.upsertChat(branch)
 
@@ -652,6 +708,23 @@ class AppViewModel @JvmOverloads constructor(
         return (tokens / 1.5f).toInt().coerceAtLeast(300)
     }
 
+    /**
+     * 「她记得的事」的注入文本：核心记忆正文 + 事件簿。
+     *
+     * 两段分开裁：正文按上下文预算缩，事件簿是固定条数的骨架，被正文挤掉就失去意义了。
+     * 所以先给事件簿留 25%（最多 800 字），剩下的全给正文。
+     */
+    private fun coreTextFor(save: com.airoleplay.app.data.SaveSlot?): String {
+        if (save == null) return ""
+        val cfg = store.summaryConfig.value
+        if (!cfg.enabled) return ""
+        val budget = coreBudgetChars(store.config.value.model, cfg)
+        val eventRoom = if (budget == Int.MAX_VALUE) 800 else (budget * 0.25f).toInt().coerceIn(200, 800)
+        val core = Summary.fit(save.summary, (budget - eventRoom).coerceAtLeast(200))
+        val events = Summary.eventsBlock(save.keyEvents, eventRoom)
+        return listOf(core, events).filter { it.isNotBlank() }.joinToString("\n\n")
+    }
+
     private fun startTurn(rawText: String, appendUser: Boolean) {
         val text = rawText.trim()
         if (text.isEmpty() || generating) return
@@ -727,12 +800,8 @@ class AppViewModel @JvmOverloads constructor(
             preDoc = store.preDocText(),
             // 关掉「核心记忆」就既不生成也不注入：设置页写的是「只靠对话记忆」，
             // 留着旧核心记忆继续注入会和开关说明不符。
-            summary = if (store.summaryConfig.value.enabled) {
-                Summary.fit(
-                    save?.summary.orEmpty(),
-                    coreBudgetChars(store.config.value.model, store.summaryConfig.value)
-                )
-            } else "",
+            // 事件簿跟着核心记忆一起开关：它也是「折叠过的记忆」。
+            summary = coreTextFor(save),
             // 计划按游戏内天数注入，不进记忆池：池子会淘汰，计划越久越不能丢。
             // 各取 3 条封顶：同一天堆七八个约定只会稀释注意力。
             plansToday = PlanBook.today(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
@@ -744,6 +813,11 @@ class AppViewModel @JvmOverloads constructor(
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
         val history = buildHistory(historyMessages)
+        // 作者注释插在历史末尾：越靠近生成位置，指令权重越高。
+        // 它不写进 chat.messages —— 写进去下一轮就成了「说过的话」，会被当成剧情复述。
+        val roundsNow = base.messages.count { it.role == "user" }
+        val note = authorNoteFor(chat, roundsNow)
+        val historyWithNote = if (note != null) history + ("system" to note) else history
         val cfgNow = store.config.value
         // 玩家消息里的（）是旁白，不是对角色说的话。必须在输入端打标：
         // 只靠 system 里的一条规则，模型仍会把旁白当成「玩家告诉她的信息」。
@@ -766,7 +840,7 @@ class AppViewModel @JvmOverloads constructor(
 
         genJob = viewModelScope.launch {
             try {
-                llm.stream(cfgNow, system, history, promptUser).collect { chunk ->
+                llm.stream(cfgNow, system, historyWithNote, promptUser).collect { chunk ->
                     sb.append(chunk)
                     streamingText = visiblePart(sb.toString())
                 }
@@ -1469,11 +1543,15 @@ class AppViewModel @JvmOverloads constructor(
         // 8K 模型的请求会被直接拒掉。
         val inputChars = ((ctx - outTokens) / 1.5f).toInt()
         val coreRoom = (inputChars - pending.size * 60 - 400).coerceAtLeast(300)
-        val old = Summary.fit(store.save(saveId)?.summary.orEmpty(), coreRoom)
+        // 事件簿也塞进输入：不给它看旧的，重写时会把「答应过什么」重新概括一遍，
+        // 事件簿就永远停在最早那几条
+        val oldSave = store.save(saveId)
+        val oldEvents = oldSave?.keyEvents.orEmpty()
+        val old = Summary.fit(oldSave?.summary.orEmpty(), coreRoom)
         // 目标字数按模型能力收窄。设置里填 8000 是「最多 8000」，不是「必须写满」。
         val effectiveChars = minOf(cfg.maxChars, (outTokens / 1.7f).toInt())
         val sys = Summary.system(effectiveChars)
-        val usr = Summary.user(old, pending)
+        val usr = Summary.user(old, pending, oldEvents)
 
         suspend fun once(mt: Int): String {
             val sb = StringBuilder()
@@ -1491,11 +1569,16 @@ class AppViewModel @JvmOverloads constructor(
         }
         val text = Summary.clean(raw, cfg.maxChars)
         if (text.isBlank()) return false
+        // 模型把事件节混在正文里输出，这里拆开：正文进 summary，事件进事件簿。
+        // 不拆的话，事件节会被核心记忆的 4 节预算当成「多余的文本」裁掉。
+        val (body, freshEvents) = Summary.splitEvents(text)
+        if (body.isBlank()) return false
+        val events = Summary.mergeEvents(oldEvents, freshEvents, System.currentTimeMillis())
         // 压缩期间用户可能点了「清空记忆」：这条摘要已经过期，写回去等于清空失败
         val alive = store.data.value.memories.count { m -> pending.any { it.id == m.id } }
         if (alive == 0) return false
         // 记「压到第几条」，不能用当前总数：压缩期间可能又新增了记忆，那部分还没压
-        store.updateSaveSummary(saveId, text, from + pending.size)
+        store.updateSaveSummary(saveId, body, from + pending.size, events)
         return true
     }
 
@@ -1837,11 +1920,23 @@ class AppViewModel @JvmOverloads constructor(
         val cfg = store.summaryConfig.value
         if (!cfg.enabled) return 0
         val save = saveForOwner(ownerId) ?: return 0
-        return Summary.fit(save.summary, coreBudgetChars(store.config.value.model, cfg)).length
+        // 含事件簿：记忆页显示的是「这一轮到底进去多少字」，漏算事件簿会少报
+        return coreTextFor(save).length
     }
 
     fun deleteMemory(id: String) = store.deleteMemory(id)
     fun clearMemories(ownerId: String) = store.clearMemories(ownerId)
+
+    /** 手动往事件簿加一条。加的时候就是 manual，摘要重写不会冲掉。 */
+    fun addKeyEvent(ownerId: String, text: String) {
+        val save = saveForOwner(ownerId) ?: return
+        store.addKeyEvent(save.id, text)
+    }
+
+    fun deleteKeyEvent(ownerId: String, eventId: String) {
+        val save = saveForOwner(ownerId) ?: return
+        store.deleteKeyEvent(save.id, eventId)
+    }
 
     /** 清空这一局的核心记忆 + 全部对话记忆，让下一轮从头重建。 */
     fun clearMemoryFor(ownerId: String) {

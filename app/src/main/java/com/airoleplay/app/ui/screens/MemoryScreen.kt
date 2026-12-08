@@ -61,12 +61,18 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
     val cfg = vm.summaryConfig()
     // 实际注入量可能远小于全文：8K 模型只吃一千多字，不标出来用户会以为她全记得
     val injected = remember(core, data.saves) { vm.coreInjectedChars(ownerId) }
+    val eventCount = save?.keyEvents?.size ?: 0
+    // 记忆页报的字数要和真正注入的一致：漏算事件簿会显示成「注入 700 字」而正文只有 500 字
+    val eventChars = remember(save?.keyEvents) { save?.keyEvents?.sumOf { it.text.length + 3 } ?: 0 }
+    val totalChars = core.length + eventChars
 
     var confirmClear by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var rebuilding by remember { mutableStateOf(false) }
     var coreOpen by remember { mutableStateOf(false) }
+    var addingEvent by remember { mutableStateOf(false) }
+    var eventDraft by remember { mutableStateOf("") }
     var tip by remember { mutableStateOf("") }
     val rounds = vm.store.config.value.memoryRounds
 
@@ -74,7 +80,7 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             ScreenHeader(
                 ownerName,
-                "核心记忆 ${if (core.isBlank()) 0 else 1} 条 · 对话记忆 ${nodes.size} 条" +
+                "核心记忆 ${if (core.isBlank()) 0 else 1} 条 · 事件簿 $eventCount 条 · 对话记忆 ${nodes.size} 条" +
                     if (pinnedCount > 0) " · 钉住 $pinnedCount 条" else "",
                 onBack,
                 trailing = {
@@ -133,9 +139,9 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     when {
-                                        !cfg.enabled && core.isNotBlank() -> "${core.length} 字 · 已关闭，不注入"
-                                        injected in 1 until core.length -> "${core.length} 字 · 本轮注入 $injected 字"
-                                        else -> "${core.length} 字 · ≈${Summary.estimateTokens(core) / 1000}K token"
+                                        !cfg.enabled && totalChars > 0 -> "$totalChars 字 · 已关闭，不注入"
+                                        injected in 1 until totalChars -> "$totalChars 字 · 本轮注入 $injected 字"
+                                        else -> "$totalChars 字 · ≈${Summary.estimateTokens(core) / 1000}K token"
                                     } + if (save != null && save.coreAt > 0) " · ${vm.timeLabel(save.coreAt)}" else "",
                                     style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
                                 )
@@ -193,6 +199,78 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
                                 style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
                             )
                         }
+                    }
+                    Spacer(Modifier.height(22.dp))
+                }
+
+                // ── 事件簿 ──────────────────────────────
+                item {
+                    val events = save?.keyEvents.orEmpty()
+                    Label("事件簿")
+                    Spacer(Modifier.height(8.dp))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Ink.Surface)
+                            .border(1.dp, Ink.LineSoft, RoundedCornerShape(16.dp))
+                            .padding(14.dp)
+                    ) {
+                        if (events.isEmpty()) {
+                            Text(
+                                "还没有。核心记忆重写时会自动整理最关键的事；也可以手动加一条" +
+                                    "「她答应过什么」这种必须留原话的事。",
+                                style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint, lineHeight = 19.sp)
+                            )
+                        } else {
+                            events.forEachIndexed { i, e ->
+                                if (i > 0) Spacer(Modifier.height(7.dp))
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Text("·", style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.GoldDeep))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        e.text,
+                                        style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim, lineHeight = 19.sp),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (e.manual) {
+                                        Text(
+                                            "手动",
+                                            style = TextStyle(fontFamily = Body, fontSize = 8.5.sp, color = Ink.GoldDeep),
+                                            modifier = Modifier.padding(start = 6.dp, top = 3.dp)
+                                        )
+                                    }
+                                    Text(
+                                        "×",
+                                        style = TextStyle(fontSize = 12.sp, color = Ink.TextFaint),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable { save?.let { vm.deleteKeyEvent(ownerId, e.id) } }
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            if (events.size >= Summary.EVENTS_MAX) "已满 ${Summary.EVENTS_MAX} 条" else "+ 手动加一条",
+                            style = TextStyle(
+                                fontFamily = Body, fontSize = 11.5.sp,
+                                color = if (events.size >= Summary.EVENTS_MAX) Ink.TextFaint else Ink.Gold
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(enabled = save != null && events.size < Summary.EVENTS_MAX) {
+                                    eventDraft = ""
+                                    addingEvent = true
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "每条一句话，永远整条注入，不会被折叠；手动加的不会被摘要重写替换。",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                        )
                     }
                     Spacer(Modifier.height(22.dp))
                 }
@@ -297,6 +375,35 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
                 }) { Text("保存", color = Ink.Gold) }
             },
             dismissButton = { TextButton(onClick = { editing = false }) { Text("取消", color = Ink.TextDim) } }
+        )
+    }
+
+    if (addingEvent) {
+        AlertDialog(
+            onDismissRequest = { addingEvent = false },
+            containerColor = Ink.SurfaceHi,
+            title = { Text("加一条关键事件", fontFamily = Display, color = Ink.Text) },
+            text = {
+                Column {
+                    JingField(
+                        "事件",
+                        eventDraft,
+                        { eventDraft = it.take(80) },
+                        placeholder = "例如：她答应周六陪你去海边",
+                        minHeight = 72,
+                        hint = "${eventDraft.length}/80 · 一句话，写清谁做了什么"
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (eventDraft.isNotBlank()) {
+                        vm.addKeyEvent(ownerId, eventDraft)
+                        addingEvent = false
+                    }
+                }) { Text("添加", color = Ink.Gold) }
+            },
+            dismissButton = { TextButton(onClick = { addingEvent = false }) { Text("取消", color = Ink.TextDim) } }
         )
     }
 

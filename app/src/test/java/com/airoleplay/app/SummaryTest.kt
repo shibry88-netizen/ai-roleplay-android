@@ -47,8 +47,10 @@ class SummaryTest {
         val text = Summary.system(600)
 
         assertTrue(text.contains("600 字"))
-        assertTrue(text.contains("不要标题"))
-        assertFalse("短记忆不该要求分节", text.contains("##"))
+        // 短记忆不拆四节（分节反而浪费 token），但事件簿必须单独成节：
+        // 它不参与正文裁剪，混在叙述里会被 fit 掉
+        assertFalse("短记忆不该要求四节正文", text.contains("## 人物与关系"))
+        assertTrue("短记忆也要输出事件簿", text.contains("## 关键事件"))
     }
 
     @Test

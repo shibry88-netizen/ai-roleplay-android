@@ -128,6 +128,10 @@ fun ChatScreen(
     var editing by remember(chatId) { mutableStateOf<ChatMessage?>(null) }
     var draft by remember(chatId) { mutableStateOf("") }
     var rewinding by remember(chatId) { mutableStateOf<ChatMessage?>(null) }
+    // 作者注释：顶栏「注」打开的临时指令弹窗
+    var noteOpen by remember(chatId) { mutableStateOf(false) }
+    var noteDraft by remember(chatId) { mutableStateOf("") }
+    var noteEvery by remember(chatId) { mutableStateOf(0) }
     val listState = rememberLazyListState()
     val ctx = LocalContext.current
 
@@ -188,7 +192,13 @@ fun ChatScreen(
                 group = group,
                 ownerName = character?.name ?: group?.name ?: chat.ownerName,
                 stateLine = vm.stateSummary(save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState()),
+                noteActive = vm.authorNoteActive(chat),
                 onBack = onBack,
+                onNote = {
+                    noteDraft = chat.authorNote
+                    noteEvery = chat.authorNoteEvery
+                    noteOpen = true
+                },
                 onMemory = onMemory
             )
 
@@ -464,6 +474,97 @@ fun ChatScreen(
         }
     }
 
+    if (noteOpen) {
+        JingDialog(onDismiss = { noteOpen = false }) { close ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Ink.SurfaceHi)
+                    .border(1.dp, Ink.Line, RoundedCornerShape(22.dp))
+                    .padding(18.dp)
+            ) {
+                Text("作者注释", style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "插在对话末尾的临时指令，只影响接下来这几轮的写法。它不进历史、不改人设，" +
+                        "也不占记忆名额 —— 停用之后她就不知道有这回事。",
+                    style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim, lineHeight = 19.sp)
+                )
+                Spacer(Modifier.height(14.dp))
+                JingField(
+                    label = "注释",
+                    value = noteDraft,
+                    onChange = { noteDraft = it.take(600) },
+                    placeholder = "例如：这几轮不要推进剧情，只写她的反应和一个动作。",
+                    minHeight = 96
+                )
+                Spacer(Modifier.height(14.dp))
+                Label("生效频率")
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "只下一次", 1 to "每轮", 2 to "每 2 轮", 3 to "每 3 轮", 5 to "每 5 轮").forEach { (v, name) ->
+                        val on = noteEvery == v
+                        Text(
+                            name,
+                            style = TextStyle(
+                                fontFamily = Body, fontSize = 11.sp,
+                                color = if (on) Ink.Gold else Ink.TextDim
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (on) Color(0x1FD8B26A) else Color.Transparent)
+                                .border(
+                                    1.dp,
+                                    if (on) Ink.GoldDeep.copy(alpha = 0.7f) else Ink.Line,
+                                    RoundedCornerShape(999.dp)
+                                )
+                                .clickable { noteEvery = v }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (chat.authorNote.isNotBlank()) {
+                        Text(
+                            "清除",
+                            style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Rose),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    vm.setAuthorNote(chatId, "", 0)
+                                    close()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "取消",
+                        style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { close() }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "保存",
+                        style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Gold),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                vm.setAuthorNote(chatId, noteDraft, noteEvery)
+                                close()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+
     val full = viewing
     if (full != null) {
         Dialog(
@@ -499,7 +600,9 @@ private fun ChatHeader(
     group: GroupChat?,
     ownerName: String,
     stateLine: String,
+    noteActive: Boolean,
     onBack: () -> Unit,
+    onNote: () -> Unit,
     onMemory: () -> Unit
 ) {
     Column {
@@ -539,6 +642,27 @@ private fun ChatHeader(
                     maxLines = 1
                 )
             }
+            // 有生效中的注释时描金：它是个「正在影响对话」的隐形设置，不标出来用户会忘
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .border(
+                        1.dp,
+                        if (noteActive) Ink.GoldDeep.copy(alpha = 0.75f) else Ink.Line,
+                        RoundedCornerShape(999.dp)
+                    )
+                    .clickable { onNote() }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    "注",
+                    style = TextStyle(
+                        fontFamily = Body, fontSize = 10.5.sp,
+                        color = if (noteActive) Ink.Gold else Ink.TextFaint
+                    )
+                )
+            }
+            Spacer(Modifier.width(6.dp))
             Box(
                 Modifier
                     .clip(RoundedCornerShape(999.dp))

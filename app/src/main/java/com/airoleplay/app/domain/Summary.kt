@@ -1,5 +1,6 @@
 package com.airoleplay.app.domain
 
+import com.airoleplay.app.data.KeyEvent
 import com.airoleplay.app.data.MemoryNode
 
 /**
@@ -21,6 +22,12 @@ object Summary {
     /** 分节式核心记忆的四个小节，顺序即注入顺序。 */
     val SECTIONS = listOf("人物与关系", "已发生的事", "约定与承诺", "未解悬念")
 
+    /** 事件簿条数上限。超了由旧到新挤掉，手动加的除外。 */
+    const val EVENTS_MAX = 16
+
+    /** 事件簿小节标题。模型偶尔写成「事件簿」，两种都认。 */
+    private val EVENT_HEAD = Regex("(?m)^#{2,4}\\s*(关键事件|事件簿)\\s*$")
+
     /** 超过这个字数就必须分节，否则模型会写成流水账并靠重复凑字数。 */
     private const val STRUCTURED_FROM = 1500
 
@@ -40,7 +47,9 @@ object Summary {
         appendLine("2. 按时间顺序叙述已经发生的事，用「他/她/名字」指人，不要用「玩家」「用户」。")
         appendLine("3. 必须保住这些：人物与称呼、地点、约定与承诺、关系的变化、还没解决的悬念。")
         appendLine("4. 只写发生过的事。不写评价、不写心理分析、不推测后续、不编造没出现过的细节。")
-        appendLine("5. 直接输出正文。不要标题、不要「摘要：」前缀、不要解释你做了什么。")
+        appendLine("5. 正文写完后空一行，再写一节「## 关键事件」，用「- 」列出 6 到 12 条。")
+        appendLine("   每条一句话，写清谁做了什么、结果如何；同样只写发生过的事，不写心理活动。")
+        appendLine("6. 除这一节之外不要写别的标题，不要写「摘要：」前缀，不要解释你做了什么。")
     }
 
     /** 长核心记忆：固定四节，按比例分配预算。 */
@@ -48,23 +57,26 @@ object Summary {
         appendLine("你是剧情记录员。任务是把「已有核心记忆」和「新增记忆」合并重写成一份完整的核心记忆。")
         appendLine("这份记忆会整段注入角色扮演，是她记得的全部过往，必须准确、可查、不重复。")
         appendLine()
-        appendLine("严格按下面四节输出，标题一字不改：")
+        appendLine("严格按下面五节输出，标题一字不改：")
         appendLine("## 人物与关系")
         appendLine("## 已发生的事")
         appendLine("## 约定与承诺")
         appendLine("## 未解悬念")
+        appendLine("## 关键事件")
         appendLine()
         appendLine("要求：")
-        appendLine("1. 总长不超过 $target 字。建议占比：人物与关系 20%，已发生的事 55%，约定与承诺 15%，未解悬念 10%。")
+        appendLine("1. 前四节总长不超过 $target 字。建议占比：人物与关系 20%，已发生的事 55%，约定与承诺 15%，未解悬念 10%。")
         appendLine("2. 「已发生的事」按时间顺序写，每件事一到三句，写清谁做了什么、结果如何。")
         appendLine("3. 用名字或「他/她」指人，不要写「玩家」「用户」。")
         appendLine("4. 已有核心记忆里的事实默认全部保留。只有与新记忆冲突时才改，改的时候以新记忆为准。")
         appendLine("5. 写不满就写短。禁止为凑字数重复、扩写、补充没出现过的细节。")
         appendLine("6. 不要写心理分析、不要评价人物、不要推测后续。")
-        appendLine("7. 直接输出正文。不要开场白，不要「核心记忆：」前缀，不要解释你做了什么。")
+        appendLine("7. 「关键事件」用「- 」一行一条，写最关键的 8 到 16 条：谁做了什么、结果如何，一句话说完。")
+        appendLine("   这一节要保住原话级别的细节（答应过什么、谁先走、丢了什么），不要写成概括。")
+        appendLine("8. 直接输出正文。不要开场白，不要「核心记忆：」前缀，不要解释你做了什么。")
     }
 
-    fun user(oldCore: String, memories: List<MemoryNode>): String = buildString {
+    fun user(oldCore: String, memories: List<MemoryNode>, oldEvents: List<KeyEvent> = emptyList()): String = buildString {
         if (oldCore.isNotBlank()) {
             appendLine("【已有核心记忆】")
             appendLine(oldCore.trim())
@@ -73,12 +85,71 @@ object Summary {
             appendLine("【已有核心记忆】（还没有，这是第一次整理）")
             appendLine()
         }
+        if (oldEvents.isNotEmpty()) {
+            appendLine("【已有事件簿】（重写时默认保留，除非与新记忆冲突）")
+            oldEvents.forEach { appendLine("- ${it.text}") }
+            appendLine()
+        }
         appendLine("【新增记忆】")
         memories.forEach { appendLine("- ${it.text}") }
         if (oldCore.isNotBlank() && memories.size <= 3) {
             appendLine()
-            appendLine("（新增内容很少：只修改受影响的小节，其余原文照抄，不要重写全文。）")
+            appendLine("（新增内容很少：只修改受影响的小节和事件，其余原文照抄，不要重写全文。）")
         }
+    }
+
+    /**
+     * 把模型输出拆成「核心记忆正文」和「关键事件列表」。
+     *
+     * 事件单独存：正文会按 4 节预算裁剪，事件簿不能跟着被砍，
+     * 否则刚记下的约定下一轮就被 fit 掉了。
+     */
+    fun splitEvents(text: String): Pair<String, List<String>> {
+        val m = EVENT_HEAD.find(text) ?: return text.trim() to emptyList()
+        val body = text.substring(0, m.range.first).trim()
+        val events = text.substring(m.range.last + 1)
+            .lines()
+            .map { it.trim().removePrefix("-").removePrefix("•").removePrefix("*").trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .map { it.take(80) }
+        // 正文被模型吃掉了（只输出了事件）：宁可留下原文，也不要让核心记忆变空
+        if (body.isBlank()) return text.trim() to emptyList()
+        return body to events.take(EVENTS_MAX)
+    }
+
+    /**
+     * 事件簿的注入文本。
+     *
+     * 条数固定、每条完整，所以不用像正文那样按节裁剪，只在总预算不够时从后往前丢。
+     */
+    fun eventsBlock(events: List<KeyEvent>, budgetChars: Int): String {
+        if (events.isEmpty() || budgetChars <= 40) return ""
+        val head = "## 关键事件\n"
+        val sb = StringBuilder(head)
+        for (e in events) {
+            val line = "- ${e.text.trim()}\n"
+            if (sb.length + line.length > budgetChars) break
+            sb.append(line)
+        }
+        return if (sb.length <= head.length) "" else sb.toString().trim()
+    }
+
+    /**
+     * 合并一次摘要产出的新事件与旧事件。
+     *
+     * 规则：手动加的永远在；自动生成的整批换新（摘要是全量重写，旧事件已经进正文了）；
+     * 新的一批如果模型偷懒没给，就沿用上一批，不能因为一次失败把事件簿清空。
+     */
+    fun mergeEvents(old: List<KeyEvent>, fresh: List<String>, now: Long): List<KeyEvent> {
+        val manual = old.filter { it.manual }
+        val manualTexts = manual.map { it.text }.toHashSet()
+        val generated = fresh
+            .filter { it.isNotBlank() && it !in manualTexts }
+            .distinct()
+            .mapIndexed { i, t -> KeyEvent(id = "ev_${now}_$i", text = t, ts = now, manual = false) }
+        val auto = if (generated.isNotEmpty()) generated else old.filterNot { it.manual }
+        // 手动的一直在，自动的按时间取最新的补位
+        return (manual + auto).takeLast(EVENTS_MAX)
     }
 
     /** 该不该重写一次。 */

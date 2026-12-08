@@ -271,6 +271,31 @@ class Store(context: Context) {
         }
     }
 
+    // ---------- 生成草稿 ----------
+    //
+    // 单独存小文件，不进 AppData：草稿每两秒更新一次，塞进主 JSON 会带着
+    // 全部头像 base64 反复序列化，写完还要跟 scheduleSave 抢同一个文件。
+
+    private val draftDir = File(appContext.filesDir, "drafts")
+
+    private fun draftFile(chatId: String): File =
+        File(draftDir, chatId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".txt")
+
+    fun saveDraft(chatId: String, text: String) {
+        runCatching {
+            if (!draftDir.exists()) draftDir.mkdirs()
+            draftFile(chatId).writeText(text)
+        }
+    }
+
+    fun readDraft(chatId: String): String = runCatching {
+        draftFile(chatId).takeIf { it.exists() }?.readText().orEmpty()
+    }.getOrDefault("")
+
+    fun clearDraft(chatId: String) {
+        runCatching { draftFile(chatId).delete() }
+    }
+
     // ---------- 查询 ----------
     fun character(id: String?): Character? = id?.let { cid -> _data.value.characters.find { it.id == cid } }
     fun world(id: String?): World? = id?.let { wid -> _data.value.worlds.find { it.id == wid } }

@@ -54,12 +54,15 @@ import com.airoleplay.app.net.LlmClient
 import com.airoleplay.app.net.UpdateClient
 import com.airoleplay.app.net.UpdateInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
@@ -327,6 +330,26 @@ class AppViewModel @JvmOverloads constructor(
     private var imageJob: Job? = null
 
     /**
+     * 正在生成的那一轮：已经收到多少字、属于哪个会话、玩家那句话是什么。
+     *
+     * 提到字段里而不是留在协程内，是因为「停止」和「崩溃」两条路都需要它：
+     * 原来停止按钮只是 cancel 协程，半截内容随协程一起消失；进程被杀更彻底，
+     * 连个念想都不剩。有了这份实时快照，至少能把已经花钱换来的字留下来。
+     */
+    private var liveBuf = StringBuilder()
+    private var liveChatId: String? = null
+    private var liveUserText = ""
+    private var liveGroup = false
+
+    /**
+     * liveBuf 的锁。
+     *
+     * 流式回调在网络线程一遍遍 append，用户点「停止」是主线程来读 ——
+     * StringBuilder 不是线程安全的，不加锁偶尔会读出半截甚至越界。
+     */
+    private val liveLock = Any()
+
+    /**
      * 第几轮生成。回溯时 +1，让还在路上的那一轮作废。
      *
      * 生成是协程，取消是协作式的：点完回溯，collect 可能还挂在那儿，
@@ -390,7 +413,37 @@ class AppViewModel @JvmOverloads constructor(
         return "存档 $n"
     }
 
-    fun openChat(chatId: String) { activeChatId = chatId }
+    fun openChat(chatId: String) {
+        activeChatId = chatId
+        recoverDraft(chatId)
+    }
+
+    /**
+     * 上次生成被系统打断（进程回收、闪退）时留下的草稿。
+     *
+     * 只在「最后一条还是玩家的话」时接上 —— 那说明这一轮确实没等到回复。
+     * 接成一条 [ChatMessage.partial] 消息，正文照常进上下文，气泡上标「生成中断」。
+     */
+    private fun recoverDraft(chatId: String) {
+        if (generating) return
+        val raw = store.readDraft(chatId)
+        if (raw.isBlank()) return
+        val chat = store.chat(chatId) ?: return
+        store.clearDraft(chatId)
+        if (chat.messages.lastOrNull()?.role != "user") return
+        val text = visiblePart(raw)
+        if (text.isBlank()) return
+        store.upsertChat(
+            chat.copy(
+                messages = chat.messages + ChatMessage(
+                    id = newId("m_"), role = "ai", text = text,
+                    ts = System.currentTimeMillis(), partial = true
+                ),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        banner = "上次生成被打断了，已经收到的部分帮你接在这里"
+    }
 
     fun closeChat() {
         stopGenerating()
@@ -686,7 +739,8 @@ class AppViewModel @JvmOverloads constructor(
     fun retryLast() {
         val chat = store.chat(activeChatId) ?: return
         val lastUser = chat.messages.lastOrNull { it.role == "user" && !it.failed } ?: return
-        val cleaned = chat.copy(messages = chat.messages.filterNot { it.failed })
+        // 半截回复是上一轮中断留下的，重试就是「这一轮重来」，留着会和新的回答并排。
+        val cleaned = chat.copy(messages = chat.messages.dropLastWhile { it.failed || it.partial })
         store.upsertChat(cleaned)
         startTurn(lastUser.text, appendUser = false)
     }
@@ -834,15 +888,44 @@ class AppViewModel @JvmOverloads constructor(
         generating = true
         streamingText = ""
         val sb = StringBuilder()
+        liveBuf = sb
+        liveChatId = chat.id
+        liveUserText = text
+        liveGroup = ownerIsGroup
         // 这一轮的身份。回溯会把 turnSeq +1，之后无论正常结束还是取消回调，
         // 只要对不上就说明这一轮已经被用户作废，不能再往会话里写。
         val seq = ++turnSeq
+        // 界面推送节流：模型一秒能吐几十个 chunk，每个都重组一次没必要
+        var lastPush = 0L
 
         genJob = viewModelScope.launch {
+            // 每两秒把已收到的字落一次盘。进程被系统回收时 finally 不会执行，
+            // 这份草稿就是唯一的遗物；下次打开会话会把它接成一条「生成中断」的消息。
+            val draft = launch(Dispatchers.IO) {
+                while (isActive) {
+                    delay(2000)
+                    val snap = synchronized(liveLock) {
+                        if (liveBuf === sb && sb.isNotEmpty()) visiblePart(sb.toString()) else ""
+                    }
+                    if (snap.isNotBlank()) store.saveDraft(chat.id, snap)
+                }
+            }
             try {
-                llm.stream(cfgNow, system, historyWithNote, promptUser).collect { chunk ->
-                    sb.append(chunk)
-                    streamingText = visiblePart(sb.toString())
+                llm.stream(cfgNow, system, historyWithNote, promptUser) { chunk ->
+                    // onDelta 在网络线程上跑。Compose 的 state 写在这里，主线程
+                    // 读到的可能还是旧值（快照隔离），界面就不刷新了 —— 明明在收字，
+                    // 用户却看着一片空白。所以只在这里累积，显示交给主线程。
+                    val shown = synchronized(liveLock) {
+                        sb.append(chunk)
+                        visiblePart(sb.toString())
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastPush >= 50) {
+                        lastPush = now
+                        viewModelScope.launch(Dispatchers.Main) {
+                            if (seq == turnSeq) streamingText = shown
+                        }
+                    }
                 }
                 if (seq == turnSeq) commit(chat.id, text, sb.toString(), ownerIsGroup)
             } catch (c: CancellationException) {
@@ -852,25 +935,66 @@ class AppViewModel @JvmOverloads constructor(
                 throw c
             } catch (t: Throwable) {
                 val msg = t.message ?: "网络异常"
-                val err = ChatMessage(
-                    id = newId("m_"), role = "ai",
-                    text = "没能连上模型：$msg",
-                    ts = System.currentTimeMillis(), failed = true
-                )
-                store.chat(chat.id)?.let { c ->
-                    store.upsertChat(c.copy(messages = c.messages + err, updatedAt = System.currentTimeMillis()))
+                // 断在第 800 字，不该连这 800 字一起扔 —— 服务端已经按 800 字收了钱。
+                // 先落已生成的部分，再补一条说明，用户至少知道发生了什么。
+                val wrote = if (sb.isNotEmpty() && seq == turnSeq) {
+                    commit(chat.id, text, sb.toString(), ownerIsGroup, partial = true)
+                } else false
+                if (seq == turnSeq && !wrote) {
+                    appendSysNote(chat.id, "这一轮没拿到回复：$msg")
                 }
             } finally {
-                generating = false
-                streamingText = ""
-                genJob = null
+                draft.cancel()
+                store.clearDraft(chat.id)
+                // 只清自己那一轮的缓冲：用户点完停止立刻发下一句时，这里可能
+                // 已经被新一轮换成别的 StringBuilder 了，无脑重置会把它清空。
+                synchronized(liveLock) {
+                    if (liveBuf === sb) {
+                        liveBuf = StringBuilder()
+                        liveChatId = null
+                        liveUserText = ""
+                    }
+                }
+                // 只有自己还是「当前这一轮」时才收尾。用户点停止后立刻发下一句时，
+                // 新的一轮已经把 genJob / generating 换掉了，旧协程再写一遍会把
+                // 新流标记成「没在生成」—— 界面不显示，字却一直在扣 token。
+                if (seq == turnSeq) {
+                    generating = false
+                    streamingText = ""
+                    genJob = null
+                }
                 saveNow()
             }
         }
     }
 
+    /** 系统提示气泡：红色、带重试，不参与上下文。 */
+    private fun appendSysNote(chatId: String, text: String) {
+        store.chat(chatId)?.let { c ->
+            store.upsertChat(
+                c.copy(
+                    messages = c.messages + ChatMessage(
+                        id = newId("m_"), role = "ai", text = text,
+                        ts = System.currentTimeMillis(), failed = true
+                    ),
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
     fun stopGenerating() {
-        genJob?.cancel()
+        val job = genJob
+        // 先落盘再取消。原来直接 cancel，协程里的半截内容随 sb 一起被回收，
+        // 用户点「停止」反而把刚看到的一大段弄没了。
+        val snapshot = synchronized(liveLock) { liveBuf.toString() }
+        if (job != null && snapshot.isNotEmpty() && liveChatId != null) {
+            turnSeq++          // 让协程自己的回调闭嘴，避免重复提交
+            commit(liveChatId!!, liveUserText, snapshot, liveGroup, partial = true)
+            synchronized(liveLock) { liveBuf = StringBuilder() }
+            liveChatId = null
+        }
+        job?.cancel()
         genJob = null
         generating = false
         streamingText = ""
@@ -1249,7 +1373,7 @@ class AppViewModel @JvmOverloads constructor(
                     ImageTranslate.system(),
                     emptyList(),
                     ImageTranslate.user(last, frame, state.outfit, state.scene)
-                ).collect { sb.append(it) }
+                ) { sb.append(it) }
                 true
             }
             if (finished != true) ImageTranslate.Tags("", "") else ImageTranslate.parse(sb.toString())
@@ -1289,11 +1413,20 @@ class AppViewModel @JvmOverloads constructor(
         return PlanBook.Found(whenText, what, offset)
     }
 
-    private fun commit(chatId: String, userText: String, raw: String, isGroup: Boolean, partial: Boolean = false) {
-        val chat = store.chat(chatId) ?: return
-        if (raw.isBlank()) return
+    internal fun commit(chatId: String, userText: String, raw: String, isGroup: Boolean, partial: Boolean = false): Boolean {
+        val chat = store.chat(chatId) ?: return false
+        // 以前这里两处都是静默 return：模型没吐字、或只吐了个状态块，
+        // 界面上什么都不发生，token 却照扣。用户只会觉得「软件把回复吞了」。
+        // 现在一律留一条可点击重试的说明。
+        if (raw.isBlank()) {
+            appendSysNote(chatId, "模型这次一个字都没返回（多半是网关截断或额度问题），点这条重试。")
+            return false
+        }
         val (visible, parsed) = Prompt.splitState(raw)
-        if (visible.isBlank()) return
+        if (visible.isBlank()) {
+            appendSysNote(chatId, "模型这轮只返回了状态数据，没有正文。把「回复长度」调大再试一次。")
+            return false
+        }
 
         val ownerId = chat.ownerId
         val save = store.save(chat.saveId)
@@ -1418,14 +1551,14 @@ class AppViewModel @JvmOverloads constructor(
                     id = newId("m_"), role = "ai", text = body,
                     speakerId = speaker?.id, speakerName = speaker?.name,
                     card = if (idx == segs.lastIndex) card else null,
-                    ts = now + idx
+                    ts = now + idx, partial = partial
                 )
             }
         } else {
             newMessages += ChatMessage(
                 id = newId("m_"), role = "ai", text = visible,
                 speakerId = character?.id, speakerName = character?.name,
-                card = card, ts = now
+                card = card, ts = now, partial = partial
             )
         }
 
@@ -1433,6 +1566,7 @@ class AppViewModel @JvmOverloads constructor(
         store.upsertChat(updated)
 
         maybeRemember(updated, userText, visible, newState)
+        return true
     }
 
     private fun maybeRemember(chat: ChatSession, userText: String, reply: String, state: CharState) {
@@ -1557,7 +1691,7 @@ class AppViewModel @JvmOverloads constructor(
             val sb = StringBuilder()
             // 没有超时的话，一次卡住的请求会永久占住「同一存档只跑一个」的名额
             withTimeoutOrNull(summaryTimeout(effectiveChars)) {
-                llm.stream(api.copy(maxTokens = mt), sys, emptyList(), usr).collect { sb.append(it) }
+                llm.stream(api.copy(maxTokens = mt), sys, emptyList(), usr) { sb.append(it) }
             }
             return sb.toString()
         }

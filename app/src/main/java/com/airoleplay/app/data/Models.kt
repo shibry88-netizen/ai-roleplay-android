@@ -247,7 +247,15 @@ data class ChatMessage(
      * 写崩的一轮不该删：删了上下文会断，模型会突然跳戏。隐藏只是不进 prompt，
      * 气泡仍在、仍能翻出来看，随时可以取消隐藏。
      */
-    val hidden: Boolean = false
+    val hidden: Boolean = false,
+    /**
+     * 半截回复：流式生成到一半断了（网络掉、额度耗尽、用户点了停止）。
+     *
+     * 以前这种内容要么整段扔掉、要么伪装成一条正常回复，两种都不对：
+     * 扔掉等于白花 token，伪装成正常回复又会让模型接着往下写。
+     * 单独标出来，气泡上给一句「生成中断」，但正文照常进上下文。
+     */
+    val partial: Boolean = false
 )
 
 @Serializable

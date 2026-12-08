@@ -8,12 +8,10 @@ import com.airoleplay.app.data.RawModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
@@ -41,6 +39,17 @@ class LlmClient {
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        .build()
+
+    /**
+     * 流式专用：180 秒收不到任何字节就断。
+     *
+     * 原来 readTimeout = 0（永不超时），网关把连接挂着不回数据时，界面会永远停在
+     * 「正在输入」，用户既看不到字也等不到报错，只能杀掉进程 —— 而服务端那边
+     * 可能已经计费了。留一条兜底，至少能把「卡住了」说出来。
+     */
+    private val streamClient = client.newBuilder()
+        .readTimeout(180, TimeUnit.SECONDS)
         .build()
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -188,7 +197,21 @@ class LlmClient {
         }.getOrDefault(emptyMap())
     }
 
-    fun stream(cfg: ApiConfig, system: String, history: List<Pair<String, String>>, userText: String): Flow<String> = flow {
+    /**
+     * 流式请求。每收到一段正文就回调一次，**不经过 Flow**。
+     *
+     * 以前是 `Flow<String>` + `flowOn(IO)`，看着更 Kotlin，但踩了一个很硬的坑：
+     * 上游抛异常时 `flowOn` 的 channel 是 `cancel` 而不是 `close`，缓冲区里已经收到
+     * 但下游还没消费的 chunk 会被直接丢掉 —— 也就是「服务端已经生成、钱已经花了，
+     * 客户端一个字没留下」。改成同步回调，收到即落地，异常也带不走。
+     */
+    suspend fun stream(
+        cfg: ApiConfig,
+        system: String,
+        history: List<Pair<String, String>>,
+        userText: String,
+        onDelta: (String) -> Unit
+    ) = withContext(Dispatchers.IO) {
         if (cfg.base.isBlank()) throw IOException("请先在设置里填写 API 地址")
         if (cfg.key.isBlank()) throw IOException("请先在设置里填写 API Key")
         if (cfg.model.isBlank()) throw IOException("请先选择模型")
@@ -278,7 +301,10 @@ class LlmClient {
         }
         reqBuilder.header("Accept", "text/event-stream")
 
-        val call = client.newCall(reqBuilder.build())
+        val call = streamClient.newCall(reqBuilder.build())
+        var emitted = 0
+        var reasoningChars = 0
+        var finish = ""
         try {
             call.execute().use { resp ->
                 if (!resp.isSuccessful) {
@@ -294,32 +320,111 @@ class LlmClient {
                     if (!line.startsWith("data:")) continue
                     val payload = line.removePrefix("data:").trim()
                     if (payload == "[DONE]") break
-                    val delta = extractDelta(payload, isClaude)
-                    if (!delta.isNullOrEmpty()) emit(delta)
+                    val chunk = readChunk(payload, isClaude)
+                    reasoningChars += chunk.reasoningChars
+                    if (chunk.finish.isNotBlank()) finish = chunk.finish
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        emitted += delta.length
+                        onDelta(delta)
+                    }
+                }
+                // 一个字节都没吐出来：多半是「思考了一整轮，正文被 max_tokens 挤没了」，
+                // 或者网关 200 + 错误 JSON。以前这里静默结束，界面上什么都不显示，
+                // 用户只看到 token 被扣 —— 必须说出来。
+                if (emitted == 0) {
+                    throw IOException(
+                        when {
+                            finish == "content_filter" -> "回复被上游内容审核拦截了，换个说法再试"
+                            finish == "length" && reasoningChars > 0 ->
+                                "这一轮全用在思考上了（$reasoningChars 字），正文被 max_tokens 挤没了。把「回复长度」调大，或关掉推理再来一次"
+                            reasoningChars > 0 ->
+                                "模型只输出了思考过程（$reasoningChars 字），没有正文。把「回复长度」调大再试"
+                            finish == "length" ->
+                                "刚开口就撞上 max_tokens（${cfg.maxTokens}）上限，一个字正文都没留下。把它调大再试"
+                            else -> "服务端返回了空内容。可能是网关截断、额度用尽，或模型不支持流式"
+                        }
+                    )
                 }
             }
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) call.cancel()
             throw t
         }
-    }.flowOn(Dispatchers.IO)
+    }
 
-    private fun extractDelta(payload: String, isClaude: Boolean): String? {
-        val obj: JsonObject = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull() ?: return null
-        return if (isClaude) {
-            val type = obj["type"]?.jsonPrimitive?.contentOrNull
-            if (type == "content_block_delta") {
-                obj["delta"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
-            } else if (type == "error") {
-                throw IOException(obj["error"]?.toString()?.take(240) ?: "模型返回错误")
-            } else null
-        } else {
-            val choice = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-            val delta = choice?.get("delta")?.jsonObject
-            val content = delta?.get("content")?.jsonPrimitive?.contentOrNull
-            val reasoning = delta?.get("reasoning_content")?.jsonPrimitive?.contentOrNull
-            content ?: reasoning?.let { "" }
+    private class Chunk(val text: String?, val reasoningChars: Int, val finish: String)
+
+    /**
+     * 从一帧 SSE 里取正文。
+     *
+     * 只认 `delta.content` 是不够的，真机上见过的几种「有返回但看不见字」：
+     *  - 中转网关流末尾补一帧非流式 `message.content`（内容全在里面）；
+     *  - 老式 completion 格式 `choices[0].text`；
+     *  - 多模态格式，`content` 是 `[{type:text,text:...}]` 数组；
+     *  - 推理模型把正文全写进 `reasoning_content`，`content` 始终为 null。
+     * 前三种以前直接丢掉（用户看到空回复），第四种更隐蔽：思考了三千 token，
+     * 界面一个字没有，钱已经花了。
+     */
+    private fun readChunk(payload: String, isClaude: Boolean): Chunk {
+        val obj: JsonObject = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull()
+            ?: return Chunk(null, 0, "")
+
+        // 网关把错误塞在 200 的流里：必须抛出去，不然就是一条空回复。
+        // 注意 "error": null 是正常帧，不能当成错误。
+        obj["error"]?.takeIf { it !is JsonNull }?.let { el ->
+            val msg = runCatching {
+                (el as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull
+            }.getOrNull() ?: el.toString()
+            throw IOException(msg.take(240))
         }
+
+        if (isClaude) {
+            val type = obj["type"]?.jsonPrimitive?.contentOrNull
+            if (type == "error") {
+                throw IOException(obj["error"]?.toString()?.take(240) ?: "模型返回错误")
+            }
+            val delta = obj["delta"] as? JsonObject
+            return when (type) {
+                "content_block_delta" -> {
+                    val thinking = delta?.get("thinking")?.jsonPrimitive?.contentOrNull
+                    if (!thinking.isNullOrEmpty()) Chunk(null, thinking.length, "")
+                    else Chunk(delta?.get("text")?.jsonPrimitive?.contentOrNull, 0, "")
+                }
+                "message_delta" -> {
+                    val f = (obj["delta"] as? JsonObject)?.get("stop_reason")?.jsonPrimitive?.contentOrNull
+                    Chunk(null, 0, if (f == "max_tokens") "length" else (f ?: ""))
+                }
+                else -> Chunk(null, 0, "")
+            }
+        }
+
+        val choice = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+            ?: return Chunk(null, 0, "")
+        val finish = choice["finish_reason"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val delta = choice["delta"] as? JsonObject
+        val message = choice["message"] as? JsonObject
+        val body = textOf(delta) ?: textOf(message)
+        val thinking = delta?.get("reasoning_content")?.jsonPrimitive?.contentOrNull
+            ?: delta?.get("reasoning")?.jsonPrimitive?.contentOrNull
+            ?: message?.get("reasoning_content")?.jsonPrimitive?.contentOrNull
+        return Chunk(
+            body ?: choice["text"]?.jsonPrimitive?.contentOrNull,
+            thinking?.length ?: 0,
+            finish
+        )
+    }
+
+    /** `content` 可能是字符串，也可能是 `[{type:text,text:"…"}]` 数组。 */
+    private fun textOf(o: JsonObject?): String? {
+        val c = o?.get("content") ?: return null
+        return runCatching {
+            c.jsonPrimitive.contentOrNull
+        }.getOrNull() ?: runCatching {
+            c.jsonArray.mapNotNull { item ->
+                (item as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull
+            }.joinToString("").ifEmpty { null }
+        }.getOrNull()
     }
 
     private fun friendly(code: Int): String = when (code) {

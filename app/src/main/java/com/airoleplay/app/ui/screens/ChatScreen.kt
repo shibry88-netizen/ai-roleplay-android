@@ -788,11 +788,18 @@ private fun MessageRow(
     }
 }
 
-/** 气泡下面的小标签：这条被改过、这条被藏起来了。没标记时什么都不画。 */
+/** 气泡下面的小标签：这条被改过、这条被藏起来了、这条只写了一半。没标记时什么都不画。 */
 @Composable
 private fun MessageFlags(m: ChatMessage) {
-    if (!m.hidden && !m.edited) return
+    if (!m.hidden && !m.edited && !m.partial) return
     Row(Modifier.padding(top = 4.dp, start = 4.dp)) {
+        if (m.partial) {
+            Text(
+                "生成中断 · 只有半截",
+                style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Rose)
+            )
+        }
+        if (m.partial && (m.hidden || m.edited)) Spacer(Modifier.width(8.dp))
         if (m.hidden) {
             Text(
                 "已隐藏 · 模型看不到",

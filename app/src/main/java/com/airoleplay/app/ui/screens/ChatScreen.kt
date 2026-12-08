@@ -10,7 +10,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
@@ -89,6 +91,8 @@ import com.airoleplay.app.ui.components.Avatar
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.DeltaText
 import com.airoleplay.app.ui.components.GlassCard
+import com.airoleplay.app.ui.components.JingDialog
+import com.airoleplay.app.ui.components.JingField
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
@@ -105,7 +109,8 @@ fun ChatScreen(
     vm: AppViewModel,
     chatId: String,
     onBack: () -> Unit,
-    onMemory: () -> Unit
+    onMemory: () -> Unit,
+    onSwitchChat: (String) -> Unit = {}
 ) {
     val data by vm.data.collectAsStateWithLifecycle()
     val chat = data.chats.find { it.id == chatId }
@@ -118,6 +123,11 @@ fun ChatScreen(
     var showSkills by remember(chatId) { mutableStateOf(false) }
     var pendingSkill by remember(chatId) { mutableStateOf<SkillZip.Parsed?>(null) }
     var skillMsg by remember { mutableStateOf<String?>(null) }
+    // 长按一条消息弹出来的操作菜单，以及它带出来的两个二级弹窗
+    var menuFor by remember(chatId) { mutableStateOf<ChatMessage?>(null) }
+    var editing by remember(chatId) { mutableStateOf<ChatMessage?>(null) }
+    var draft by remember(chatId) { mutableStateOf("") }
+    var rewinding by remember(chatId) { mutableStateOf<ChatMessage?>(null) }
     val listState = rememberLazyListState()
     val ctx = LocalContext.current
 
@@ -189,7 +199,7 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.Bottom
             ) {
                 items(messages, key = { it.id }) { m ->
-                    MessageRow(vm, m, character, group) { viewing = it }
+                    MessageRow(vm, m, character, group, { viewing = it }, { menuFor = it })
                 }
                 if (vm.generating) {
                     item {
@@ -292,6 +302,141 @@ fun ChatScreen(
         )
     }
 
+    // 长按一条消息：编辑 / 隐藏 / 分叉 / 回溯。
+    // 删掉从来不是唯一选项 —— 删了上下文就断了，模型会突然跳戏。
+    menuFor?.let { target ->
+        JingDialog(onDismiss = { menuFor = null }) { close ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Ink.SurfaceHi)
+                    .border(1.dp, Ink.Line, RoundedCornerShape(22.dp))
+                    .padding(vertical = 10.dp)
+            ) {
+                Text(
+                    if (target.role == "user") "你发的这一条" else "${target.speakerName ?: character?.name ?: "她"}说的这一条",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
+                Spacer(Modifier.height(4.dp))
+                MessageAction("编辑内容", "改完下一轮就按新文本走，AI 写错的也能改") {
+                    draft = Prompt.stripResidue(TextRepair.fixLines(target.text))
+                    editing = target
+                    close()
+                }
+                MessageAction(
+                    if (target.hidden) "取消隐藏" else "隐藏这一条",
+                    if (target.hidden) "重新让模型看见它" else "你还能看到，模型看不到；写崩的一轮不用删"
+                ) {
+                    vm.toggleHidden(chatId, target.id)
+                    close()
+                }
+                MessageAction("从这里分叉", "复制到一段新对话，另开一份存档，原对话原样保留") {
+                    val id = vm.forkChat(chatId, target.id)
+                    close()
+                    if (id.isNotEmpty()) onSwitchChat(id)
+                }
+                if (target.id != messages.lastOrNull()?.id) {
+                    MessageAction("回到这里", "丢弃这一条之后的全部消息（状态与记忆不回滚）") {
+                        rewinding = target
+                        close()
+                    }
+                }
+            }
+        }
+    }
+
+    editing?.let { target ->
+        JingDialog(onDismiss = { editing = null }) { close ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Ink.SurfaceHi)
+                    .border(1.dp, Ink.Line, RoundedCornerShape(22.dp))
+                    .padding(18.dp)
+            ) {
+                Text("编辑这一条", style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text))
+                Spacer(Modifier.height(12.dp))
+                JingField(
+                    "正文",
+                    draft,
+                    { draft = it },
+                    minHeight = 170,
+                    hint = "${draft.length} 字 · 改完下一轮生效"
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Text(
+                        "取消",
+                        style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { close() }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "保存",
+                        style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Gold),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                vm.editMessage(chatId, target.id, draft)
+                                close()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    rewinding?.let { target ->
+        JingDialog(onDismiss = { rewinding = null }) { close ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Ink.SurfaceHi)
+                    .border(1.dp, Ink.Line, RoundedCornerShape(22.dp))
+                    .padding(18.dp)
+            ) {
+                Text("回到这一条？", style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text))
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "这一条之后的消息会全部丢弃，撤不回来。角色状态和记忆不会回滚 —— " +
+                        "它们没有历史记录，只能改不能退。想留住原来的走向，请用「从这里分叉」。",
+                    style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim, lineHeight = 20.sp)
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Text(
+                        "取消",
+                        style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { close() }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "丢弃之后的消息",
+                        style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Rose),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                vm.rewindTo(chatId, target.id)
+                                close()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+
     val full = viewing
     if (full != null) {
         Dialog(
@@ -381,32 +526,44 @@ private fun ChatHeader(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageRow(
     vm: AppViewModel,
     m: ChatMessage,
     character: Character?,
     group: GroupChat?,
-    onOpenImage: (String) -> Unit
+    onOpenImage: (String) -> Unit,
+    onLongPress: (ChatMessage) -> Unit
 ) {
     val isUser = m.role == "user"
+    // 隐藏的消息整条变淡：它还在，但已经不在「模型看到的世界」里了
+    val fade = if (m.hidden) 0.42f else 1f
     Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         if (!isUser && m.image != null) {
             val speaker = m.speakerId?.let { vm.store.character(it) } ?: character
             ImageBubble(speaker, m.speakerName, m.image, onOpenImage)
         } else if (isUser) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Box(
-                    Modifier
-                        .widthIn(max = 300.dp)
-                        .clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp))
-                        .background(Ink.SurfaceHi)
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Text(
-                        m.text,
-                        style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.Text, lineHeight = 22.sp)
-                    )
+                Column(horizontalAlignment = Alignment.End) {
+                    Box(
+                        Modifier
+                            .widthIn(max = 300.dp)
+                            .clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp))
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = { onLongPress(m) }
+                            )
+                            .background(Ink.SurfaceHi)
+                            .alpha(fade)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            m.text,
+                            style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.Text, lineHeight = 22.sp)
+                        )
+                    }
+                    MessageFlags(m)
                 }
             }
         } else {
@@ -432,13 +589,17 @@ private fun MessageRow(
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
-                            .then(if (failed) Modifier.clickable { vm.retryLast() } else Modifier)
+                            .combinedClickable(
+                                onClick = { if (failed) vm.retryLast() },
+                                onLongClick = { onLongPress(m) }
+                            )
                             .background(if (failed) Color(0x1ACE7C6C) else Ink.Bubble)
                             .border(
                                 1.dp,
                                 if (failed) Color(0x55CE7C6C) else Ink.LineSoft,
                                 RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp)
                             )
+                            .alpha(fade)
                             .padding(horizontal = 14.dp, vertical = 11.dp)
                     ) {
                         Column {
@@ -465,6 +626,7 @@ private fun MessageRow(
                             }
                         }
                     }
+                    MessageFlags(m)
                     if (m.card != null) {
                         Spacer(Modifier.height(9.dp))
                         StateCardView(m.card)
@@ -472,6 +634,41 @@ private fun MessageRow(
                 }
             }
         }
+    }
+}
+
+/** 气泡下面的小标签：这条被改过、这条被藏起来了。没标记时什么都不画。 */
+@Composable
+private fun MessageFlags(m: ChatMessage) {
+    if (!m.hidden && !m.edited) return
+    Row(Modifier.padding(top = 4.dp, start = 4.dp)) {
+        if (m.hidden) {
+            Text(
+                "已隐藏 · 模型看不到",
+                style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
+            )
+        }
+        if (m.hidden && m.edited) Spacer(Modifier.width(8.dp))
+        if (m.edited) {
+            Text(
+                "已改",
+                style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.GoldDeep)
+            )
+        }
+    }
+}
+
+/** 长按菜单里的一行：主文案 + 一句说明。 */
+@Composable
+private fun MessageAction(title: String, desc: String, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 20.dp, vertical = 11.dp)
+    ) {
+        Text(title, style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.Text))
+        Text(desc, style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 16.sp))
     }
 }
 

@@ -34,7 +34,7 @@ class SettingsMemoryShot {
 
     private fun freshModel(): AppViewModel {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val model = AppViewModel(app)
+        val model = AppViewModel(app, quiet = true)
         model.store.deletePreDoc()
         model.store.saveSummaryConfig(SummaryConfig())
         return model

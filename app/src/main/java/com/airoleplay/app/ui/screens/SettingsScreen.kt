@@ -63,6 +63,7 @@ import kotlinx.coroutines.launch
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.BuildConfig
 import com.airoleplay.app.data.ApiConfig
+import com.airoleplay.app.data.Backup
 import com.airoleplay.app.data.CtxSource
 import com.airoleplay.app.data.ImageConfig
 import com.airoleplay.app.data.ModelCatalog
@@ -75,11 +76,13 @@ import com.airoleplay.app.domain.PreDoc
 import com.airoleplay.app.domain.Summary
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.ExpandableSection
+import com.airoleplay.app.ui.components.GhostButton
 import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.JingDialog
 import com.airoleplay.app.ui.components.JingField
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.Pill
+import com.airoleplay.app.ui.components.PrimaryButton
 import com.airoleplay.app.ui.components.pressScale
 import com.airoleplay.app.ui.components.SectionTitle
 import com.airoleplay.app.ui.theme.Body
@@ -139,7 +142,50 @@ fun SettingsScreen(
     var preDocChars by remember { mutableStateOf(vm.store.preDocText().length) }
     var preDocMsg by remember { mutableStateOf<String?>(null) }
 
+    // 备份与迁移
+    var backupWithSecrets by remember { mutableStateOf(false) }
+    var backupMsg by remember { mutableStateOf<String?>(null) }
+    var backupOk by remember { mutableStateOf(false) }
+    // 选完文件先别急着导：覆盖式导入没有回头路，要让用户看一眼里面有什么
+    var pendingImport by remember { mutableStateOf<Pair<String, String>?>(null) }
+
     val context = LocalContext.current
+
+    val backupSaver = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = vm.exportBackup(backupWithSecrets)
+        val wrote = runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        }.getOrNull()
+        if (wrote == null) {
+            backupOk = false
+            backupMsg = "写不进去，换个位置再试"
+        } else {
+            backupOk = true
+            backupMsg = "已导出 ${(text.length / 1024).coerceAtLeast(1)} KB" +
+                if (backupWithSecrets) " · 含密钥，别随手转发" else " · 不含密钥，可以放心存"
+        }
+    }
+
+    val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        }.getOrNull()
+        if (text.isNullOrBlank()) {
+            backupOk = false
+            backupMsg = "这个文件读不出来"
+            return@rememberLauncherForActivityResult
+        }
+        val name = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull() ?: "备份.json"
+        pendingImport = name to text
+    }
 
     // 只读前 1MB：够放下三万字的文档，又不会被选错的大文件拖死
     val preDocPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -423,17 +469,25 @@ fun SettingsScreen(
                         "对话模型 · 生图模型 · 生成参数，都能在这里拉列表和改",
                         onClick = { go(2) }
                     )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsEntry(
+                        "备份与迁移",
+                        "把角色、存档、对话、记忆打成一个文件 · 换手机时导回来",
+                        onClick = { go(4) }
+                    )
                     Spacer(Modifier.height(20.dp))
                 } else {
                     BackHeader(
                         title = when (page) {
                             1 -> "我的形象"
                             2 -> "API 设置"
+                            4 -> "备份与迁移"
                             else -> "云端"
                         },
                         desc = when (page) {
                             1 -> "每轮对话都会带上，她按这个认识你"
                             2 -> "对话模型、生图模型与生成参数"
+                            4 -> "导出成一个文件，随时导回来"
                             else -> "额度、同步与账号"
                         },
                         onBack = { go(0) }
@@ -445,6 +499,60 @@ fun SettingsScreen(
             if (page == 3) {
                 item {
                     CloudPanel(vm = vm, onLogin = onOpenAuth)
+                }
+            }
+
+            if (page == 4) {
+                item {
+                    SectionTitle("导出", "一个文件装下这台手机上的全部数据")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(
+                                "包含：角色、世界书、存档、对话、记忆（含钉住的）、设置、前置文档、技能和头像。\n" +
+                                    "不包含：生成的画面 —— 几十张图塞进一个文件就不再是「随手能存」的东西了，" +
+                                    "画面消息会留下一行文字说明。",
+                                style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim, lineHeight = 19.sp)
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            ToggleRow(
+                                "连 API 密钥一起导出",
+                                "默认不带。备份文件常被丢进网盘或聊天窗口，带上密钥等于替自己泄漏",
+                                backupWithSecrets
+                            ) { backupWithSecrets = it }
+                            Spacer(Modifier.height(14.dp))
+                            PrimaryButton("导出备份") {
+                                val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.CHINA)
+                                    .format(java.util.Date())
+                                backupSaver.launch("jing-backup-$stamp.json")
+                            }
+                            Spacer(Modifier.height(22.dp))
+                            Text("恢复", style = TextStyle(fontFamily = Display, fontSize = 15.sp, color = Ink.Text))
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "备份里的内容会覆盖这台手机上的全部数据，撤不回来。" +
+                                    "备份不含密钥时，本机现有的密钥会保留，不用重填。",
+                                style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint, lineHeight = 18.sp)
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            GhostButton("从备份恢复") {
+                                backupPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            }
+                            if (backupMsg != null) {
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    backupMsg.orEmpty(),
+                                    style = TextStyle(
+                                        fontFamily = Body,
+                                        fontSize = 11.5.sp,
+                                        color = if (backupOk) Ink.Gold else Ink.Rose,
+                                        lineHeight = 18.sp
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(26.dp))
                 }
             }
 
@@ -1520,6 +1628,67 @@ fun SettingsScreen(
                 onReload = { pullTranslateModels() },
                 onDismiss = { translateOpen = false }
             )
+        }
+
+        pendingImport?.let { (name, text) ->
+            JingDialog(onDismiss = { pendingImport = null }) { close ->
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Ink.SurfaceHi)
+                        .border(1.dp, Ink.Line, RoundedCornerShape(22.dp))
+                        .padding(18.dp)
+                ) {
+                    Text("从备份恢复？", style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text))
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "「$name」会覆盖这台手机上的全部数据：角色、存档、对话、记忆和设置。覆盖后撤不回来。\n" +
+                            "想先留一份本机现状，可以先导出一次。",
+                        style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim, lineHeight = 20.sp)
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text(
+                            "取消",
+                            style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { close() }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "覆盖并恢复",
+                            style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Rose),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    // 备份里没带密钥就沿用本机的：不然导完还得回去重填一遍
+                                    val hasSecrets = Backup.parse(text)?.withSecrets == true
+                                    vm.importBackup(text, keepSecrets = !hasSecrets)
+                                        .onSuccess { report ->
+                                            // 页面上的这些控件拿的是导入前的快照，要跟着换掉
+                                            cfg = vm.store.config.value
+                                            imageCfg = vm.store.imageConfig.value
+                                            summaryCfg = vm.summaryConfig()
+                                            profile = vm.profile()
+                                            preDocName = vm.store.preDocName.value
+                                            preDocChars = vm.store.preDocText().length
+                                            backupOk = true
+                                            backupMsg = "已恢复：" + report.describe()
+                                        }
+                                        .onFailure {
+                                            backupOk = false
+                                            backupMsg = it.message ?: "导入失败"
+                                        }
+                                    close()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

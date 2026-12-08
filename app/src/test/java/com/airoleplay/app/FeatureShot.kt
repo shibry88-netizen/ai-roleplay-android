@@ -45,7 +45,7 @@ class FeatureShot {
     val rule = createComposeRule()
 
     private fun vm(): AppViewModel =
-        AppViewModel(ApplicationProvider.getApplicationContext<Application>())
+        AppViewModel(ApplicationProvider.getApplicationContext<Application>(), quiet = true)
 
     @Test
     fun characterAppearance() {

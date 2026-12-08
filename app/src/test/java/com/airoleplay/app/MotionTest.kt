@@ -36,7 +36,12 @@ class MotionTest {
 
     private fun vm(): AppViewModel {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        return AppViewModel(app)
+        val model = AppViewModel(app, quiet = true)
+        // 前面的用例可能往 SharedPreferences 里留了密钥与地址。带着它进设置页，
+        // 页面会自动拉四份模型列表，请求挂住主线程，Espresso 就等不到 idle。
+        model.saveConfig(model.store.config.value.copy(key = "", base = "https://example.invalid/v1"))
+        model.saveImageConfig(model.store.imageConfig.value.copy(key = "", reuseChatApi = true))
+        return model
     }
 
     @Test
@@ -64,7 +69,7 @@ class MotionTest {
         rule.waitForIdle()
 
         // 它在首屏下面，得先滚进来再点：屏幕外的节点点不到
-        rule.onNodeWithText("状态是怎么算的").performScrollTo()
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("状态是怎么算的"))
         rule.waitForIdle()
         rule.onNodeWithText("状态是怎么算的").assertExists()
         rule.onAllNodesWithText("四项是本轮增量", substring = true).assertCountEquals(0)

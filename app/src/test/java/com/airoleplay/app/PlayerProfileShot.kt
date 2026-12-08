@@ -27,7 +27,7 @@ class PlayerProfileShot {
     @Test
     fun filledProfile() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val model = AppViewModel(app)
+        val model = AppViewModel(app, quiet = true)
         model.saveProfile(
             PlayerProfile(
                 name = "阿澈",

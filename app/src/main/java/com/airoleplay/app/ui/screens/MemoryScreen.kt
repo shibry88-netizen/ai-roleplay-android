@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.airoleplay.app.AppViewModel
+import com.airoleplay.app.data.MemoryNode
+import com.airoleplay.app.domain.MemoryPick
 import com.airoleplay.app.domain.Summary
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.EmptyState
@@ -51,8 +53,10 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
     val nodes = remember(data.memories, ownerId, save?.id) {
         data.memories
             .filter { if (save != null) it.saveId == save.id else it.ownerId == ownerId }
-            .sortedByDescending { it.ts }
+            // 钉住的排最前：它们是「她不能忘的事」，不该埋在几十条碎片里
+            .sortedWith(compareByDescending<MemoryNode> { it.pinned }.thenByDescending { it.ts })
     }
+    val pinnedCount = remember(nodes) { nodes.count { it.pinned } }
     val core = save?.summary.orEmpty()
     val cfg = vm.summaryConfig()
     // 实际注入量可能远小于全文：8K 模型只吃一千多字，不标出来用户会以为她全记得
@@ -70,7 +74,8 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             ScreenHeader(
                 ownerName,
-                "核心记忆 ${if (core.isBlank()) 0 else 1} 条 · 对话记忆 ${nodes.size} 条",
+                "核心记忆 ${if (core.isBlank()) 0 else 1} 条 · 对话记忆 ${nodes.size} 条" +
+                    if (pinnedCount > 0) " · 钉住 $pinnedCount 条" else "",
                 onBack,
                 trailing = {
                     if (nodes.isNotEmpty() || core.isNotBlank()) {
@@ -92,7 +97,9 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
                 item {
                     Text(
                         "对话记忆是每 $rounds 轮生成的碎片，会被淘汰、按相关度召回；" +
-                            "攒够 ${cfg.everyMemories} 条就折叠成一条核心记忆，永不淘汰，每轮整段注入。",
+                            "攒够 ${cfg.everyMemories} 条就折叠成一条核心记忆，永不淘汰，每轮整段注入。\n" +
+                            "钉住的记忆每轮必带，不占召回名额，也不会被折叠 —— " +
+                            "摘要一定会丢细节，「她答应过什么」只能钉，不能交给摘要。最多 ${MemoryPick.MAX_PINNED} 条。",
                         style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint, lineHeight = 19.sp)
                     )
                     Spacer(Modifier.height(18.dp))
@@ -210,14 +217,19 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
                             .padding(bottom = 10.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(Ink.Surface)
-                            .border(1.dp, Ink.LineSoft, RoundedCornerShape(16.dp))
+                            .border(
+                                1.dp,
+                                // 钉住的那条描金边：它和普通记忆不是一个量级的东西
+                                if (node.pinned) Ink.Gold.copy(alpha = 0.55f) else Ink.LineSoft,
+                                RoundedCornerShape(16.dp)
+                            )
                             .padding(14.dp)
                     ) {
                         Box(
                             Modifier
                                 .width(2.dp)
                                 .height(46.dp)
-                                .background(Ink.GoldDeep.copy(alpha = 0.5f))
+                                .background(if (node.pinned) Ink.Gold else Ink.GoldDeep.copy(alpha = 0.5f))
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
@@ -226,10 +238,25 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
                                 style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim, lineHeight = 20.sp)
                             )
                             Spacer(Modifier.height(6.dp))
-                            Text(
-                                vm.timeLabel(node.ts),
-                                style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    vm.timeLabel(node.ts),
+                                    style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    if (node.pinned) "已钉住 · 每轮必带" else "钉住",
+                                    style = TextStyle(
+                                        fontFamily = Body,
+                                        fontSize = 10.5.sp,
+                                        color = if (node.pinned) Ink.Gold else Ink.TextFaint
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { vm.togglePin(node.id) }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                         Text(
                             "×",
@@ -278,7 +305,13 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
             onDismissRequest = { confirmClear = false },
             containerColor = Ink.SurfaceHi,
             title = { Text("清空这一局的记忆？", fontFamily = Display, color = Ink.Text) },
-            text = { Text("核心记忆和全部对话记忆都会删掉，她会忘记你们之间发生过的事。角色状态不受影响。", fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim) },
+            text = {
+                Text(
+                    "核心记忆和全部对话记忆都会删掉，她会忘记你们之间发生过的事。角色状态不受影响。" +
+                        if (pinnedCount > 0) "\n\n钉住的 $pinnedCount 条会留下 —— 那是她不能忘的事。" else "",
+                    fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     vm.clearMemoryFor(ownerId)

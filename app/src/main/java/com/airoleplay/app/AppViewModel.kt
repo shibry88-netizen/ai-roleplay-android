@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.airoleplay.app.data.ApiConfig
 import com.airoleplay.app.data.AppData
+import com.airoleplay.app.data.BackupReport
 import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ChatMessage
@@ -68,7 +69,9 @@ import java.util.Locale
 class AppViewModel @JvmOverloads constructor(
     app: Application,
     // 测试里换成指向 MockWebServer 的实例；线上走默认地址
-    val cloud: CloudClient = CloudClient(app)
+    val cloud: CloudClient = CloudClient(app),
+    // 测试专用：跳过启动时的网络请求与自动同步，只留本地数据层
+    private val quiet: Boolean = false
 ) : AndroidViewModel(app) {
 
     val store = Store(app)
@@ -129,26 +132,31 @@ class AppViewModel @JvmOverloads constructor(
 
     init {
         skills = store.skills()
-        // 连续改动只在停手 8 秒后推一次，避免每敲一个字都发请求
-        viewModelScope.launch {
-            store.data.collectLatest {
-                if (!cloud.loggedIn || !cloud.autoSync) return@collectLatest
-                kotlinx.coroutines.delay(8000)
-                syncNow(silent = true)
+        // quiet 只给测试用：单元测试里每个用例都会 new 一个 ViewModel，
+        // 每个都发一遍更新检查、公告和自动同步收集器，几十个残留协程挂在主线程上，
+        // 后面跑界面测试时 Espresso 会一直等不到 idle。
+        if (!quiet) {
+            // 连续改动只在停手 8 秒后推一次，避免每敲一个字都发请求
+            viewModelScope.launch {
+                store.data.collectLatest {
+                    if (!cloud.loggedIn || !cloud.autoSync) return@collectLatest
+                    kotlinx.coroutines.delay(8000)
+                    syncNow(silent = true)
+                }
             }
-        }
-        viewModelScope.launch {
-            if (cloud.loggedIn) {
-                cloud.refreshMe().onSuccess { lastSyncAt = cloud.lastSync }
+            viewModelScope.launch {
+                if (cloud.loggedIn) {
+                    cloud.refreshMe().onSuccess { lastSyncAt = cloud.lastSync }
+                }
             }
+            // 打开软件就查一次更新与公告。失败静默 —— 查不到不该弹错误打断用户。
+            viewModelScope.launch {
+                updater.check().onSuccess { update = it }
+                updater.announcements().onSuccess { announcements = it }
+            }
+            // 技能是「云端库 + 本地副本」：先用手上的，再悄悄对一次云端。
+            if (cloud.loggedIn) refreshSkills()
         }
-        // 打开软件就查一次更新与公告。失败静默 —— 查不到不该弹错误打断用户。
-        viewModelScope.launch {
-            updater.check().onSuccess { update = it }
-            updater.announcements().onSuccess { announcements = it }
-        }
-        // 技能是「云端库 + 本地副本」：先用手上的，再悄悄对一次云端。
-        if (cloud.loggedIn) refreshSkills()
     }
 
     /** 用户点了「稍后」：这个版本不再弹。 */
@@ -423,6 +431,142 @@ class AppViewModel @JvmOverloads constructor(
     fun deleteSave(id: String) {
         if (activeChatId != null && store.chat(activeChatId)?.saveId == id) activeChatId = null
         store.deleteSave(id)
+    }
+
+    // ---------------- 消息控制 ----------------
+    // 这几件事的共同点是「把控制权还给用户」：模型写错了能改、写崩了能藏、
+    // 走岔了能分叉。删掉从来不是唯一选项 —— 删了上下文就断了。
+
+    /**
+     * 改一条消息的正文，AI 的回复也能改。
+     *
+     * 模型写错一句「眼睛是灰的」，之后每一轮都会顺着这个错往下写。
+     * 允许直接改，比「重说一次」省事，也比重说更可控 —— 重说出来的还是它编的。
+     */
+    fun editMessage(chatId: String, messageId: String, newText: String) {
+        val chat = store.chat(chatId) ?: return
+        val text = newText.trim()
+        if (text.isEmpty()) return
+        val msgs = chat.messages.map { if (it.id == messageId) it.copy(text = text, edited = true) else it }
+        if (msgs == chat.messages) return
+        store.upsertChat(chat.copy(messages = msgs, updatedAt = System.currentTimeMillis()))
+        saveNow()
+    }
+
+    /** 隐藏 / 取消隐藏一条消息：人看得见，模型看不见。 */
+    fun toggleHidden(chatId: String, messageId: String) {
+        val chat = store.chat(chatId) ?: return
+        val msgs = chat.messages.map { if (it.id == messageId) it.copy(hidden = !it.hidden) else it }
+        if (msgs == chat.messages) return
+        store.upsertChat(chat.copy(messages = msgs))
+        saveNow()
+    }
+
+    /**
+     * 从某条消息分叉：复制切点之前的消息到新会话，另开一份存档，原会话原样保留。
+     *
+     * 为什么要另开存档而不是共用：两个分支共用一份进度，state 和核心记忆会互相改写，
+     * 「试另一条线」就会把原来那局的状态带歪。复制一份快照才是真正的平行世界。
+     *
+     * 记忆只带走钉住的那几条 —— 它们是用户明确说「不能忘」的事实；
+     * 普通记忆属于原来那条世界线，带过去只会串戏。
+     */
+    fun forkChat(chatId: String, messageId: String): String {
+        val chat = store.chat(chatId) ?: return ""
+        val idx = chat.messages.indexOfFirst { it.id == messageId }
+        if (idx < 0) return ""
+        val now = System.currentTimeMillis()
+        val oldSave = store.save(chat.saveId)
+        val newSave = oldSave?.copy(
+            id = newId("sv_"),
+            title = oldSave.title + " · 分支",
+            // 核心记忆留着当起点，但计数归零：这一局的新记忆从零开始压
+            summarizedCount = 0,
+            coreAt = now,
+            createdAt = now,
+            updatedAt = now
+        )
+        if (newSave != null) store.upsertSave(newSave)
+
+        val branch = ChatSession(
+            id = newId("ch_"),
+            ownerId = chat.ownerId,
+            ownerName = chat.ownerName,
+            title = chat.title + " · 分支",
+            // 消息 id 重新生成：分支与主线在云端是两个对象，id 撞上会被合并逻辑搅乱
+            messages = chat.messages.take(idx + 1).map { it.copy(id = newId("m_")) },
+            createdAt = now,
+            updatedAt = now,
+            saveId = newSave?.id ?: chat.saveId,
+            enabledSkills = chat.enabledSkills,
+            parentId = chat.id,
+            forkAt = idx + 1
+        )
+        store.upsertChat(branch)
+
+        if (newSave != null) {
+            store.data.value.memories
+                .filter { it.saveId == oldSave?.id && it.pinned }
+                .forEach { node ->
+                    store.addMemory(
+                        node.copy(
+                            id = newId("mem_"),
+                            chatId = branch.id,
+                            saveId = newSave.id,
+                            ts = now
+                        )
+                    )
+                }
+        }
+        activeChatId = branch.id
+        saveNow()
+        return branch.id
+    }
+
+    /**
+     * 回到某条消息：丢弃它之后的全部消息。
+     *
+     * 只回滚对话，不回滚状态与记忆 —— 状态没有历史可回退，记忆里也已经写下了
+     * 后面发生的事。界面上会说清楚，避免用户以为「一切如初」。
+     */
+    fun rewindTo(chatId: String, messageId: String) {
+        val chat = store.chat(chatId) ?: return
+        val idx = chat.messages.indexOfFirst { it.id == messageId }
+        if (idx < 0 || idx >= chat.messages.lastIndex) return
+        store.upsertChat(
+            chat.copy(messages = chat.messages.take(idx + 1), updatedAt = System.currentTimeMillis())
+        )
+        saveNow()
+    }
+
+    // ---------------- 置顶记忆 ----------------
+
+    /** 钉住 / 取消钉住一条记忆。超过上限时提示而不是静默失败。 */
+    fun togglePin(memoryId: String) {
+        val node = store.data.value.memories.find { it.id == memoryId } ?: return
+        if (!node.pinned && store.pinnedCount(node.saveId) >= MemoryPick.MAX_PINNED) {
+            say("最多钉住 ${MemoryPick.MAX_PINNED} 条，再多会挤掉对话")
+            return
+        }
+        store.setMemoryPinned(memoryId, !node.pinned)
+    }
+
+    fun pinnedCount(saveId: String?): Int = store.pinnedCount(saveId)
+
+    // ---------------- 备份与迁移 ----------------
+
+    /** 导出成 JSON 串。[withSecrets] 为真时连 API 密钥一起带走。 */
+    fun exportBackup(withSecrets: Boolean): String =
+        store.exportBackup(withSecrets, BuildConfig.VERSION_NAME)
+
+    /** 覆盖式导入。成功后当前会话作废，回首页重新选。 */
+    fun importBackup(text: String, keepSecrets: Boolean): Result<BackupReport> {
+        val r = store.importBackup(text, keepSecrets)
+        if (r.isSuccess) {
+            activeChatId = null
+            daySettledAt.clear()
+        }
+        return r
     }
 
     // ---------------- 生成 ----------------
@@ -1205,7 +1349,11 @@ class AppViewModel @JvmOverloads constructor(
         if (!cfg.enabled) return
         if (summaryJobs[saveId]?.isActive == true) return
         val save = store.save(saveId) ?: return
-        val all = store.data.value.memories.filter { it.saveId == saveId }.sortedBy { it.ts }
+        // 钉住的记忆不进摘要：摘要一定会丢细节，而钉住的恰恰是「不能丢」的那几条。
+        // 这里摘掉它们，summarizedCount 的下标才和摘要实际吃到的序列对齐。
+        val all = store.data.value.memories
+            .filter { it.saveId == saveId && !it.pinned }
+            .sortedBy { it.ts }
         if (!Summary.needsSummary(all.size, save.summarizedCount, cfg.everyMemories)) return
         val from = save.summarizedCount.coerceIn(0, all.size)
         // 一次最多折 40 条：积压太多时先折最早的一批，剩下的下一轮补。
@@ -1324,23 +1472,28 @@ class AppViewModel @JvmOverloads constructor(
         return ids.mapNotNull { store.world(it) }
     }
 
-    private fun buildHistory(messages: List<ChatMessage>): List<Pair<String, String>> {
-        return messages.takeLast(24).mapNotNull { m ->
-            // 画面不是对话，喂回去会让模型开始描述图片
-            if (m.image != null) return@mapNotNull null
-            // 旧版本存下来的乱码要在这里洗一遍，否则模型会照着乱码往下写
-            var body = TextRepair.fixLines(m.text).trim()
-            // 老消息里可能还留着网关的 <<<AT_END>>> / 半截状态 JSON。喂回模型前必须先洗：
-            // 历史里带着这些标记，模型就会当成「自己的写法」继续照抄，越演越脏。
-            if (m.role != "user") body = Prompt.stripResidue(body).trim()
-            // 洗完还是拉丁乱码，说明这一轮丢字节太多、救不回来了。
-            // 这种文本喂回去，模型会把它当成「自己上一条写的话」接着往下抄，越滚越脏。
-            if (TextRepair.looksBroken(body)) body = "（这一轮回复当时编码损坏，内容已无法读取）"
-            if (body.isEmpty() || m.failed) null
-            // 历史里的旁白同样要打标：前面那轮她「不该知道」的事，不能到下一轮又想起来
-            else if (m.role == "user") "user" to Prompt.annotateUser(body)
-            else "assistant" to body
-        }
+    /** 拼历史。internal 是为了让测试能直接验「隐藏的消息不进 prompt」。 */
+    internal fun buildHistory(messages: List<ChatMessage>): List<Pair<String, String>> {
+        // 先滤掉「对模型不存在」的消息，再取最近 24 条。
+        // 顺序不能反：隐藏的消息如果也占窗口名额，用户藏掉几轮之后，
+        // 真正在发生的剧情反而会被挤出上下文。
+        return messages
+            .filterNot { it.image != null || it.hidden }
+            .takeLast(24)
+            .mapNotNull { m ->
+                // 旧版本存下来的乱码要在这里洗一遍，否则模型会照着乱码往下写
+                var body = TextRepair.fixLines(m.text).trim()
+                // 老消息里可能还留着网关的 <<<AT_END>>> / 半截状态 JSON。喂回模型前必须先洗：
+                // 历史里带着这些标记，模型就会当成「自己的写法」继续照抄，越演越脏。
+                if (m.role != "user") body = Prompt.stripResidue(body).trim()
+                // 洗完还是拉丁乱码，说明这一轮丢字节太多、救不回来了。
+                // 这种文本喂回去，模型会把它当成「自己上一条写的话」接着往下抄，越滚越脏。
+                if (TextRepair.looksBroken(body)) body = "（这一轮回复当时编码损坏，内容已无法读取）"
+                if (body.isEmpty() || m.failed) null
+                // 历史里的旁白同样要打标：前面那轮她「不该知道」的事，不能到下一轮又想起来
+                else if (m.role == "user") "user" to Prompt.annotateUser(body)
+                else "assistant" to body
+            }
     }
 
     private fun visiblePart(raw: String): String {
@@ -1645,7 +1798,9 @@ class AppViewModel @JvmOverloads constructor(
         val save = saveForOwner(ownerId) ?: return onDone(false, "还没开始对话")
         val cfg = store.summaryConfig.value
         if (!cfg.enabled) return onDone(false, "核心记忆已关闭，先在设置里打开")
-        val all = store.data.value.memories.filter { it.saveId == save.id }.sortedBy { it.ts }
+        val all = store.data.value.memories
+            .filter { it.saveId == save.id && !it.pinned }
+            .sortedBy { it.ts }
         val from = save.summarizedCount.coerceIn(0, all.size)
         val pending = all.drop(from).take(MAX_PENDING)
         if (pending.isEmpty()) return onDone(false, "没有新的对话记忆")

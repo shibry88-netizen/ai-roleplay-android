@@ -35,7 +35,7 @@ class TransitionShot {
 
         rule.setContent {
             JingTheme {
-                val vm = remember { AppViewModel(app) }
+                val vm = remember { AppViewModel(app, quiet = true) }
                 JingApp(vm = vm)
             }
         }

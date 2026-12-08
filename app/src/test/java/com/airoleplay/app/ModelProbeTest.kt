@@ -35,7 +35,7 @@ class ModelProbeTest {
     fun setUp() {
         server = MockWebServer()
         server.start()
-        vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>())
+        vm = AppViewModel(ApplicationProvider.getApplicationContext<Application>(), quiet = true)
         vm.probeOnlineCatalog = false
         vm.saveConfig(
             ApiConfig(

@@ -41,7 +41,7 @@ class AuthShot {
     @Test
     fun loginTab() {
         Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         rule.setContent {
             JingTheme {
                 Box(Modifier.fillMaxSize()) { AuthScreen(vm = vm, onBack = {}, onDone = {}) }
@@ -53,7 +53,7 @@ class AuthShot {
     @Test
     fun registerTab() {
         Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         rule.setContent {
             JingTheme {
                 Box(Modifier.fillMaxSize()) { AuthScreen(vm = vm, onBack = {}, onDone = {}) }

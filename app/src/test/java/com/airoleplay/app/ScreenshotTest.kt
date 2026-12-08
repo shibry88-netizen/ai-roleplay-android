@@ -30,7 +30,7 @@ class ScreenshotTest {
 
     private fun vm(): AppViewModel {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        return AppViewModel(app)
+        return AppViewModel(app, quiet = true)
     }
 
     @Test

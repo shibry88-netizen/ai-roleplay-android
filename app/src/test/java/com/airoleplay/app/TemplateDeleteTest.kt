@@ -115,7 +115,7 @@ class TemplateDeleteTest {
     @Test
     fun adminLongPressCanDeleteTemplate() {
         Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app, newAdminClient())
+        val vm = AppViewModel(app, newAdminClient(), quiet = true)
 
         rule.setContent {
             JingTheme { Box(Modifier.fillMaxSize()) { TemplatesScreen(vm = vm, onOpenCharacter = {}) } }
@@ -145,7 +145,7 @@ class TemplateDeleteTest {
     @Test
     fun cancelDoesNotDelete() {
         Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app, newAdminClient())
+        val vm = AppViewModel(app, newAdminClient(), quiet = true)
 
         rule.setContent {
             JingTheme { Box(Modifier.fillMaxSize()) { TemplatesScreen(vm = vm, onOpenCharacter = {}) } }
@@ -172,7 +172,7 @@ class TemplateDeleteTest {
     fun normalUserHasNoLongPressMenu() {
         Ink.apply(app, Palettes[0])
         // 不登录：role 取不到，等同于普通用户
-        val vm = AppViewModel(app, CloudClient(app, server.url("/").toString().trimEnd('/')))
+        val vm = AppViewModel(app, CloudClient(app, server.url("/").toString().trimEnd('/')), quiet = true)
 
         rule.setContent {
             JingTheme { Box(Modifier.fillMaxSize()) { TemplatesScreen(vm = vm, onOpenCharacter = {}) } }
@@ -195,7 +195,7 @@ class TemplateDeleteTest {
     @Test
     fun adminListShot() {
         Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app, newAdminClient())
+        val vm = AppViewModel(app, newAdminClient(), quiet = true)
         val items = listOf(
             TemplateItem(1, "朱玉莹", "朱玉莹是我的亲妹妹，俏皮，外冷内热", "人物", 3, "", "153999885@qq.com", 1796535294),
             TemplateItem(2, "柳如烟", "雨夜屋檐下等你的旧友", "人物", 7, "", "153999885@qq.com", 1796535200)
@@ -211,7 +211,7 @@ class TemplateDeleteTest {
     @Test
     fun deleteDialogShot() {
         Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app, newAdminClient())
+        val vm = AppViewModel(app, newAdminClient(), quiet = true)
 
         rule.setContent {
             JingTheme { Box(Modifier.fillMaxSize()) { TemplatesScreen(vm = vm, onOpenCharacter = {}) } }

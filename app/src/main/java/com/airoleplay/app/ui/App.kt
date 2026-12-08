@@ -251,6 +251,8 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                         vm = vm,
                         chatId = route.chatId,
                         onBack = { pop() },
+                        // 分叉后原地换成新会话：退回去还是原来那段对话，栈不会越按越深
+                        onSwitchChat = { id -> stack = stack.dropLast(1) + Route.Chat(id) },
                         onMemory = {
                             val chat = vm.store.chat(route.chatId)
                             if (chat != null) {

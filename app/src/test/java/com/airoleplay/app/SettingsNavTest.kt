@@ -36,9 +36,10 @@ class SettingsNavTest {
 
     private fun vm(): AppViewModel {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val model = AppViewModel(app)
-        model.store.update { d -> d.copy(chats = emptyList(), memories = emptyList()) }
-        // 不填密钥，避免进设置时自动拉模型打到真实网络
+        val model = AppViewModel(app, quiet = true)
+        // 不填密钥，避免进设置时自动拉模型打到真实网络。
+        // 刻意不碰 store.data：全量跑时前面测试留下的 ViewModel 还挂着自动同步的收集器，
+        // 这里一改数据就会把它们全部唤醒，主线程一直有任务，Espresso 等不到 idle。
         model.saveConfig(model.store.config.value.copy(key = "", base = "https://example.invalid/v1"))
         return model
     }

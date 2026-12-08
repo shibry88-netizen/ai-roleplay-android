@@ -35,7 +35,7 @@ class SettingsImageShot {
 
     private fun modelWithoutAppearance(): AppViewModel {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         val c = Character(
             id = "c_shot_no_look",
             name = "九条雪乃",

@@ -51,7 +51,7 @@ class SettingsModelsShot {
     @Test
     fun collapsedModelBar() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val model = AppViewModel(app)
+        val model = AppViewModel(app, quiet = true)
         presetModels(model, manyModels())
 
         // 对话模型现在在「API 设置」子页里
@@ -63,7 +63,7 @@ class SettingsModelsShot {
     @Test
     fun expandedModelList() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val model = AppViewModel(app)
+        val model = AppViewModel(app, quiet = true)
         presetModels(model, manyModels())
 
         // 对话模型现在在「API 设置」子页里

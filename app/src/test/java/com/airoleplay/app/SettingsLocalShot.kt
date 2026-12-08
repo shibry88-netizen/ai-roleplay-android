@@ -37,7 +37,7 @@ class SettingsLocalShot {
 
     private fun vm(): AppViewModel {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         val c = Character(
             id = "c_shot_local",
             name = "九条雪乃",

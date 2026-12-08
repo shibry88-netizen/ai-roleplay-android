@@ -28,7 +28,7 @@ class EffortShot {
     @Test
     fun reasoningModelShowsEffortPicker() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         vm.saveConfig(vm.store.config.value.copy(model = "gpt-5", reasoningEffort = "low"))
 
         // 生成参数在「API 设置」子页
@@ -42,7 +42,7 @@ class EffortShot {
     @Test
     fun plainModelDisablesEffort() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         vm.saveConfig(vm.store.config.value.copy(model = "gpt-4o-mini", reasoningEffort = "auto"))
 
         // 生成参数在「API 设置」子页

@@ -62,7 +62,7 @@ class UploadSheetShot {
     @Test
     fun sheet() {
         Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         seed(vm)
         rule.setContent {
             JingTheme {
@@ -84,7 +84,7 @@ class UploadSheetShot {
     @Test
     fun pickingSecondCharacterUpdatesFields() {
         Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         seed(vm)
         rule.setContent {
             JingTheme {

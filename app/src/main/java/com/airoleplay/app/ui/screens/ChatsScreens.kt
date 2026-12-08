@@ -99,6 +99,17 @@ fun ChatsScreen(vm: AppViewModel, onOpenChat: (String) -> Unit, onOpenOwner: (St
                                     style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint),
                                     maxLines = 1
                                 )
+                                if (chat.parentId != null) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "分支",
+                                        style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.GoldDeep),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .border(1.dp, Ink.GoldDeep.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
                             }
                             Spacer(Modifier.height(3.dp))
                             Text(
@@ -214,6 +225,17 @@ fun HistoryScreen(
                                     "${chat.messages.size} 条",
                                     style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
                                 )
+                                if (chat.parentId != null) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "分支",
+                                        style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.GoldDeep),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .border(1.dp, Ink.GoldDeep.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
                             }
                             Spacer(Modifier.height(3.dp))
                             Text(

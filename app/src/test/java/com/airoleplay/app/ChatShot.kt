@@ -30,7 +30,7 @@ class ChatShot {
     @Test
     fun imageButtonInComposer() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         val chatId = vm.startChat("c_livia", "莉薇娅")
         // 塞两条普通对话，让排版有内容，同时确认图片气泡不会抢占普通气泡
         val store = vm.store

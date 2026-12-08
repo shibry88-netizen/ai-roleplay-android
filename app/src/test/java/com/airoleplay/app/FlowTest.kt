@@ -35,7 +35,7 @@ class FlowTest {
         server = MockWebServer()
         server.start()
         val app = ApplicationProvider.getApplicationContext<Application>()
-        vm = AppViewModel(app)
+        vm = AppViewModel(app, quiet = true)
         vm.store.update { d -> d.copy(chats = emptyList(), memories = emptyList()) }
         vm.saveConfig(
             ApiConfig(
@@ -108,7 +108,7 @@ class FlowTest {
         listOf("【角色描述】", "【角色设定】", "【当前状态值】", "[m] 心情", "[shame] 羞耻度", "【世界模板】", "【输出格式】")
             .forEach { assertTrue("prompt missing $it", bodyText.contains(it)) }
 
-        val reloaded = AppViewModel(ApplicationProvider.getApplicationContext())
+        val reloaded = AppViewModel(ApplicationProvider.getApplicationContext(), quiet = true)
         assertEquals(3, reloaded.store.chat(chatId)?.messages?.size)
         assertEquals(before.m + 6, reloaded.store.save(saveId)!!.state.m)
     }

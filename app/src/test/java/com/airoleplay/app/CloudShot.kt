@@ -37,7 +37,7 @@ class CloudShot {
     @Test
     fun settingsCloud() {
         Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         rule.setContent {
             JingTheme {
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
@@ -52,7 +52,7 @@ class CloudShot {
     @Test
     fun templates() {
         Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         val demo = listOf(
             TemplateItem(1, "引航员莉薇娅", "夜航船上的旧识，话少，手稳", "剧情", 128, "", "白露", 0),
             TemplateItem(2, "旧书店的沈夜", "下雨天会把书搬到窗边晒", "日常", 64, "", "白露", 0),
@@ -88,7 +88,7 @@ class CloudShot {
     fun lightHome() {
         // 浅色主题下首页是否还读得清
         Ink.apply(app, Palettes[4])
-        val vm = AppViewModel(app)
+        val vm = AppViewModel(app, quiet = true)
         rule.setContent {
             JingTheme {
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {

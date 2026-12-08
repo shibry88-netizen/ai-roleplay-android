@@ -28,7 +28,7 @@ class SaveIsolationTest {
     @Before
     fun setUp() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        vm = AppViewModel(app)
+        vm = AppViewModel(app, quiet = true)
         vm.store.update { d -> d.copy(chats = emptyList(), memories = emptyList(), saves = emptyList()) }
     }
 

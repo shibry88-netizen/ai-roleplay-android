@@ -201,7 +201,21 @@ data class ChatMessage(
     val ts: Long = 0L,
     val failed: Boolean = false,
     /** 本地图片路径。非空时这条消息按画面气泡渲染，不参与对话历史。 */
-    val image: String? = null
+    val image: String? = null,
+    /**
+     * 用户手动改过这一条。
+     *
+     * 模型写错一次（「眼睛是灰的」）之后，整条历史都带着这个错往下滚。允许直接改，
+     * 改完下一轮就用新文本 —— 这是把「控制权」还给用户最便宜的一步。
+     */
+    val edited: Boolean = false,
+    /**
+     * 人看得见、模型看不见。
+     *
+     * 写崩的一轮不该删：删了上下文会断，模型会突然跳戏。隐藏只是不进 prompt，
+     * 气泡仍在、仍能翻出来看，随时可以取消隐藏。
+     */
+    val hidden: Boolean = false
 )
 
 @Serializable
@@ -221,7 +235,16 @@ data class ChatSession(
      * 存在会话上而不是全局：同一个角色，聊剧情时用「写作风格」技能、聊日常时关掉，
      * 是两件不同的事。空列表 = 一个都不启用，老存档读出来天然为空。
      */
-    val enabledSkills: List<Long> = emptyList()
+    val enabledSkills: List<Long> = emptyList(),
+    /**
+     * 从哪段对话分叉出来的。null = 主线。
+     *
+     * 分支是「另一条世界线」：复制切点之前的消息，另开一份存档，原会话原样保留。
+     * 记下父会话只是为了在列表里标出来，用户能看出这不是原版。
+     */
+    val parentId: String? = null,
+    /** 分叉点：原会话里第几条消息之后切开（从 1 数）。0 = 不是分支。 */
+    val forkAt: Int = 0
 )
 
 @Serializable
@@ -232,7 +255,14 @@ data class MemoryNode(
     val text: String,
     val ts: Long = 0L,
     /** 属于哪份存档。记忆是「这一局」的记忆，换存档不该看到上一局的。 */
-    val saveId: String? = null
+    val saveId: String? = null,
+    /**
+     * 钉住：每轮必带，不占召回上限，也不被核心记忆摘要压掉。
+     *
+     * 记忆池会被「最近 6 条」淘汰、会被折叠进核心记忆，而摘要一定会丢细节。
+     * 「她答应过陪我去看海」这种事只能钉，不能交给摘要。
+     */
+    val pinned: Boolean = false
 )
 
 @Serializable

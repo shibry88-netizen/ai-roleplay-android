@@ -20,6 +20,15 @@ object MemoryPick {
     /** 最近这么多条无条件带上：它们是「刚刚发生的事」，权重最高。 */
     const val RECENT = 6
 
+    /**
+     * 钉住的记忆最多带这么多条。
+     *
+     * 钉住的每轮必带、不占 [MAX] 的名额，所以它必须自己有个上限：
+     * 用户把一百条全钉住，12 条窗口还没满，上下文就先被记忆吃光了。
+     * 超出的按时间取最近的 —— 越近的钉得越晚，也就是用户当下最在意的那几条。
+     */
+    const val MAX_PINNED = 20
+
     /** 至少要命中这么多个二元组才算相关，避免一个「我们」就召回一堆无关记忆。 */
     private const val MIN_HITS = 2
 
@@ -34,23 +43,31 @@ object MemoryPick {
     /**
      * 挑出本轮要注入的记忆，按时间升序返回。
      *
+     * 钉住的（[MemoryNode.pinned]）永远带上，且不占 [max] 的名额；
+     * 剩下的名额按「最近必带 + 相关度补位」分配。
+     *
      * @param all 这一局的全部记忆（顺序不限）
      * @param query 本轮玩家说的话，用来算相关度
      */
     fun pick(all: List<MemoryNode>, query: String, max: Int = MAX, recent: Int = RECENT): List<MemoryNode> {
         if (all.isEmpty()) return emptyList()
         val sorted = all.sortedBy { it.ts }
+        // 总数还没超上限就全带：钉住的那几条本来就在里面，不必特殊处理
         if (sorted.size <= max) return sorted
 
-        val keepRecent = sorted.takeLast(recent.coerceIn(0, max))
+        val pinned = sorted.filter { it.pinned }.takeLast(MAX_PINNED)
+        val pinnedIds = pinned.map { it.id }.toHashSet()
+        val pool = sorted.filterNot { it.id in pinnedIds }
+
+        val keepRecent = pool.takeLast(recent.coerceIn(0, max))
         val keepIds = keepRecent.map { it.id }.toHashSet()
         val room = max - keepRecent.size
-        if (room <= 0) return keepRecent.sortedBy { it.ts }
+        if (room <= 0) return (pinned + keepRecent).sortedBy { it.ts }
 
         val q = bigrams(query)
-        if (q.isEmpty()) return keepRecent.sortedBy { it.ts }
+        if (q.isEmpty()) return (pinned + keepRecent).sortedBy { it.ts }
 
-        val extra = sorted
+        val extra = pool
             .filterNot { it.id in keepIds }
             .map { it to hits(it.text, q) }
             .filter { it.second >= MIN_HITS }
@@ -58,7 +75,7 @@ object MemoryPick {
             .take(room)
             .map { it.first }
 
-        return (keepRecent + extra).sortedBy { it.ts }
+        return (pinned + keepRecent + extra).sortedBy { it.ts }
     }
 
     /** 命中的二元组个数。 */

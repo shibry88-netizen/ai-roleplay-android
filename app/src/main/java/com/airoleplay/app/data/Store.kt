@@ -364,12 +364,17 @@ class Store(context: Context) {
      * 如果它已经并进核心记忆（下标小于 summarizedCount），计数要跟着减一。
      * 不减的话「已压条数」会比实际总数还大，之后要攒很久才会再触发重写，
      * 表现就是核心记忆长期停在旧版本。
+     *
+     * 钉住的记忆从不参与摘要，所以排序时要把它摘出去 —— 否则下标对不上，
+     * 删一条没压过的普通记忆会把计数减掉，等于核心记忆少压了一条。
      */
     fun deleteMemory(id: String) = update { d ->
         val node = d.memories.find { it.id == id }
         val rest = d.memories.filterNot { it.id == id }
         val saves = if (node?.saveId != null) {
-            val all = d.memories.filter { it.saveId == node.saveId }.sortedBy { it.ts }
+            val all = d.memories
+                .filter { it.saveId == node.saveId && !it.pinned }
+                .sortedBy { it.ts }
             val idx = all.indexOfFirst { it.id == id }
             d.saves.map { s ->
                 if (s.id == node.saveId && idx >= 0 && idx < s.summarizedCount) {
@@ -380,9 +385,19 @@ class Store(context: Context) {
         d.copy(memories = rest, saves = saves)
     }
 
+    /** 钉住 / 取消钉住一条记忆。钉住的每轮必带，不占召回名额，也不进摘要。 */
+    fun setMemoryPinned(id: String, pinned: Boolean) = update { d ->
+        d.copy(memories = d.memories.map { if (it.id == id) it.copy(pinned = pinned) else it })
+    }
+
+    /** 这一局（存档）钉住了几条。设置页和记忆页用它显示上限。 */
+    fun pinnedCount(saveId: String?): Int =
+        _data.value.memories.count { it.pinned && (saveId == null || it.saveId == saveId) }
+
     fun clearMemories(ownerId: String) = update { d ->
         d.copy(
-            memories = d.memories.filterNot { it.ownerId == ownerId },
+            // 钉住的是「她不能忘的事」，一键清空不该把它一起带走
+            memories = d.memories.filterNot { it.ownerId == ownerId && !it.pinned },
             // 摘要也是记忆。只清条目不清摘要，用户点完「清空」她还会记得，
             // 而且 summarizedCount 不归零会让下一轮少压几条。
             saves = d.saves.map {
@@ -396,7 +411,7 @@ class Store(context: Context) {
     /** 按存档清记忆。记忆属于某一局，不是属于模板。 */
     fun clearSaveMemories(saveId: String) = update { d ->
         d.copy(
-            memories = d.memories.filterNot { it.saveId == saveId },
+            memories = d.memories.filterNot { it.saveId == saveId && !it.pinned },
             saves = d.saves.map {
                 if (it.id == saveId && it.summary.isNotEmpty()) it.copy(summary = "", summarizedCount = 0) else it
             }
@@ -439,13 +454,104 @@ class Store(context: Context) {
         })
     }
 
-    /** 清空核心记忆与全部对话记忆，让下一轮从头重建。 */
+    /** 清空核心记忆与全部对话记忆，让下一轮从头重建。钉住的那几条留着。 */
     fun clearMemoryFor(saveId: String) = update { d ->
         d.copy(
-            memories = d.memories.filterNot { it.saveId == saveId },
+            memories = d.memories.filterNot { it.saveId == saveId && !it.pinned },
             saves = d.saves.map {
                 if (it.id == saveId) it.copy(summary = "", summarizedCount = 0, coreAt = 0L) else it
             }
+        )
+    }
+
+    // ---------- 全量备份 ----------
+
+    /**
+     * 把这台手机上的全部数据打成一个 JSON 串。
+     *
+     * [withSecrets] 为假时四把密钥全部抹掉 —— 备份文件会被随手丢进网盘，
+     * 默认带上 API Key 等于替用户泄漏。
+     */
+    fun exportBackup(withSecrets: Boolean, appVersion: String = ""): String {
+        val d = _data.value
+        val cfg = _config.value
+        val img = _imageConfig.value
+        val sum = _summaryConfig.value
+        val (c, i, s) = if (withSecrets) Triple(cfg, img, sum) else Backup.scrubSecrets(cfg, img, sum)
+        val avatars = d.characters.mapNotNull { ch ->
+            Backup.readAvatar(ch.avatar)?.let { ch.id to Backup.toBase64(it) }
+        }.toMap()
+        return Backup.encode(
+            BackupFile(
+                app = Backup.APP_TAG,
+                format = Backup.FORMAT,
+                exportedAt = System.currentTimeMillis(),
+                appVersion = appVersion,
+                withSecrets = withSecrets,
+                data = Backup.stripImages(d),
+                config = c,
+                imageConfig = i,
+                summaryConfig = s,
+                profile = _profile.value,
+                preDoc = preDocText(),
+                preDocName = _preDocName.value,
+                skills = skills(),
+                avatars = avatars
+            )
+        )
+    }
+
+    /**
+     * 覆盖式导入：备份里有什么，本机就变成什么。
+     *
+     * 「导出 → 清空 → 导入」要能完全还原，所以不做合并 —— 合并出来的状态
+     * 谁也说不清是哪一版，用户看到「我的对话少了一半」只会更不敢用。
+     *
+     * [keepSecrets] 为真时沿用本机现有密钥：备份默认不含密钥，
+     * 导入后要是把本机密钥清成空串，用户还得回去重填一遍。
+     */
+    fun importBackup(text: String, keepSecrets: Boolean): Result<BackupReport> = runCatching {
+        val b = Backup.parse(text) ?: throw IllegalArgumentException("这不是「境」的备份文件")
+        val data = repairLegacy(Migration.toV2(b.data))
+        // 头像先落盘，再把新路径写回角色；老路径在别的设备上不存在
+        val paths = b.avatars.mapNotNull { (id, b64) ->
+            val bytes = Backup.fromBase64(b64) ?: return@mapNotNull null
+            ImageStore.saveAvatar(appContext, id, bytes)?.let { id to it }
+        }.toMap()
+        val restored = if (paths.isEmpty()) data else data.copy(
+            characters = data.characters.map { ch -> paths[ch.id]?.let { ch.copy(avatar = it) } ?: ch }
+        )
+        _data.value = restored
+        // 覆盖式导入不能等 250ms 的防抖：用户可能导完立刻关掉应用
+        flush()
+
+        val localCfg = _config.value
+        val localImg = _imageConfig.value
+        val localSum = _summaryConfig.value
+        saveConfig(if (keepSecrets) b.config.copy(key = localCfg.key) else b.config)
+        saveImageConfig(
+            if (keepSecrets) b.imageConfig.copy(
+                key = localImg.key,
+                localTranslateKey = localImg.localTranslateKey
+            ) else b.imageConfig
+        )
+        saveSummaryConfig(if (keepSecrets) b.summaryConfig.copy(key = localSum.key) else b.summaryConfig)
+        saveProfile(b.profile)
+        if (b.preDoc.isNotBlank() || b.preDocName.isNotBlank()) {
+            savePreDoc(b.preDocName, b.preDoc)
+        } else {
+            deletePreDoc()
+        }
+        if (b.skills.isNotEmpty()) saveSkills(b.skills)
+
+        BackupReport(
+            characters = restored.characters.size,
+            saves = restored.saves.size,
+            chats = restored.chats.size,
+            messages = restored.chats.sumOf { it.messages.size },
+            memories = restored.memories.size,
+            pinned = restored.memories.count { it.pinned },
+            withSecrets = b.withSecrets
         )
     }
 }

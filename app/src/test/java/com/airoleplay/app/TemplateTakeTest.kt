@@ -113,7 +113,7 @@ class TemplateTakeTest {
     fun anonymousUserCanTakeTemplate() {
         Ink.apply(app, Palettes[0])
         val client = CloudClient(app, server.url("/").toString().trimEnd('/'))
-        val vm = AppViewModel(app, client)
+        val vm = AppViewModel(app, client, quiet = true)
         var opened: String? = null
 
         rule.setContent {
@@ -189,7 +189,7 @@ class TemplateTakeTest {
     @Test
     fun listShot() {
         Ink.apply(app, Palettes[0])
-        val vm = AppViewModel(app, CloudClient(app, server.url("/").toString().trimEnd('/')))
+        val vm = AppViewModel(app, CloudClient(app, server.url("/").toString().trimEnd('/')), quiet = true)
         val item = TemplateItem(
             id = 1,
             title = "朱玉莹",

@@ -262,7 +262,15 @@ data class MemoryNode(
      * 记忆池会被「最近 6 条」淘汰、会被折叠进核心记忆，而摘要一定会丢细节。
      * 「她答应过陪我去看海」这种事只能钉，不能交给摘要。
      */
-    val pinned: Boolean = false
+    val pinned: Boolean = false,
+    /**
+     * 这条记忆是从哪几条消息里抽出来的。
+     *
+     * 回溯或隐藏一轮对话时，对话文本能删掉，但记忆里还留着「你说 X；她回应 Y」。
+     * 记忆每轮都进 system prompt，于是出现「界面上看不到，模型却知道」。
+     * 存下来源 id 就能精确清理，不用拿正文去猜。
+     */
+    val sourceIds: List<String> = emptyList()
 )
 
 @Serializable

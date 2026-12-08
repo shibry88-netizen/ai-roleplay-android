@@ -327,7 +327,7 @@ fun ChatScreen(
                 }
                 MessageAction(
                     if (target.hidden) "取消隐藏" else "隐藏这一条",
-                    if (target.hidden) "重新让模型看见它" else "你还能看到，模型看不到；写崩的一轮不用删"
+                    if (target.hidden) "重新让模型看见它（记忆不会恢复）" else "你还能看到，模型看不到；那一轮留下的记忆和心里话也一起清掉"
                 ) {
                     vm.toggleHidden(chatId, target.id)
                     close()
@@ -338,7 +338,7 @@ fun ChatScreen(
                     if (id.isNotEmpty()) onSwitchChat(id)
                 }
                 if (target.id != messages.lastOrNull()?.id) {
-                    MessageAction("回到这里", "丢弃这一条之后的全部消息（状态与记忆不回滚）") {
+                    MessageAction("回到这里", "丢弃这一条之后的对话，对话记忆一起删；状态与核心摘要退不回去") {
                         rewinding = target
                         close()
                     }
@@ -394,6 +394,7 @@ fun ChatScreen(
     }
 
     rewinding?.let { target ->
+        val fromUser = target.role == "user"
         JingDialog(onDismiss = { rewinding = null }) { close ->
             Column(
                 Modifier
@@ -406,8 +407,15 @@ fun ChatScreen(
                 Text("回到这一条？", style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text))
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "这一条之后的消息会全部丢弃，撤不回来。角色状态和记忆不会回滚 —— " +
-                        "它们没有历史记录，只能改不能退。想留住原来的走向，请用「从这里分叉」。",
+                    if (fromUser) {
+                        "这一条之后的对话会丢弃，然后让她重新回复你这句话。被丢弃那几轮的对话记忆" +
+                            "会一起删掉，她不会记得；角色状态和核心摘要没有历史，退不回去。" +
+                            "想留住原来的走向，请用「从这里分叉」。"
+                    } else {
+                        "这一条之后的消息会全部丢弃，这条保留。被丢弃那几轮的对话记忆会一起删掉，" +
+                            "她不会记得；角色状态和核心摘要没有历史，退不回去。" +
+                            "想留住原来的走向，请用「从这里分叉」。"
+                    },
                     style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim, lineHeight = 20.sp)
                 )
                 Spacer(Modifier.height(14.dp))
@@ -420,10 +428,13 @@ fun ChatScreen(
                             .clickable { close() }
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        "丢弃之后的消息",
-                        style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Rose),
+                        if (fromUser) "只丢弃" else "丢弃之后的消息",
+                        style = TextStyle(
+                            fontFamily = Body, fontSize = 13.sp,
+                            color = if (fromUser) Ink.TextDim else Ink.Rose
+                        ),
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .clickable {
@@ -432,6 +443,22 @@ fun ChatScreen(
                             }
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                     )
+                    if (fromUser) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "丢弃并重新回复",
+                            style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Gold),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    // 回溯最常见的意图不是「把话停在半空」，而是「这句不算，重来」。
+                                    // 只删不接，屏幕上就剩自己一句话没人应，看起来像把 AI 弄丢了。
+                                    vm.rewindTo(chatId, target.id, regenerate = true)
+                                    close()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
                 }
             }
         }

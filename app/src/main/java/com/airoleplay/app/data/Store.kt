@@ -385,6 +385,72 @@ class Store(context: Context) {
         d.copy(memories = rest, saves = saves)
     }
 
+    /**
+     * 删掉「从这几条消息里抽出来」的记忆。
+     *
+     * 回溯和隐藏以前只改对话文本，记忆里那句「你说 X；她回应 Y」还留着。
+     * 记忆每轮都进 system prompt，于是界面上已经看不到的回复，模型照样知道
+     * —— 这是「我删了它却还记得」的真正来源，比气泡本身重要得多。
+     *
+     * 精确匹配靠 [MemoryNode.sourceIds]；老记忆没有这个字段，用正文片段兜底。
+     * 删到已经并进核心记忆的部分时，摘要没法摘掉某一句，只能整段作废重建
+     * —— 宁可让她重新记一遍，也不能让她继续记得用户明确抹掉的事。
+     *
+     * @return 实际删掉的条数
+     */
+    fun dropMemoriesOf(messages: List<ChatMessage>): Int {
+        if (messages.isEmpty()) return 0
+        val before = _data.value.memories
+        if (before.isEmpty()) return 0
+        val ids = messages.mapTo(HashSet()) { it.id }
+        // 10 个字够在一局里唯一定位一句话，又短到不会因为记忆正文的 48 字截断而匹配不上。
+        // 尾巴上的标点要去掉：记忆里那句是「她回应「X」」，X 和句号之间隔着引号，
+        // 带着句号去匹配反而找不到。
+        val probes = messages.mapNotNull { m ->
+            m.text.replace("\n", "").trim()
+                .take(10)
+                .trimEnd('。', '，', '、', '！', '？', '.', ',', '!', '?', '…', '」', '』')
+                .takeIf { it.length >= 6 }
+        }
+        val drop = before.filter { node ->
+            node.sourceIds.any { it in ids } || probes.any { node.text.contains(it) }
+        }.mapTo(HashSet()) { it.id }
+        if (drop.isEmpty()) return 0
+
+        update { d ->
+            val kept = d.memories.filterNot { it.id in drop }
+            val saves = d.saves.map { s ->
+                val ordered = d.memories.filter { it.saveId == s.id && !it.pinned }.sortedBy { it.ts }
+                // 这一局已压进摘要的记忆里，有没有被删掉的
+                val hitCore = ordered.take(s.summarizedCount).any { it.id in drop }
+                when {
+                    hitCore -> s.copy(summary = "", summarizedCount = 0, coreAt = 0L)
+                    else -> {
+                        val left = kept.count { it.saveId == s.id && !it.pinned }
+                        if (s.summarizedCount > left) s.copy(summarizedCount = left) else s
+                    }
+                }
+            }
+            d.copy(memories = kept, saves = saves)
+        }
+        return drop.size
+    }
+
+    /**
+     * 清掉「她上一轮没说完的心里话」。
+     *
+     * 这句会以「她上一轮没说完的心里话」整段注入下一轮 prompt，比任何记忆都直接。
+     * 隐藏或丢弃那一轮之后还留着它，模型就会接着聊用户已经藏起来的事。
+     */
+    fun clearThought(saveId: String?) = update { d ->
+        if (saveId == null) return@update d
+        d.copy(saves = d.saves.map {
+            if (it.id == saveId && it.state.thought.isNotBlank()) {
+                it.copy(state = it.state.copy(thought = ""))
+            } else it
+        })
+    }
+
     /** 钉住 / 取消钉住一条记忆。钉住的每轮必带，不占召回名额，也不进摘要。 */
     fun setMemoryPinned(id: String, pinned: Boolean) = update { d ->
         d.copy(memories = d.memories.map { if (it.id == id) it.copy(pinned = pinned) else it })

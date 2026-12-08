@@ -326,6 +326,15 @@ class AppViewModel @JvmOverloads constructor(
     private var genJob: Job? = null
     private var imageJob: Job? = null
 
+    /**
+     * 第几轮生成。回溯时 +1，让还在路上的那一轮作废。
+     *
+     * 生成是协程，取消是协作式的：点完回溯，collect 可能还挂在那儿，
+     * 回来时照样 commit。commit 拿的是「截断之后的会话」，会把一条按旧上下文
+     * 生成的回复追加上去 —— 用户刚丢掉的东西又以另一种方式回来了。
+     */
+    private var turnSeq = 0
+
     fun clearBanner() { banner = null }
 
     fun queueInput(text: String) { pendingInput = text }
@@ -456,9 +465,16 @@ class AppViewModel @JvmOverloads constructor(
     /** 隐藏 / 取消隐藏一条消息：人看得见，模型看不见。 */
     fun toggleHidden(chatId: String, messageId: String) {
         val chat = store.chat(chatId) ?: return
+        val target = chat.messages.firstOrNull { it.id == messageId } ?: return
         val msgs = chat.messages.map { if (it.id == messageId) it.copy(hidden = !it.hidden) else it }
         if (msgs == chat.messages) return
         store.upsertChat(chat.copy(messages = msgs))
+        // 隐藏不只是气泡变淡。那一轮已经写进记忆、也留在了她的「心里话」里，
+        // 这两样每轮都进 system prompt —— 不清掉的话，用户藏起来的事模型照样知道。
+        if (!target.hidden) {
+            store.dropMemoriesOf(listOf(target))
+            store.clearThought(chat.saveId)
+        }
         saveNow()
     }
 
@@ -476,13 +492,23 @@ class AppViewModel @JvmOverloads constructor(
         val idx = chat.messages.indexOfFirst { it.id == messageId }
         if (idx < 0) return ""
         val now = System.currentTimeMillis()
+        val kept = chat.messages.take(idx + 1)
+        // 隐藏的消息不跟着分支走：用户已经把这几轮从模型世界里摘掉了，
+        // 换一条线又原样带过去，等于白藏。
+        val visible = kept.filterNot { it.hidden }
+        val hadHidden = visible.size < kept.size
         val oldSave = store.save(chat.saveId)
         val newSave = oldSave?.copy(
             id = newId("sv_"),
             title = oldSave.title + " · 分支",
-            // 核心记忆留着当起点，但计数归零：这一局的新记忆从零开始压
+            // 核心记忆留着当起点，但计数归零：这一局的新记忆从零开始压。
+            // 有隐藏消息时整段作废 —— 摘要里可能已经写了被藏起来的事，摘不出单句，
+            // 宁可让这条线重新记一遍，也不能让她带着用户明确抹掉的东西继续。
+            summary = if (hadHidden) "" else oldSave.summary,
             summarizedCount = 0,
             coreAt = now,
+            // 心里话是最后一轮的心理活动，最直接地泄漏刚被藏起来的那一轮
+            state = oldSave.state.copy(thought = ""),
             createdAt = now,
             updatedAt = now
         )
@@ -494,7 +520,7 @@ class AppViewModel @JvmOverloads constructor(
             ownerName = chat.ownerName,
             title = chat.title + " · 分支",
             // 消息 id 重新生成：分支与主线在云端是两个对象，id 撞上会被合并逻辑搅乱
-            messages = chat.messages.take(idx + 1).map { it.copy(id = newId("m_")) },
+            messages = visible.map { it.copy(id = newId("m_")) },
             createdAt = now,
             updatedAt = now,
             saveId = newSave?.id ?: chat.saveId,
@@ -526,17 +552,45 @@ class AppViewModel @JvmOverloads constructor(
     /**
      * 回到某条消息：丢弃它之后的全部消息。
      *
-     * 只回滚对话，不回滚状态与记忆 —— 状态没有历史可回退，记忆里也已经写下了
-     * 后面发生的事。界面上会说清楚，避免用户以为「一切如初」。
+     * 只回滚对话，不回滚状态数值 —— 状态没有历史可回退。
+     * 但「由对话派生的东西」必须一起清：那一轮的对话记忆、她没说完的心里话。
+     * 不清就会变成「界面上删了，模型还记得」。
+     *
+     * @param regenerate 为真且切点在玩家消息上时，丢弃后立刻让她重新回复这一条。
+     *   回溯通常不是为了把话停在半空，而是「这句不算，重来」。
      */
-    fun rewindTo(chatId: String, messageId: String) {
+    fun rewindTo(chatId: String, messageId: String, regenerate: Boolean = false) {
         val chat = store.chat(chatId) ?: return
         val idx = chat.messages.indexOfFirst { it.id == messageId }
         if (idx < 0 || idx >= chat.messages.lastIndex) return
+        val target = chat.messages[idx]
+        val dropped = chat.messages.drop(idx + 1)
+
+        // 先作废在跑的那一轮，再截断：反过来的话，回来时 commit 会读到截断后的列表，
+        // 把一条按旧上下文生成的回复重新接上去。
+        discardTurn()
         store.upsertChat(
             chat.copy(messages = chat.messages.take(idx + 1), updatedAt = System.currentTimeMillis())
         )
+        store.dropMemoriesOf(dropped)
+        store.clearThought(chat.saveId)
         saveNow()
+
+        if (regenerate && target.role == "user") {
+            // startTurn 走的是 activeChatId，不是入参。回溯发生在后台会话上时
+            // （比如从会话列表进来又切走），不切回去就会把别人的消息重发一遍。
+            activeChatId = chatId
+            startTurn(target.text, appendUser = false)
+        }
+    }
+
+    /** 作废正在进行的那一轮，连已经流出来的半截也不要。 */
+    private fun discardTurn() {
+        turnSeq++
+        genJob?.cancel()
+        genJob = null
+        generating = false
+        streamingText = ""
     }
 
     // ---------------- 置顶记忆 ----------------
@@ -706,6 +760,9 @@ class AppViewModel @JvmOverloads constructor(
         generating = true
         streamingText = ""
         val sb = StringBuilder()
+        // 这一轮的身份。回溯会把 turnSeq +1，之后无论正常结束还是取消回调，
+        // 只要对不上就说明这一轮已经被用户作废，不能再往会话里写。
+        val seq = ++turnSeq
 
         genJob = viewModelScope.launch {
             try {
@@ -713,9 +770,11 @@ class AppViewModel @JvmOverloads constructor(
                     sb.append(chunk)
                     streamingText = visiblePart(sb.toString())
                 }
-                commit(chat.id, text, sb.toString(), ownerIsGroup)
+                if (seq == turnSeq) commit(chat.id, text, sb.toString(), ownerIsGroup)
             } catch (c: CancellationException) {
-                if (sb.isNotEmpty()) commit(chat.id, text, sb.toString(), ownerIsGroup, partial = true)
+                if (sb.isNotEmpty() && seq == turnSeq) {
+                    commit(chat.id, text, sb.toString(), ownerIsGroup, partial = true)
+                }
                 throw c
             } catch (t: Throwable) {
                 val msg = t.message ?: "网络异常"
@@ -1305,9 +1364,14 @@ class AppViewModel @JvmOverloads constructor(
     private fun maybeRemember(chat: ChatSession, userText: String, reply: String, state: CharState) {
         val every = store.config.value.memoryRounds.coerceIn(2, 20)
         // 按「玩家说了几句」计数，不按 ai 消息数：群聊一条回复会拆成多条气泡，
-        // 用 ai 计数会让记忆间隔忽长忽短。
-        val rounds = chat.messages.count { it.role == "user" }
+        // 用 ai 计数会让记忆间隔忽长忽短。隐藏的轮次不算 —— 它们已经不在上下文里了。
+        val rounds = chat.messages.count { it.role == "user" && !it.hidden }
         if (rounds <= 0 || rounds % every != 0) return
+
+        // 这一轮已经抽过记忆就跳过：重试、回溯后重新生成都会再走一遍 commit，
+        // 不拦的话记忆里会出现两条一模一样的「第 N 轮」。
+        val lastUser = chat.messages.lastOrNull { it.role == "user" && !it.hidden }
+        if (lastUser != null && store.data.value.memories.any { lastUser.id in it.sourceIds }) return
 
         // 旁白里的暗中举动不能进记忆：一旦写进【记忆】，它就成了「你知道的事」，
         // 下一轮再怎么在 prompt 里标「她无从得知」都压不住。
@@ -1319,10 +1383,13 @@ class AppViewModel @JvmOverloads constructor(
             append("她回应「${reply.replace("\n", " ").take(56)}」。")
             append("（[m]${state.m} [d]${state.d} [de]${state.de} [shame]${state.shame}）")
         }
+        // 记下来源消息：用户回溯或隐藏这几轮时，要能把这条记忆精确摘掉
+        val replyIds = chat.messages.takeLastWhile { it.role == "ai" }.map { it.id }
         store.addMemory(
             MemoryNode(
                 id = newId("mem_"), ownerId = chat.ownerId, chatId = chat.id, saveId = chat.saveId,
-                text = summary, ts = System.currentTimeMillis()
+                text = summary, ts = System.currentTimeMillis(),
+                sourceIds = listOfNotNull(lastUser?.id) + replyIds
             )
         )
         maybeSummarize(chat.saveId)

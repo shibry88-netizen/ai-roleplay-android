@@ -35,6 +35,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import com.airoleplay.app.AppViewModel
+import com.airoleplay.app.BuildConfig
 import com.airoleplay.app.data.ApiConfig
 import com.airoleplay.app.data.CtxSource
 import com.airoleplay.app.data.ImageConfig
@@ -88,7 +90,17 @@ fun SettingsScreen(
     onOpenTheme: () -> Unit = {},
     initialTab: Int = 0
 ) {
-    var tab by remember { mutableStateOf(initialTab) }
+    // 设置改成「主页 + 子页」：0 主页，1 我的形象，2 API 设置，3 云端。
+    // 之前是三个 Tab，模型和生成参数混在「对话模型」页里，找一样东西要翻两屏。
+    var page by remember {
+        mutableStateOf(
+            when (initialTab) {
+                2 -> 3
+                1 -> 2
+                else -> 0
+            }
+        )
+    }
     var cfg by remember { mutableStateOf(vm.store.config.value) }
     var imageCfg by remember { mutableStateOf(vm.store.imageConfig.value) }
     var models by remember { mutableStateOf(vm.modelCache) }
@@ -111,6 +123,16 @@ fun SettingsScreen(
     var profile by remember { mutableStateOf(vm.profile()) }
 
     var summaryCfg by remember { mutableStateOf(vm.summaryConfig()) }
+    // 核心记忆的模型列表：以前只能手敲模型名，网关一换名就写错。现在和对话模型一样能拉。
+    var summaryModels by remember { mutableStateOf<List<ModelOption>>(emptyList()) }
+    var summaryLoading by remember { mutableStateOf(false) }
+    var summaryOpen by remember { mutableStateOf(false) }
+    var summaryMsg by remember { mutableStateOf<String?>(null) }
+    // 本地出图的翻译模型也走云端，一样给个列表，别让人手敲
+    var translateModels by remember { mutableStateOf<List<ModelOption>>(emptyList()) }
+    var translateLoading by remember { mutableStateOf(false) }
+    var translateOpen by remember { mutableStateOf(false) }
+    var translateMsg by remember { mutableStateOf<String?>(null) }
     var preDocName by remember { mutableStateOf(vm.store.preDocName.value) }
     var preDocChars by remember { mutableStateOf(vm.store.preDocText().length) }
     var preDocMsg by remember { mutableStateOf<String?>(null) }
@@ -201,6 +223,116 @@ fun SettingsScreen(
         }
     }
 
+    /** 核心记忆那条链路要用的配置：留空的字段沿用对话模型。 */
+    fun summaryApi(): ApiConfig = ApiConfig(
+        base = summaryCfg.base.ifBlank { cfg.base },
+        key = summaryCfg.key.ifBlank { cfg.key },
+        model = summaryCfg.model,
+        format = cfg.format
+    )
+
+    fun pullSummaryModels() {
+        // 复用对话模型时，列表就是对话那份，没必要再请求一次
+        if (summaryCfg.reuseChatApi) {
+            summaryModels = models
+            if (models.isEmpty()) summaryMsg = "先到 API 设置里拉一次对话模型"
+            else summaryOpen = true
+            return
+        }
+        summaryLoading = true
+        summaryMsg = null
+        vm.listModelsFor(summaryApi()) { result ->
+            summaryLoading = false
+            result.onSuccess { list ->
+                summaryModels = list
+                if (list.isEmpty()) summaryMsg = "上游返回的模型列表是空的"
+                else summaryOpen = true
+            }
+            result.onFailure { summaryMsg = it.message ?: "拉取失败" }
+        }
+    }
+
+    /** 翻译模型那份配置：留空的地址/密钥沿用对话模型。 */
+    fun translateApi(): ApiConfig = ApiConfig(
+        base = imageCfg.localTranslateBase.ifBlank { cfg.base },
+        key = imageCfg.localTranslateKey.ifBlank { cfg.key },
+        model = imageCfg.localTranslateModel,
+        format = cfg.format
+    )
+
+    fun pullTranslateModels() {
+        translateLoading = true
+        translateMsg = null
+        vm.listModelsFor(translateApi()) { result ->
+            translateLoading = false
+            result.onSuccess { list ->
+                translateModels = list
+                if (list.isEmpty()) translateMsg = "上游返回的模型列表是空的"
+                else translateOpen = true
+            }
+            result.onFailure { translateMsg = it.message ?: "拉取失败" }
+        }
+    }
+
+    fun go(next: Int) {
+        page = next
+        scope.launch { listState.scrollToItem(0) }
+    }
+
+    // 进设置就自动拉一次对话模型：模型名又长又容易敲错，能选就别让人手填。
+    // 已经有缓存就不重复请求，避免每次进设置都打一次上游。
+    LaunchedEffect(Unit) {
+        if (models.isEmpty() && cfg.key.isNotBlank()) {
+            loading = true
+            vm.fetchModels { result ->
+                loading = false
+                result.onSuccess { models = it }
+                result.onFailure { error = it.message ?: "拉取失败" }
+            }
+        }
+    }
+
+    // 进 API 设置页时自动拉生图模型。本地出图走 LocalDream 的 8808，不需要这份列表。
+    LaunchedEffect(page) {
+        if (page == 2 && imageModels.isEmpty() && !imageLoading &&
+            imageCfg.backend != "local" && (imageCfg.key.isNotBlank() || cfg.key.isNotBlank())
+        ) {
+            pullImageModels()
+        }
+    }
+
+    // 复用对话模型时，对话模型列表一到位就同步给核心记忆那份，省一次点击
+    LaunchedEffect(models, summaryCfg.reuseChatApi) {
+        if (summaryCfg.reuseChatApi && summaryModels.isEmpty() && models.isNotEmpty()) {
+            summaryModels = models
+        }
+    }
+
+    // 本地出图 + 翻译单独走一个模型时，进 API 页顺手把翻译模型列表拉好
+    LaunchedEffect(page) {
+        if (page == 2 && imageCfg.backend == "local" && !imageCfg.localTranslateReuse &&
+            translateModels.isEmpty() && !translateLoading &&
+            (imageCfg.localTranslateKey.isNotBlank() || cfg.key.isNotBlank())
+        ) {
+            pullTranslateModels()
+        }
+    }
+
+    // 核心记忆单独填了地址/密钥时，进主页就把它那份模型列表也拉好
+    LaunchedEffect(page, summaryCfg.enabled, summaryCfg.reuseChatApi, summaryCfg.base, summaryCfg.key) {
+        if (page == 0 && summaryCfg.enabled && !summaryCfg.reuseChatApi &&
+            summaryModels.isEmpty() && !summaryLoading &&
+            (summaryCfg.key.isNotBlank() || cfg.key.isNotBlank())
+        ) {
+            summaryLoading = true
+            vm.listModelsFor(summaryApi()) { result ->
+                summaryLoading = false
+                result.onSuccess { summaryModels = it }
+                result.onFailure { summaryMsg = it.message }
+            }
+        }
+    }
+
     Backdrop {
         LazyColumn(
             Modifier.fillMaxSize().statusBarsPadding(),
@@ -208,96 +340,114 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
         ) {
             item {
-                Text("设置", style = TextStyle(fontFamily = Display, fontSize = 38.sp, color = Ink.Text))
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "对话、出图与状态引擎",
-                    style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint)
-                )
-                Spacer(Modifier.height(20.dp))
-                TabSwitch(tab) {
-                    if (tab != it) {
-                        tab = it
-                        scope.launch { listState.scrollToItem(0) }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                // 账号放在最上面：登录入口不该藏在第三个标签里
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Ink.Surface)
-                        .border(
-                            1.dp,
-                            if (vm.cloud.loggedIn) Ink.Gold.copy(alpha = 0.38f) else Ink.Line,
-                            RoundedCornerShape(14.dp)
-                        )
-                        .clickable {
-                            if (vm.cloud.loggedIn) {
-                                tab = 2
-                                scope.launch { listState.scrollToItem(0) }
-                            } else {
-                                onOpenAuth()
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            if (vm.cloud.loggedIn) (vm.cloud.me?.email ?: "已登录") else "登录 / 注册",
-                            style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            if (vm.cloud.loggedIn) "云端已连接 · 点这里看额度和同步" else "登录后角色与对话换设备不丢",
-                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
+                if (page == 0) {
+                    Text("设置", style = TextStyle(fontFamily = Display, fontSize = 38.sp, color = Ink.Text))
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        if (vm.cloud.loggedIn) "›" else "去登录 ›",
-                        style = TextStyle(
-                            fontFamily = Body,
-                            fontSize = 11.5.sp,
-                            color = if (vm.cloud.loggedIn) Ink.TextFaint else Ink.Gold
-                        ),
-                        maxLines = 1
+                        "对话、出图与状态引擎",
+                        style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint)
                     )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Ink.Surface)
-                        .border(1.dp, Ink.Line, RoundedCornerShape(14.dp))
-                        .clickable { onOpenTheme() }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("外观", style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+                    Spacer(Modifier.height(20.dp))
+                    // 账号放在最上面：登录入口不该藏起来
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Ink.Surface)
+                            .border(
+                                1.dp,
+                                if (vm.cloud.loggedIn) Ink.Gold.copy(alpha = 0.38f) else Ink.Line,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .clickable {
+                                if (vm.cloud.loggedIn) go(3) else onOpenAuth()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (vm.cloud.loggedIn) (vm.cloud.me?.email ?: "已登录") else "登录 / 注册",
+                                style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (vm.cloud.loggedIn) "云端已连接 · 点这里看额度和同步" else "登录后角色与对话换设备不丢",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
                         Text(
-                            "当前：" + com.airoleplay.app.ui.theme.Ink.current().name + " · 共 8 套",
-                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                            if (vm.cloud.loggedIn) "›" else "去登录 ›",
+                            style = TextStyle(
+                                fontFamily = Body,
+                                fontSize = 11.5.sp,
+                                color = if (vm.cloud.loggedIn) Ink.TextFaint else Ink.Gold
+                            ),
+                            maxLines = 1
                         )
                     }
-                    Text("›", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.TextFaint))
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Ink.Surface)
+                            .border(1.dp, Ink.Line, RoundedCornerShape(14.dp))
+                            .clickable { onOpenTheme() }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("外观", style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+                            Text(
+                                "当前：" + com.airoleplay.app.ui.theme.Ink.current().name + " · 共 8 套",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                            )
+                        }
+                        Text("›", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.TextFaint))
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    SettingsEntry(
+                        "我的形象",
+                        if (profile.isBlank) "她怎么叫你、你长什么样、什么性子"
+                        else "${profile.name.ifBlank { "已填写" }} · 每轮对话都会带上",
+                        onClick = { go(1) }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsEntry(
+                        "API 设置",
+                        "对话模型 · 生图模型 · 生成参数，都能在这里拉列表和改",
+                        onClick = { go(2) }
+                    )
+                    Spacer(Modifier.height(20.dp))
+                } else {
+                    BackHeader(
+                        title = when (page) {
+                            1 -> "我的形象"
+                            2 -> "API 设置"
+                            else -> "云端"
+                        },
+                        desc = when (page) {
+                            1 -> "每轮对话都会带上，她按这个认识你"
+                            2 -> "对话模型、生图模型与生成参数"
+                            else -> "额度、同步与账号"
+                        },
+                        onBack = { go(0) }
+                    )
+                    Spacer(Modifier.height(18.dp))
                 }
-                Spacer(Modifier.height(20.dp))
             }
 
-            if (tab == 2) {
+            if (page == 3) {
                 item {
                     CloudPanel(vm = vm, onLogin = onOpenAuth)
                 }
-            } else if (tab == 0) {
+            }
+
+            if (page == 1) {
                 item {
-                    SectionTitle("我的形象", "每轮对话都会带上，她按这个认识你")
-                    Spacer(Modifier.height(12.dp))
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
                             JingField(
@@ -341,7 +491,9 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(26.dp))
                 }
+            }
 
+            if (page == 0) {
                 item {
                     SectionTitle("前置文档", "排在所有 prompt 最前面，每轮都带上")
                     Spacer(Modifier.height(12.dp))
@@ -415,7 +567,9 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(26.dp))
                 }
+            }
 
+            if (page == 2) {
                 item {
                     SectionTitle("对话模型", "密钥只存在这台手机的应用私有目录")
                     Spacer(Modifier.height(12.dp))
@@ -689,7 +843,9 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(26.dp))
                 }
+            }
 
+            if (page == 0) {
                 item {
                     SectionTitle("核心记忆", "聊得再久也不忘主线")
                     Spacer(Modifier.height(12.dp))
@@ -735,6 +891,31 @@ fun SettingsScreen(
                                     placeholder = "留空就用对话模型",
                                     singleLine = true
                                 )
+                                Spacer(Modifier.height(10.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (summaryLoading) Ink.SurfaceMax else Ink.SurfaceHi)
+                                            .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
+                                            .clickable(enabled = !summaryLoading) { pullSummaryModels() }
+                                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            if (summaryLoading) "拉取中…" else "拉取可用模型",
+                                            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        summaryMsg ?: if (summaryModels.isEmpty()) "从上游读取，不用手敲模型名"
+                                        else "已拉到 ${summaryModels.size} 个，点左边挑一个",
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 14.sp),
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Spacer(Modifier.height(14.dp))
                                 StepperRow(
                                     "重写间隔",
@@ -803,7 +984,9 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(26.dp))
                 }
-            } else {
+            }
+
+            if (page == 2) {
                 item {
                     SectionTitle("接口与模型", "用她的外貌和当下这段剧情出画面")
                     Spacer(Modifier.height(12.dp))
@@ -1030,6 +1213,31 @@ fun SettingsScreen(
                                         singleLine = true,
                                         hint = "留空则沿用对话模型"
                                     )
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (translateLoading) Ink.SurfaceMax else Ink.SurfaceHi)
+                                                .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
+                                                .clickable(enabled = !translateLoading) { pullTranslateModels() }
+                                                .padding(horizontal = 14.dp, vertical = 9.dp)
+                                        ) {
+                                            Text(
+                                                if (translateLoading) "拉取中…" else "拉取可用模型",
+                                                style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            translateMsg ?: if (translateModels.isEmpty()) "从上游读取，不用手敲"
+                                            else "已拉到 ${translateModels.size} 个，点左边挑一个",
+                                            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 14.sp),
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Spacer(Modifier.height(10.dp))
                                     JingField(
                                         "翻译地址",
@@ -1262,24 +1470,27 @@ fun SettingsScreen(
                 }
             }
 
-            item {
-                SectionTitle("关于")
-                Spacer(Modifier.height(12.dp))
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        AboutRow("版本", "境 3.9.0 · 原生 Kotlin")
-                        AboutRow("对话数据", if (vm.cloud.loggedIn) "本机 + 云端（已登录）" else "仅保存在本机")
-                        AboutRow("密钥", if (vm.cloud.syncSecrets) "已开启随云端备份" else "仅本机，不上云")
-                        AboutRow("生成的画面", "保存在应用目录，随聊天记录一起删除")
-                        AboutRow("离线", "无网络时可浏览角色，不能生成")
+            if (page == 0) {
+                item {
+                    SectionTitle("关于")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            // 版本号从构建产物读：之前这里写死 3.9.0，发了十几个版本都没变
+                            AboutRow("版本", "境 ${BuildConfig.VERSION_NAME} · 原生 Kotlin")
+                            AboutRow("对话数据", if (vm.cloud.loggedIn) "本机 + 云端（已登录）" else "仅保存在本机")
+                            AboutRow("密钥", if (vm.cloud.syncSecrets) "已开启随云端备份" else "仅本机，不上云")
+                            AboutRow("生成的画面", "保存在应用目录，随聊天记录一起删除")
+                            AboutRow("离线", "无网络时可浏览角色，不能生成")
+                        }
                     }
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "修改会自动保存。\n如果拉取模型失败，多半是地址缺少 /v1，或密钥没有模型列表权限；仍可直接手填模型名。",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
+                    )
+                    Spacer(Modifier.height(34.dp))
                 }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    "修改会自动保存。\n如果拉取模型失败，多半是地址缺少 /v1，或密钥没有模型列表权限；仍可直接手填模型名。",
-                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
-                )
-                Spacer(Modifier.height(34.dp))
             }
         }
 
@@ -1295,6 +1506,169 @@ fun SettingsScreen(
                 onReload = { pullImageModels() },
                 onDismiss = { imagePickerOpen = false }
             )
+        }
+
+        if (summaryOpen) {
+            ModelPickerDialog(
+                title = "重写模型",
+                models = summaryModels,
+                current = summaryCfg.model,
+                onPick = {
+                    updateSummary(summaryCfg.copy(model = it))
+                    summaryOpen = false
+                },
+                onReload = { pullSummaryModels() },
+                onDismiss = { summaryOpen = false }
+            )
+        }
+
+        if (translateOpen) {
+            ModelPickerDialog(
+                title = "翻译模型",
+                models = translateModels,
+                current = imageCfg.localTranslateModel,
+                onPick = {
+                    updateImage(imageCfg.copy(localTranslateModel = it))
+                    translateOpen = false
+                },
+                onReload = { pullTranslateModels() },
+                onDismiss = { translateOpen = false }
+            )
+        }
+    }
+}
+
+/**
+ * 通用模型选择弹窗。
+ *
+ * 核心记忆的重写模型原来只有一个输入框，模型名一长就得去别处抄。
+ * 这里按对话模型的同一套信息展示（上下文长度、能力标签），能搜、能重拉。
+ */
+@Composable
+private fun ModelPickerDialog(
+    title: String,
+    models: List<ModelOption>,
+    current: String,
+    onPick: (String) -> Unit,
+    onReload: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var q by remember { mutableStateOf("") }
+    val shown = remember(models, q) {
+        val key = q.trim()
+        if (key.isEmpty()) models else models.filter { it.id.contains(key, ignoreCase = true) }
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xC8000000))
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 18.dp, vertical = 60.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Ink.Surface)
+                    .border(1.dp, Ink.Line, RoundedCornerShape(20.dp))
+                    .clickable(enabled = false) {}
+                    .padding(16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        title,
+                        style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        if (models.size > 30) "显示前 30 个" else "${models.size} 个",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Ink.SurfaceHi)
+                        .border(1.dp, Ink.LineSoft, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    if (q.isEmpty()) {
+                        Text(
+                            "搜索模型名",
+                            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint)
+                        )
+                    }
+                    BasicTextField(
+                        value = q,
+                        onValueChange = { q = it },
+                        textStyle = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text),
+                        cursorBrush = SolidColor(Ink.Gold),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.fillMaxWidth().height(360.dp)) {
+                    items(shown.take(30), key = { it.id }) { m ->
+                        val on = m.id == current
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (on) Ink.SurfaceMax else Color.Transparent)
+                                .clickable { onPick(m.id) }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    m.id,
+                                    style = TextStyle(
+                                        fontFamily = Body, fontSize = 12.5.sp,
+                                        color = if (on) Ink.Gold else Ink.Text
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (m.contextTokens != null) {
+                                    Text(
+                                        "≈${m.contextTokens / 1000}K 上下文",
+                                        style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
+                                    )
+                                }
+                            }
+                            if (on) {
+                                Text("使用中", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, Ink.Line, RoundedCornerShape(10.dp))
+                            .clickable { onReload() }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("重新拉取", style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onDismiss() }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("关闭", style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim))
+                    }
+                }
+            }
         }
     }
 }
@@ -1533,45 +1907,59 @@ private val QUALITIES = listOf(
     "high" to "精细"
 )
 
+/**
+ * 设置主页的一行入口。
+ *
+ * 和「外观」那一行同一套样式：标题 + 一句说明 + 右箭头。
+ * 单独抽出来，是为了让「我的形象」「API 设置」和外观看起来是一类东西。
+ */
 @Composable
-private fun TabSwitch(tab: Int, onChange: (Int) -> Unit) {
+private fun SettingsEntry(title: String, desc: String, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Ink.Surface)
-            .border(1.dp, Ink.Line, RoundedCornerShape(999.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .border(1.dp, Ink.Line, RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        listOf("对话模型", "生图模型", "云端").forEachIndexed { i, label ->
-            val selected = tab == i
-            Box(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (selected) Ink.SurfaceHi else Color.Transparent)
-                    .border(
-                        1.dp,
-                        if (selected) Ink.Gold.copy(alpha = 0.45f) else Color.Transparent,
-                        RoundedCornerShape(999.dp)
-                    )
-                    .clickable { onChange(i) }
-                    .padding(vertical = 9.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    label,
-                    style = TextStyle(
-                        fontFamily = Body,
-                        fontSize = 12.5.sp,
-                        color = if (selected) Ink.Gold else Ink.TextFaint,
-                        letterSpacing = 0.5.sp
-                    )
-                )
-            }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+            Text(
+                desc,
+                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
+        Spacer(Modifier.width(10.dp))
+        Text("›", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.TextFaint))
     }
+}
+
+/** 子页的返回头：左上角回主页，下面是这一页的标题与一句说明。 */
+@Composable
+private fun BackHeader(title: String, desc: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { onBack() }
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            Text(
+                "‹ 返回",
+                style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Gold)
+            )
+        }
+        Spacer(Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(10.dp))
+    Text(title, style = TextStyle(fontFamily = Display, fontSize = 30.sp, color = Ink.Text))
+    Spacer(Modifier.height(3.dp))
+    Text(desc, style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint))
 }
 
 @Composable

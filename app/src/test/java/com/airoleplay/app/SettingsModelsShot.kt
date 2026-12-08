@@ -5,6 +5,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -53,7 +54,8 @@ class SettingsModelsShot {
         val model = AppViewModel(app)
         presetModels(model, manyModels())
 
-        rule.setContent { JingTheme { SettingsScreen(model) } }
+        // 对话模型现在在「API 设置」子页里
+        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 1) } }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/11b-settings-models-collapsed.png")
     }
@@ -64,32 +66,33 @@ class SettingsModelsShot {
         val model = AppViewModel(app)
         presetModels(model, manyModels())
 
-        rule.setContent { JingTheme { SettingsScreen(model) } }
+        // 对话模型现在在「API 设置」子页里
+        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 1) } }
         rule.waitForIdle()
 
         // 模型库条现在被「我的形象」区块推到视口外，节点尚未组合；
         // performScrollTo 找不到未组合的节点，必须用 LazyList 的 performScrollToNode 先滚过去
-        rule.onNode(hasScrollAction()).performScrollToNode(hasText("展开全部"))
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("展开全部"))
         rule.waitForIdle()
         rule.onNodeWithText("展开全部").performClick()
         rule.waitForIdle()
 
         // 顶部多了账号卡，模型区被推下去；先滚到列表区再断言，否则节点还没组合
-        rule.onNode(hasScrollAction()).performScrollToIndex(3)
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("claude-sonnet-4-5"))
         rule.waitForIdle()
         rule.onNodeWithText("claude-sonnet-4-5").assertExists()
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/12-settings-models.png")
 
         // 滚到最后一个模型，确认末行圆角与 80 项下的虚拟化滚动
-        rule.onNode(hasScrollAction()).performScrollToIndex(82)
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("vendor-provider/model-preview-76"))
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/13-settings-models-end.png")
 
         // 选中即收起。收起后「展开全部」可能被滚出视口，先滚回去再断言。
         rule.onNodeWithText("vendor-provider/model-preview-76").performClick()
         rule.waitForIdle()
-        rule.onNode(hasScrollAction()).performScrollToNode(hasText("展开全部"))
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("展开全部"))
         rule.waitForIdle()
         rule.onNodeWithText("展开全部").assertExists()
     }

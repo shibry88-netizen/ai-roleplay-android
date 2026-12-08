@@ -7,12 +7,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.compose.ui.unit.dp
@@ -156,11 +160,10 @@ class FeatureShot {
     @Test
     fun settingsImageTab() {
         val model = vm()
-        rule.setContent { JingTheme { SettingsScreen(model) } }
+        // 标签页已经换成「API 设置」子页，生图设置就在里面
+        rule.setContent { JingTheme { SettingsScreen(model, initialTab = 1) } }
         rule.waitForIdle()
-        rule.onNodeWithText("生图模型").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("画面风格").performScrollTo()
+        rule.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("画面风格"))
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/19-settings-image.png")
     }

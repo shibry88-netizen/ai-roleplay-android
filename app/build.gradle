@@ -13,8 +13,8 @@ android {
         applicationId 'com.airoleplay.app'
         minSdk 26
         targetSdk 35
-        versionCode (System.getenv('VERSION_CODE') ? System.getenv('VERSION_CODE').toInteger() : 161)
-        versionName '3.15.4'
+        versionCode (System.getenv('VERSION_CODE') ? System.getenv('VERSION_CODE').toInteger() : 162)
+        versionName '3.16.0'
     }
 
     signingConfigs {
@@ -53,6 +53,8 @@ android {
 
     buildFeatures {
         compose true
+        // 设置页的「关于」要读真实版本号，不能再手写
+        buildConfig true
     }
 
     packaging {

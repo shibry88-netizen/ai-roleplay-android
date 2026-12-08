@@ -83,6 +83,10 @@ class SettingsLocalShot {
         rule.setContent { JingTheme { SettingsScreen(model, initialTab = 1) } }
         rule.waitForIdle()
 
+        // 出图设置现在排在对话模型和生成之后，先进视口再点
+        rule.onAllNodes(hasScrollAction()).onFirst()
+            .performScrollToNode(hasText("本地 LocalDream"))
+        rule.waitForIdle()
         rule.onNodeWithText("本地 LocalDream").performClick()
         rule.waitForIdle()
         rule.onAllNodes(hasScrollAction()).onFirst()

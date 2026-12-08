@@ -1381,6 +1381,26 @@ class AppViewModel @JvmOverloads constructor(
     }
 
     /**
+     * 按指定配置拉一次模型列表，不碰对话模型的缓存。
+     *
+     * 核心记忆可以单独配地址与密钥，那份列表和对话模型不是一回事；
+     * 共用 modelCache 会让设置页两处显示串台，也会把「对话模型有几个」
+     * 的统计冲掉。
+     */
+    fun listModelsFor(cfg: ApiConfig, onDone: (Result<List<ModelOption>>) -> Unit) {
+        viewModelScope.launch {
+            runCatching { llm.listModels(cfg) }
+                .onSuccess { raw ->
+                    val list = raw.map { toOption(it) }
+                        .distinctBy { it.id }
+                        .sortedBy { if (isChatModel(it.id)) 0 else 1 }
+                    onDone(Result.success(list))
+                }
+                .onFailure { onDone(Result.failure(it)) }
+        }
+    }
+
+    /**
      * 拉取出图模型。
      *
      * 出图和对话可能走两家网关，所以这里按「沿用对话密钥」开关拼一份配置再请求，

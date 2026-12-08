@@ -31,7 +31,8 @@ class EffortShot {
         val vm = AppViewModel(app)
         vm.saveConfig(vm.store.config.value.copy(model = "gpt-5", reasoningEffort = "low"))
 
-        rule.setContent { JingTheme { SettingsScreen(vm) } }
+        // 生成参数在「API 设置」子页
+        rule.setContent { JingTheme { SettingsScreen(vm, initialTab = 1) } }
         rule.waitForIdle()
         rule.onNode(hasScrollAction()).performScrollToNode(hasText("思考强度"))
         rule.waitForIdle()
@@ -44,7 +45,8 @@ class EffortShot {
         val vm = AppViewModel(app)
         vm.saveConfig(vm.store.config.value.copy(model = "gpt-4o-mini", reasoningEffort = "auto"))
 
-        rule.setContent { JingTheme { SettingsScreen(vm) } }
+        // 生成参数在「API 设置」子页
+        rule.setContent { JingTheme { SettingsScreen(vm, initialTab = 1) } }
         rule.waitForIdle()
         rule.onNode(hasScrollAction()).performScrollToNode(hasText("思考强度"))
         rule.waitForIdle()

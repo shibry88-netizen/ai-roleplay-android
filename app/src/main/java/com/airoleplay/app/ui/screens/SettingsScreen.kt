@@ -74,10 +74,13 @@ import com.airoleplay.app.domain.ImagePrompt
 import com.airoleplay.app.domain.PreDoc
 import com.airoleplay.app.domain.Summary
 import com.airoleplay.app.ui.components.Backdrop
+import com.airoleplay.app.ui.components.ExpandableSection
 import com.airoleplay.app.ui.components.GlassCard
+import com.airoleplay.app.ui.components.JingDialog
 import com.airoleplay.app.ui.components.JingField
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.Pill
+import com.airoleplay.app.ui.components.pressScale
 import com.airoleplay.app.ui.components.SectionTitle
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
@@ -108,7 +111,6 @@ fun SettingsScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var modelsExpanded by remember { mutableStateOf(false) }
     var modelQuery by remember { mutableStateOf("") }
-    var promptOpen by remember { mutableStateOf(false) }
 
     var imageModels by remember { mutableStateOf(vm.imageModelCache) }
     var imageLoading by remember { mutableStateOf(false) }
@@ -497,72 +499,67 @@ fun SettingsScreen(
                 item {
                     SectionTitle("前置文档", "排在所有 prompt 最前面，每轮都带上")
                     Spacer(Modifier.height(12.dp))
-                    GlassCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp)) {
+                    // 说明、文件名、上传、删除，平时只用看一行摘要；要用再展开
+                    ExpandableSection(
+                        title = "设定与规则",
+                        subtitle = if (preDocName.isBlank()) {
+                            "还没有文档 · 可放设定、规则或口吻说明"
+                        } else {
+                            "$preDocName · $preDocChars 字 · 每轮都会带上"
+                        }
+                    ) {
+                        Text(
                             if (preDocName.isBlank()) {
-                                Text(
-                                    "还没有文档。可以放一份设定、规则或口吻说明，它会压在角色设定之前，冲突时优先按它来。",
-                                    style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim, lineHeight = 19.sp)
-                                )
+                                "可以放一份设定、规则或口吻说明，它会压在角色设定之前，冲突时优先按它来。"
                             } else {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            preDocName,
-                                            style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            "$preDocChars 字 · 每轮都会带上",
-                                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
-                                        )
+                                "它会压在角色设定之前，冲突时优先按它来。"
+                            },
+                            style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim, lineHeight = 18.sp)
+                        )
+                        if (preDocName.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, Ink.Line, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        vm.store.deletePreDoc()
+                                        preDocName = ""
+                                        preDocChars = 0
+                                        preDocMsg = "已删除"
                                     }
-                                    Spacer(Modifier.width(10.dp))
-                                    Box(
-                                        Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .border(1.dp, Ink.Line, RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                vm.store.deletePreDoc()
-                                                preDocName = ""
-                                                preDocChars = 0
-                                                preDocMsg = "已删除"
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                                    ) {
-                                        Text("删除", style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Rose))
-                                    }
-                                }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text("删除", style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Rose))
                             }
-                            Spacer(Modifier.height(12.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Ink.SurfaceHi)
-                                        .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
-                                        .clickable { preDocPicker.launch(arrayOf("*/*")) }
-                                        .padding(horizontal = 14.dp, vertical = 9.dp)
-                                ) {
-                                    Text(
-                                        if (preDocName.isBlank()) "选择文件" else "重新上传",
-                                        style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
-                                    )
-                                }
-                                Spacer(Modifier.width(10.dp))
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Ink.SurfaceHi)
+                                    .border(1.dp, Ink.Line, RoundedCornerShape(12.dp))
+                                    .clickable { preDocPicker.launch(arrayOf("*/*")) }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                            ) {
                                 Text(
-                                    "txt / md，最多 ${Store.PRE_DOC_MAX / 10000} 万字",
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                    if (preDocName.isBlank()) "选择文件" else "重新上传",
+                                    style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
                                 )
                             }
-                            preDocMsg?.let {
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    it,
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.GoldDeep, lineHeight = 16.sp)
-                                )
-                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "txt / md，最多 ${Store.PRE_DOC_MAX / 10000} 万字",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                            )
+                        }
+                        preDocMsg?.let {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                it,
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.GoldDeep, lineHeight = 16.sp)
+                            )
                         }
                     }
                     Spacer(Modifier.height(26.dp))
@@ -955,32 +952,34 @@ fun SettingsScreen(
                 item {
                     SectionTitle("状态引擎", "她为什么会变")
                     Spacer(Modifier.height(12.dp))
-                    GlassCard(Modifier.fillMaxWidth(), color = Ink.Card) {
-                        Column(Modifier.padding(16.dp)) {
+                    // 这段是在讲原理，不是要调的东西，收起来
+                    ExpandableSection(
+                        title = "状态是怎么算的",
+                        subtitle = "每次回复先输出一个状态块 · 四项增量"
+                    ) {
+                        Text(
+                            "每次回复，模型先输出一个状态块：",
+                            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Ink.Bg)
+                                .border(1.dp, Ink.LineSoft, RoundedCornerShape(12.dp))
+                                .padding(12.dp)
+                        ) {
                             Text(
-                                "每次回复，模型先输出一个状态块：",
-                                style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Ink.Bg)
-                                    .border(1.dp, Ink.LineSoft, RoundedCornerShape(12.dp))
-                                    .padding(12.dp)
-                            ) {
-                                Text(
-                                    "<state>{\"m\":4,\"d\":3,\"de\":1,\"shame\":1,\"reason\":\"你表达了关心\"}</state>",
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.GoldDeep, lineHeight = 17.sp)
-                                )
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "[m] 心情 · [d] 依赖度 · [de] 开发度 · [shame] 羞耻度。四项是本轮增量（-8 ~ 8），应用后写回角色；下一轮 prompt 会带上新值，并要求表演匹配。模型没给状态块时，用语义规则兜底。",
-                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint, lineHeight = 18.sp)
+                                "<state>{\"m\":4,\"d\":3,\"de\":1,\"shame\":1,\"reason\":\"你表达了关心\"}</state>",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.GoldDeep, lineHeight = 17.sp)
                             )
                         }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "[m] 心情 · [d] 依赖度 · [de] 开发度 · [shame] 羞耻度。四项是本轮增量（-8 ~ 8），应用后写回角色；下一轮 prompt 会带上新值，并要求表演匹配。模型没给状态块时，用语义规则兜底。",
+                            style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint, lineHeight = 18.sp)
+                        )
                     }
                     Spacer(Modifier.height(26.dp))
                 }
@@ -1395,57 +1394,44 @@ fun SettingsScreen(
                 item {
                     SectionTitle("提示词怎么拼", "外貌在最前面，因为它最容易被画错")
                     Spacer(Modifier.height(12.dp))
-                    GlassCard(Modifier.fillMaxWidth(), color = Ink.Card) {
-                        Column(Modifier.padding(16.dp)) {
-                            PromptStep("01", "风格", "电影感 / 写实 / 动画 / 水墨 / 胶片")
-                            PromptStep("02", "外貌特征", "角色编辑里的「外貌特征」原样带入；没填就用角色描述")
-                            PromptStep("03", "场景", "状态卡里的当前场景，换场时必须更新，没变才沿用上一轮")
-                            PromptStep("04", "表情与距离", "由 [m] [d] [de] [shame] 翻译成表情、姿势、站得多近")
-                            PromptStep("05", "这一幕", "最近两轮对话里正在发生的事，作为画面主体")
-                            PromptStep("06", "构图", "默认单人半身；出现牵手、拥抱、并肩时自动切双人")
-                            val lookSubject = vm.chatOf(vm.activeChatId)?.let { vm.speakerOf(it) }
-                            if (lookSubject != null && lookSubject.appearance.isBlank()) {
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    "「${lookSubject.name}」还没单独填外貌，出图只能拿角色描述凑，" +
-                                        "脸会每张都不一样。去角色编辑的「外貌特征」补一句（发型、眼睛、常穿什么）会稳很多。",
-                                    style = TextStyle(
-                                        fontFamily = Body, fontSize = 10.sp,
-                                        color = Ink.Gold, lineHeight = 15.sp
-                                    )
-                                )
-                            }
-                            Spacer(Modifier.height(4.dp))
+                    // 六步说明 + 上一次的原文，两块都收起来，省下大半屏
+                    ExpandableSection(
+                        title = "六步拼装顺序",
+                        subtitle = "风格 → 外貌 → 场景 → 表情 → 这一幕 → 构图"
+                    ) {
+                        PromptStep("01", "风格", "电影感 / 写实 / 动画 / 水墨 / 胶片")
+                        PromptStep("02", "外貌特征", "角色编辑里的「外貌特征」原样带入；没填就用角色描述")
+                        PromptStep("03", "场景", "状态卡里的当前场景，换场时必须更新，没变才沿用上一轮")
+                        PromptStep("04", "表情与距离", "由 [m] [d] [de] [shame] 翻译成表情、姿势、站得多近")
+                        PromptStep("05", "这一幕", "最近两轮对话里正在发生的事，作为画面主体")
+                        PromptStep("06", "构图", "默认单人半身；出现牵手、拥抱、并肩时自动切双人")
+                        val lookSubject = vm.chatOf(vm.activeChatId)?.let { vm.speakerOf(it) }
+                        if (lookSubject != null && lookSubject.appearance.isBlank()) {
+                            Spacer(Modifier.height(8.dp))
                             Text(
-                                "末尾固定加 no text / no watermark，避免模型在画面里写字。",
-                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                                "「${lookSubject.name}」还没单独填外貌，出图只能拿角色描述凑，" +
+                                    "脸会每张都不一样。去角色编辑的「外貌特征」补一句（发型、眼睛、常穿什么）会稳很多。",
+                                style = TextStyle(
+                                    fontFamily = Body, fontSize = 10.sp,
+                                    color = Ink.Gold, lineHeight = 15.sp
+                                )
                             )
-                            Spacer(Modifier.height(12.dp))
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
-                            Spacer(Modifier.height(10.dp))
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { promptOpen = !promptOpen }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "查看上一次实际发出的提示词",
-                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold)
-                                )
-                                Spacer(Modifier.weight(1f))
-                                Chevron(up = promptOpen)
-                            }
-                            if (promptOpen) {
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    vm.lastImagePrompt.ifBlank { "还没有出过图。到聊天页点输入框左侧的 ◈ 试一张。" },
-                                    style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint, lineHeight = 15.sp)
-                                )
-                            }
                         }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "末尾固定加 no text / no watermark，避免模型在画面里写字。",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    ExpandableSection(
+                        title = "上一次实际发出的提示词",
+                        subtitle = "调试用 · 点开看原文"
+                    ) {
+                        Text(
+                            vm.lastImagePrompt.ifBlank { "还没有出过图。到聊天页点输入框左侧的 ◈ 试一张。" },
+                            style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint, lineHeight = 15.sp)
+                        )
                     }
                     Spacer(Modifier.height(26.dp))
                 }
@@ -1558,115 +1544,106 @@ private fun ModelPickerDialog(
         val key = q.trim()
         if (key.isEmpty()) models else models.filter { it.id.contains(key, ignoreCase = true) }
     }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(
+    JingDialog(onDismiss = onDismiss) {
+        Column(
             Modifier
-                .fillMaxSize()
-                .background(Color(0xC8000000))
-                .clickable(onClick = onDismiss)
-                .padding(horizontal = 18.dp, vertical = 60.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Ink.Surface)
+                .border(1.dp, Ink.Line, RoundedCornerShape(20.dp))
+                .clickable(enabled = false) {}
+                .padding(16.dp)
         ) {
-            Column(
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    if (models.size > 30) "显示前 30 个" else "${models.size} 个",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Ink.Surface)
-                    .border(1.dp, Ink.Line, RoundedCornerShape(20.dp))
-                    .clickable(enabled = false) {}
-                    .padding(16.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Ink.SurfaceHi)
+                    .border(1.dp, Ink.LineSoft, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (q.isEmpty()) {
                     Text(
-                        title,
-                        style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        if (models.size > 30) "显示前 30 个" else "${models.size} 个",
-                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                        "搜索模型名",
+                        style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint)
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Ink.SurfaceHi)
-                        .border(1.dp, Ink.LineSoft, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    if (q.isEmpty()) {
-                        Text(
-                            "搜索模型名",
-                            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint)
-                        )
-                    }
-                    BasicTextField(
-                        value = q,
-                        onValueChange = { q = it },
-                        textStyle = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text),
-                        cursorBrush = SolidColor(Ink.Gold),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.fillMaxWidth().height(360.dp)) {
-                    items(shown.take(30), key = { it.id }) { m ->
-                        val on = m.id == current
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (on) Ink.SurfaceMax else Color.Transparent)
-                                .clickable { onPick(m.id) }
-                                .padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
+                BasicTextField(
+                    value = q,
+                    onValueChange = { q = it },
+                    textStyle = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text),
+                    cursorBrush = SolidColor(Ink.Gold),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(Modifier.fillMaxWidth().height(360.dp)) {
+                items(shown.take(30), key = { it.id }) { m ->
+                    val on = m.id == current
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (on) Ink.SurfaceMax else Color.Transparent)
+                            .clickable { onPick(m.id) }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                m.id,
+                                style = TextStyle(
+                                    fontFamily = Body, fontSize = 12.5.sp,
+                                    color = if (on) Ink.Gold else Ink.Text
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (m.contextTokens != null) {
                                 Text(
-                                    m.id,
-                                    style = TextStyle(
-                                        fontFamily = Body, fontSize = 12.5.sp,
-                                        color = if (on) Ink.Gold else Ink.Text
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    "≈${m.contextTokens / 1000}K 上下文",
+                                    style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
                                 )
-                                if (m.contextTokens != null) {
-                                    Text(
-                                        "≈${m.contextTokens / 1000}K 上下文",
-                                        style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
-                                    )
-                                }
                             }
-                            if (on) {
-                                Text("使用中", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
-                            }
+                        }
+                        if (on) {
+                            Text("使用中", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, Ink.Line, RoundedCornerShape(10.dp))
-                            .clickable { onReload() }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Text("重新拉取", style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold))
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onDismiss() }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Text("关闭", style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim))
-                    }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.dp, Ink.Line, RoundedCornerShape(10.dp))
+                        .clickable { onReload() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("重新拉取", style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold))
+                }
+                Spacer(Modifier.weight(1f))
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onDismiss() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("关闭", style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim))
                 }
             }
         }
@@ -1689,24 +1666,15 @@ private fun ImageModelPicker(
     onReload: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color(0xC8000000))
-                .clickable(onClick = onDismiss)
-                .padding(horizontal = 18.dp, vertical = 60.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            ImageModelCard(
-                models = models,
-                current = current,
-                isImage = isImage,
-                onPick = onPick,
-                onReload = onReload,
-                onDismiss = onDismiss
-            )
-        }
+    JingDialog(onDismiss = onDismiss) {
+        ImageModelCard(
+            models = models,
+            current = current,
+            isImage = isImage,
+            onPick = onPick,
+            onReload = onReload,
+            onDismiss = onDismiss
+        )
     }
 }
 
@@ -1915,13 +1883,16 @@ private val QUALITIES = listOf(
  */
 @Composable
 private fun SettingsEntry(title: String, desc: String, onClick: () -> Unit) {
+    // 按下去缩一点再弹回来：整页只有三个入口，点错很烦，物理反馈比水波纹更明确
+    val press = remember { MutableInteractionSource() }
     Row(
         Modifier
             .fillMaxWidth()
+            .pressScale(press)
             .clip(RoundedCornerShape(14.dp))
             .background(Ink.Surface)
             .border(1.dp, Ink.Line, RoundedCornerShape(14.dp))
-            .clickable { onClick() }
+            .clickable(interactionSource = press, indication = null) { onClick() }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

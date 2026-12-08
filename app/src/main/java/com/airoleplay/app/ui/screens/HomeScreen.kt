@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +50,7 @@ import com.airoleplay.app.data.World
 import com.airoleplay.app.ui.components.Avatar
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.GlassCard
+import com.airoleplay.app.ui.components.StaggerIn
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.Pill
 import com.airoleplay.app.ui.components.Portrait
@@ -194,10 +196,13 @@ fun HomeScreen(
             }
 
             if (tab == "characters") {
-                items(data.characters, key = { it.id }) { c ->
-                    // 卡片上的数字是「玩到哪了」，取最近一份存档；没玩过就显示模板初始状态
-                    val latest = data.saves.filter { it.ownerId == c.id }.maxByOrNull { it.updatedAt }
-                    CharacterRow(c, latest?.state, onClick = { onOpenCharacter(c.id) })
+                itemsIndexed(data.characters, key = { _, c -> c.id }) { i, c ->
+                    // 依次淡上来，像一叠卡片被摊开；只在前几项错开，后面的直接出现
+                    StaggerIn(i) {
+                        // 卡片上的数字是「玩到哪了」，取最近一份存档；没玩过就显示模板初始状态
+                        val latest = data.saves.filter { it.ownerId == c.id }.maxByOrNull { it.updatedAt }
+                        CharacterRow(c, latest?.state, onClick = { onOpenCharacter(c.id) })
+                    }
                     Spacer(Modifier.height(10.dp))
                 }
                 item {

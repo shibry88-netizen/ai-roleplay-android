@@ -29,6 +29,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Ink
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 
 enum class NavKind { Home, Chat, World, Template, Settings }
 
@@ -120,21 +129,36 @@ fun JingBottomBar(current: NavKind, onSelect: (NavKind) -> Unit, bottomInset: In
             )
             items.forEach { (kind, glyph, name) ->
                 val active = kind == current
+                // 切页时图标抬一点、颜色渐变，而不是整块瞬间换色。
+                // 底部栏一直在视野里，硬切最容易被眼睛抓到。
+                val lift by animateFloatAsState(
+                    targetValue = if (active) 1f else 0f,
+                    animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
+                    label = "nav-lift"
+                )
+                val tint by animateColorAsState(
+                    targetValue = if (active) Ink.Gold else Ink.TextFaint,
+                    animationSpec = tween(Motion.BASE, easing = Motion.Enter),
+                    label = "nav-tint"
+                )
+                val press = remember { MutableInteractionSource() }
                 Column(
                     Modifier
+                        .pressScale(press, pressedScale = 0.92f)
+                        .graphicsLayer { translationY = -2.5.dp.toPx() * lift }
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSelect(kind) }
+                        .clickable(interactionSource = press, indication = null) { onSelect(kind) }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    NavGlyph(kind, if (active) Ink.Gold else Ink.TextFaint)
+                    NavGlyph(kind, tint)
                     Text(
                         name,
                         style = TextStyle(
                             fontFamily = Body,
                             fontSize = 10.sp,
                             letterSpacing = 1.sp,
-                            color = if (active) Ink.Gold else Ink.TextFaint,
+                            color = tint,
                             fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
                         ),
                         maxLines = 1,

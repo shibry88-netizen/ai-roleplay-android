@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,7 +94,10 @@ fun GlassCard(
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(corner.dp)
+    // 能点的卡片按下时缩一点。纯展示的卡片没有 clickable，press 永远是 false，不会动
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val base = modifier
+        .pressScale(press)
         .clip(shape)
         .background(color)
         .border(1.dp, borderColor, shape)
@@ -101,8 +105,17 @@ fun GlassCard(
             when {
                 // 有长按才用 combinedClickable：普通点击的 ripple 与语义不变，长按方只是多一个手势
                 onClick != null && onLongClick != null ->
-                    it.combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                onClick != null -> it.clickable { onClick() }
+                    it.combinedClickable(
+                        interactionSource = press,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = onClick,
+                        onLongClick = onLongClick
+                    )
+                onClick != null -> it.clickable(
+                    interactionSource = press,
+                    indication = androidx.compose.foundation.LocalIndication.current,
+                    onClick = onClick
+                )
                 else -> it
             }
         }

@@ -31,6 +31,7 @@ import androidx.compose.ui.window.Dialog
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.SaveSlot
 import com.airoleplay.app.ui.components.GhostButton
+import com.airoleplay.app.ui.components.JingDialog
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
@@ -52,7 +53,7 @@ fun SavePickerDialog(
     onDismiss: () -> Unit
 ) {
     val maxH = LocalConfiguration.current.screenHeightDp.dp * 0.72f
-    Dialog(onDismissRequest = onDismiss) {
+    JingDialog(onDismiss = onDismiss) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -146,7 +147,7 @@ fun SaveScopeDialog(
     onPick: (AppViewModel.SaveScope) -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
+    JingDialog(onDismiss = onDismiss) {
         Column(
             Modifier
                 .fillMaxWidth()

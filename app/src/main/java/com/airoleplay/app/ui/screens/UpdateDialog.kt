@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.net.Announcement
 import com.airoleplay.app.net.UpdateInfo
@@ -49,7 +50,12 @@ fun UpdateDialog(vm: AppViewModel, info: UpdateInfo) {
     val progress = vm.updateProgress
     val err = vm.updateError
 
-    Dialog(onDismissRequest = { if (progress == null) vm.dismissUpdate() }) {
+    Dialog(
+        // 点弹窗外不关：启动时手指还在屏幕上，很容易一碰就把它收掉。
+        // 返回键仍然可以关，但只关这一次，不写「稍后」。
+        onDismissRequest = { if (progress == null) vm.hideUpdate() },
+        properties = DialogProperties(dismissOnClickOutside = false)
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()

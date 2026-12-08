@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
@@ -155,9 +156,15 @@ class AppViewModel @JvmOverloads constructor(
                 }
             }
             // 打开软件就查一次更新与公告。失败静默 —— 查不到不该弹错误打断用户。
+            //
+            // 两个请求并行，但公告最多等 5 秒，且**等齐了再一起交给界面**。
+            // 原来先 set update 再 set announcements：更新弹窗刚冒出来，
+            // 公告一到就被顶掉，看起来就是「更新提示闪了一下就没了」。
             viewModelScope.launch {
-                updater.check().onSuccess { update = it }
-                updater.announcements().onSuccess { announcements = it }
+                val up = async { updater.check() }
+                val ann = withTimeoutOrNull(5_000) { updater.announcements() }
+                announcements = ann?.getOrNull().orEmpty()
+                update = up.await().getOrNull()
             }
             // 技能是「云端库 + 本地副本」：先用手上的，再悄悄对一次云端。
             if (cloud.loggedIn) refreshSkills()
@@ -167,6 +174,16 @@ class AppViewModel @JvmOverloads constructor(
     /** 用户点了「稍后」：这个版本不再弹。 */
     fun dismissUpdate() {
         update?.let { updater.dismiss(it.version) }
+        update = null
+    }
+
+    /**
+     * 只是这一次把弹窗收起来，不记住「稍后」。
+     *
+     * 点弹窗外、按返回键都走这里：下次启动还会提示。
+     * 以前这些路径也写 dismissed，误触一次就再也收不到这个版本了。
+     */
+    fun hideUpdate() {
         update = null
     }
 

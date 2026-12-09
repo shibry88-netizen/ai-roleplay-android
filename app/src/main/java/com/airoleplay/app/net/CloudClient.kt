@@ -245,6 +245,14 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
 
     // ---------- 底层 ----------
 
+    /**
+     * query 值单独编码。
+     *
+     * key 拼进 URL 再交给 OkHttp 是不够的：它只编码非 ASCII，`&`、`+`、`#` 会原样保留，
+     * 一个带 `&` 的 key 就能把参数拆成两半，服务端读到的是截断后的 key。
+     */
+    private fun q(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
+
     private fun build(method: String, path: String, body: okhttp3.RequestBody? = null, auth: Boolean = true): Request {
         val b = Request.Builder().url(base + path).method(method, body)
         if (auth) token?.let { b.header("Authorization", "Bearer $it") }
@@ -393,12 +401,12 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
 
     suspend fun putObject(kind: String, key: String, bytes: ByteArray): Result<Unit> = io {
         val body = bytes.toRequestBody("application/octet-stream".toMediaType())
-        execAuth(build("PUT", "/api/v1/storage/object?kind=$kind&key=$key", body))
+        execAuth(build("PUT", "/api/v1/storage/object?kind=$kind&key=${q(key)}", body))
         Unit
     }
 
     suspend fun getObject(kind: String, key: String): Result<ByteArray> = io {
-        val req = build("GET", "/api/v1/storage/object?kind=$kind&key=$key")
+        val req = build("GET", "/api/v1/storage/object?kind=$kind&key=${q(key)}")
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw parseError(resp.code, resp.body?.string().orEmpty())
             resp.body?.bytes() ?: ByteArray(0)
@@ -406,7 +414,7 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
     }
 
     suspend fun deleteObject(kind: String, key: String): Result<Unit> = io {
-        execAuth(build("DELETE", "/api/v1/storage/object?kind=$kind&key=$key"))
+        execAuth(build("DELETE", "/api/v1/storage/object?kind=$kind&key=${q(key)}"))
         Unit
     }
 

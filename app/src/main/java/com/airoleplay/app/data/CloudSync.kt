@@ -45,12 +45,20 @@ class CloudSync(
 
     // ---------- 本地清单 ----------
 
-    private fun safeId(id: String): String {
-        val cleaned = id.map { c ->
-            if (c.isLetterOrDigit() || c == '-' || c == '_' || c == '.') c else '_'
-        }.joinToString("")
-        val trimmed = cleaned.takeLast(72)
-        return if (trimmed.firstOrNull()?.isLetterOrDigit() == true) trimmed else "x$trimmed"
+    companion object {
+        /**
+         * 把任意 id 压成服务端认的 key 片段：`[A-Za-z0-9._-]`，首字符必须是字母或数字。
+         *
+         * 不能用 `isLetterOrDigit()`：它对中文、全角字母、假名都返回 true，中文 id 会被原样留下，
+         * 服务端按「key 不合法」把整次同步拒掉，而报错文案完全指向不了真正的原因。
+         * 长度留 72：加 `c_`/`a_` 这类前缀后仍远小于服务端的 128。
+         */
+        internal fun safeId(id: String): String {
+            fun ascii(c: Char) = c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9'
+            val cleaned = id.map { c -> if (ascii(c) || c == '-' || c == '_' || c == '.') c else '_' }.joinToString("")
+            val trimmed = cleaned.takeLast(72)
+            return if (trimmed.firstOrNull()?.let(::ascii) == true) trimmed else "x$trimmed"
+        }
     }
 
     private fun manifest(): Map<String, Pair<String, ByteArray>> {

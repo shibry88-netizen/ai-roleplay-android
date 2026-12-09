@@ -402,6 +402,12 @@ fun CharacterEditScreen(
                 }
 
                 item {
+                    // 事实卡紧跟数值区：两者都是「结构化的设定」，和上面的散文人设分开看。
+                    FactSection(draft.facts) { draft = draft.copy(facts = it) }
+                    Spacer(Modifier.height(30.dp))
+                }
+
+                item {
                     Box(
                         Modifier
                             .fillMaxWidth()

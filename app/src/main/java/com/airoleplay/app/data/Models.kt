@@ -74,6 +74,73 @@ data class StatDef(
     fun valueOf(vars: Map<String, Int>): Int = clamp(vars[key] ?: start)
 }
 
+/**
+ * 事实卡的一条：键 + 值。
+ *
+ * 「称呼 / 阿澈」「禁忌 / 不要提她母亲」这种。键是这段关系里的**属性名**，
+ * 值是已经确定的内容，两者都不允许为空，也不允许键重复。
+ */
+@Serializable
+data class Fact(val key: String, val value: String) {
+    /** 清洗后的单行文本，进提示词用。 */
+    fun line(): String {
+        val c = clean()
+        return "${c.key}：${c.value}"
+    }
+
+    /**
+     * 去首尾空白，并把内部的换行压成单个空格。
+     *
+     * 换行必须压掉：事实卡在提示词里是「一行一条」，一条里混进换行会让模型以为
+     * 下面那半截是另一条事实。
+     */
+    fun clean(): Fact = Fact(
+        key = key.trim(),
+        value = value.replace(Regex("""\s*\n+\s*"""), " ").trim()
+    )
+
+    /** 空键或空值都不成立，调用方据此拒绝写入。 */
+    fun valid(): Boolean {
+        val c = clean()
+        return c.key.isNotEmpty() && c.value.isNotEmpty()
+    }
+
+    companion object {
+        /** 一张卡最多几条。注意力限制，不是技术限制。 */
+        const val MAX = 8
+
+        /** 键最长字数。「称呼」「喜欢的东西」够用，再长就不是键了。 */
+        const val KEY_MAX = 8
+
+        /** 值最长字数。压得住一句完整的设定，放不下一段散文。 */
+        const val VALUE_MAX = 60
+
+        private val breakRe = Regex("""\s*\n+\s*""")
+
+        /**
+         * 清洗整张表：去无效、去重（同名键保留先出现的）、截到上限。
+         *
+         * UI 已经在弹窗里拦过一遍，这里是最后一道——旧存档、手工改过的 JSON、
+         * 或者哪个还没改到的入口，都不该让脏数据进提示词。长度也在这里截：
+         * 一条被塞进几千字的事实卡能把整轮上下文顶掉。
+         */
+        fun cleanAll(list: List<Fact>): List<Fact> {
+            val seen = mutableSetOf<String>()
+            return list.asSequence()
+                .map {
+                    Fact(
+                        key = it.key.trim().take(KEY_MAX),
+                        value = it.value.replace(breakRe, " ").trim().take(VALUE_MAX)
+                    )
+                }
+                .filter { it.key.isNotEmpty() && it.value.isNotEmpty() }
+                .filter { seen.add(it.key) }
+                .take(MAX)
+                .toList()
+        }
+    }
+}
+
 @Serializable
 data class Character(
     val id: String,
@@ -106,9 +173,19 @@ data class Character(
     val avatar: String? = null,
     val state: CharState = CharState(),
     /**
-     * 自定义数值定义。随角色卡走，也随存档快照走——开局以后改模板不会影响这一局。
+     * 角色卡自定义数值的定义表。随角色卡走，也随存档快照走——开局以后改模板不会影响这一局。
      */
     val stats: List<StatDef> = emptyList(),
+    /**
+     * 事实卡：这段关系里已经确立、不该再变的事（称呼、喜好、禁忌）。
+     *
+     * 和 [summary] / [MemoryNode] 的区别是「形态」而不是「时间」：那两层是散文，
+     * 会被「最近 6 条」淘汰、会被摘要压掉细节、也允许模型重述；这里是一行一个键值，
+     * 永远注入、不得改写。`称呼：阿澈` 比「她说过想让你叫她阿澈」短，也稳得多。
+     *
+     * 上限 [Fact.MAX] 条不是技术限制，是注意力限制。
+     */
+    val facts: List<Fact> = emptyList(),
     val worldRefs: List<String> = emptyList(),
     val quickReplies: List<String> = emptyList(),
     val builtIn: Boolean = false,
@@ -123,12 +200,17 @@ data class Character(
      *  - avatar：本机文件路径（如 /data/user/0/...），对方设备上不存在，传了只会变成空白。
      *  - worldRefs：本机世界书 id，对方没有对应世界书，引用会悬空。
      *
+     * 事实卡同样要抹：「称呼：阿澈」「我们约好下周去看海」是**我和她之间**的事，
+     * 模板是给陌生人用的，带上去既泄露隐私，又会让取用者被叫成一个陌生名字。
+     * 角色本身的设定由 desc / persona / supplement 承载，不靠事实卡。
+     *
      * 对话记录与记忆不在 Character 里，本来就不会随模板上传。
      */
     fun forTemplate(): Character = copy(
         state = CharState(),
         avatar = null,
         worldRefs = emptyList(),
+        facts = emptyList(),
         builtIn = false
     )
 }

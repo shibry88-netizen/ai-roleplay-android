@@ -2,6 +2,7 @@ package com.airoleplay.app.domain
 
 import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
+import com.airoleplay.app.data.Fact
 import com.airoleplay.app.data.MemoryNode
 import com.airoleplay.app.data.PlayerProfile
 import com.airoleplay.app.data.StateDelta
@@ -142,7 +143,14 @@ object Prompt {
          */
         skills: List<Pair<String, String>> = emptyList(),
         /** 角色卡自定义数值的定义表。空表示这张卡没定义，整段不出现。 */
-        stats: List<StatDef> = emptyList()
+        stats: List<StatDef> = emptyList(),
+        /**
+         * 事实卡：已确立、不得改写的关系事实（称呼、喜好、禁忌）。
+         *
+         * 空表示这张卡没写事实卡，整段不出现。位置刻意放在记忆之后、补充设定之前：
+         * 提示词的优先级是越靠后越高，事实卡必须在记忆后面才能压住过时的摘要。
+         */
+        facts: List<Fact> = emptyList()
     ): String = buildString {
         if (skills.isNotEmpty()) {
             appendLine("【技能】")
@@ -265,6 +273,19 @@ object Prompt {
             appendLine("【对话记忆】（最近发生的事，比核心记忆更细；两者冲突时以对话记忆为准）")
             // 调用方已经挑过一轮，这里的上限只是防止异常数据把 prompt 撑爆
             memories.takeLast(20).forEach { appendLine("- ${it.text}") }
+            appendLine()
+        }
+
+        // 事实卡夹在记忆和补充设定之间，这是算过的位置。
+        //
+        // 提示词的优先级是越靠后越高（【补充设定】的注释写明「优先级高于上面的描述」）。
+        // 事实卡如果放在记忆前面，一句过时的摘要就能把「称呼：阿澈」盖掉——
+        // 而「不得改写」正是这个功能存在的理由。放在这里，冲突时模型以事实为准；
+        // 补充设定留在最后，用户的临时规则照旧压得过事实卡。
+        val factList = Fact.cleanAll(facts)
+        if (factList.isNotEmpty()) {
+            appendLine("【事实】（你们之间已经确立的事实，不得改写、不得遗忘、不得否认；与上面的记忆冲突时以此为准）")
+            factList.forEach { appendLine(it.line()) }
             appendLine()
         }
 

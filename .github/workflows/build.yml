@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.24.0'
+      VERSION_NAME: '3.25.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,7 +81,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
-          NOTES='境 3.24.0：云端服务整体搬到新服务器，下载改走 jingdl.lucifer.yoga，国内访问更稳。模板库与云存储改为登录可见——未登录不再能看到云端模板，点进模板页只有一张登录引导；登录后一切照旧，已登录的账号不需要重新登录。'
+          NOTES='境 3.25.0：新增事实卡。称呼、喜好、禁忌这类已经确立的事，现在可以在角色编辑页单独写成键值对（最多 8 条），每轮都发给她，不会被记忆挤掉、也不会被改写。位置放在记忆之后，冲突时以事实为准。事实卡只存在这台手机上，不会随模板分享给别人。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

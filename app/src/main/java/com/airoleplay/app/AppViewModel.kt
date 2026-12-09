@@ -896,7 +896,10 @@ class AppViewModel @JvmOverloads constructor(
             plansTomorrow = PlanBook.tomorrow(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
             // 技能原文放在系统提示最前面：用户要的是「AI 先读技能再说话」。
             skills = enabledSkillsOf(chat.id).map { it.name to SkillText.full(it) },
-            stats = character?.stats.orEmpty()
+            stats = character?.stats.orEmpty(),
+            // 事实卡跟存档快照里的那份角色走（上面 character 已经是 save 优先），
+            // 所以回溯旧存档时，称呼、约定也会跟着回到当时的样子。
+            facts = character?.facts.orEmpty()
         )
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }

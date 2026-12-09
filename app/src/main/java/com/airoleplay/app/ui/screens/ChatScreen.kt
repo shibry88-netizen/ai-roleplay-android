@@ -1245,15 +1245,26 @@ private fun ImpersonateChip(busy: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            "✎",
-            style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold.copy(alpha = alpha))
-        )
+        PenGlyph(Ink.Gold.copy(alpha = alpha))
         Spacer(Modifier.width(5.dp))
         Text(
             if (busy) "正在想…" else "替我说",
             style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Gold.copy(alpha = alpha))
         )
+    }
+}
+
+/** 手绘的笔尖：和相机、技能图标同一套线条语汇，比字体里的符号更贴主题。 */
+@Composable
+private fun PenGlyph(tint: Color, size: Int = 12) {
+    Canvas(Modifier.size(size.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = 1.35.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawLine(tint, Offset(w * 0.80f, h * 0.18f), Offset(w * 0.34f, h * 0.64f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.34f, h * 0.64f), Offset(w * 0.18f, h * 0.84f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.18f, h * 0.84f), Offset(w * 0.40f, h * 0.78f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        drawLine(tint, Offset(w * 0.40f, h * 0.78f), Offset(w * 0.34f, h * 0.64f), strokeWidth = stroke.width, cap = StrokeCap.Round)
     }
 }
 

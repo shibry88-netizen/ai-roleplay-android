@@ -94,7 +94,14 @@ class TrendShot {
     }
 
     @Test
-    fun chatWithAssistAndTrend() {
+    fun chatWithAssistAndTrend() = captureChat("build/shots/74-chat-assist.png")
+
+    /** 320dp 窄屏：顶栏四个胶囊会不会把标题挤没。 */
+    @Test
+    @Config(sdk = [33], qualifiers = "w320dp-h640dp-xhdpi")
+    fun chatNarrow() = captureChat("build/shots/75-chat-320.png")
+
+    private fun captureChat(out: String) {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = AppViewModel(app, quiet = true)
         val chatId = vm.startChat("c_livia", "莉薇娅")
@@ -114,6 +121,6 @@ class TrendShot {
         )
         rule.setContent { JingTheme { ChatScreen(vm, chatId, {}, {}) } }
         rule.waitForIdle()
-        rule.onRoot().captureRoboImage("build/shots/74-chat-assist.png")
+        rule.onRoot().captureRoboImage(out)
     }
 }

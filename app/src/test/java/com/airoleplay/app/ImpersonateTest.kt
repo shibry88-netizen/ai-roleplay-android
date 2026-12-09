@@ -72,6 +72,12 @@ class ImpersonateTest {
     }
 
     @Test
+    fun stripsStateBlockThatModelAppended() {
+        val raw = "「我陪你。」\n<state>{\"m\":50,\"d\":20}</state>"
+        assertEquals("我陪你。", Impersonate.clean(raw, "莉娅", "阿澈"))
+    }
+
+    @Test
     fun blankStaysBlank() {
         assertEquals("", Impersonate.clean("   ", "莉娅", "阿澈"))
         assertEquals("", Impersonate.clean("“”", "莉娅", "阿澈"))

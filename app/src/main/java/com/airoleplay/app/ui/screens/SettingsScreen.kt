@@ -1620,10 +1620,11 @@ fun SettingsScreen(
                             Slider(
                                 value = ttsCfg.rate,
                                 onValueChange = {
-                                    val v = (it * 10).toInt() / 10f
-                                    ttsCfg = ttsCfg.copy(rate = v)
-                                    vm.saveTtsConfig(ttsCfg)
+                                    ttsCfg = ttsCfg.copy(rate = (it * 10).toInt() / 10f)
                                 },
+                                // 拖的过程中只改内存，松手才落盘：滑杆一秒能发几十次事件，
+                                // 每次都写一遍 SharedPreferences 没必要
+                                onValueChangeFinished = { vm.saveTtsConfig(ttsCfg) },
                                 valueRange = 0.7f..1.5f,
                                 colors = SliderDefaults.colors(
                                     thumbColor = Ink.Gold,

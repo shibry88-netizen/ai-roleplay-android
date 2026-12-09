@@ -59,7 +59,9 @@ object Impersonate {
      *  - 写完玩家的话，顺手接着写角色的反应（从角色名 + 冒号那一行截断）。
      */
     fun clean(raw: String, charName: String, playerName: String): String {
-        var text = raw.trim()
+        // 系统提示要求每轮带 <state>，模型替写时也可能顺手附一个。
+        // 先把状态块剥掉，否则输入框里会出现一段 JSON。
+        var text = Prompt.splitState(raw).first.trim()
         if (text.isEmpty()) return ""
 
         // 只取第一段：模型偶尔会给出两三个备选，用空行隔开

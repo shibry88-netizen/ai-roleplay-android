@@ -5,6 +5,7 @@ import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.MemoryNode
 import com.airoleplay.app.data.PlayerProfile
 import com.airoleplay.app.data.StateDelta
+import com.airoleplay.app.data.StatDef
 import com.airoleplay.app.data.World
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -139,7 +140,9 @@ object Prompt {
          * 正文由调用方从云端原样取回，这里不做任何改写、摘要或截断——技能靠措辞约束
          * 模型，动一个字都可能变味。放在最前面，是因为用户要的是「AI 先读技能再说话」。
          */
-        skills: List<Pair<String, String>> = emptyList()
+        skills: List<Pair<String, String>> = emptyList(),
+        /** 角色卡自定义数值的定义表。空表示这张卡没定义，整段不出现。 */
+        stats: List<StatDef> = emptyList()
     ): String = buildString {
         if (skills.isNotEmpty()) {
             appendLine("【技能】")
@@ -221,6 +224,25 @@ object Prompt {
         if (state.thought.isNotBlank()) appendLine("她上一轮没说完的心里话：${state.thought}")
         appendLine()
 
+        if (stats.isNotEmpty()) {
+            appendLine("【自定义数值】（这张卡自己定义的量，和上面的状态值一样必须随剧情变化）")
+            stats.forEach { st ->
+                val v = st.valueOf(state.vars)
+                val band = st.bandOf(v)
+                val tail = buildString {
+                    if (band.isNotBlank()) append("，此刻「$band」")
+                    append("；单轮最多 ±${st.pace}")
+                }
+                appendLine("- ${st.name}（${st.key}）：$v / ${st.max}$tail")
+                if (st.hint.isNotBlank()) appendLine("  ${st.hint.trim()}")
+            }
+            // 只给数字模型不会用。明确告诉它「变化写在哪、写错会怎样」，
+            // 并且说清「没变化就别写」——否则它每轮都给一遍 0，白占 token。
+            appendLine("变化写进状态块的 v，例如 \"v\":{\"${stats.first().key}\":3}；没有变化就不要写这个键。")
+            appendLine("只认上面列出的键：编造的键会被丢弃，中文名不行，必须用括号里的英文 key。这些值同样要体现在台词与动作里，不能只在数字上变。")
+            appendLine()
+        }
+
         if (worlds.isNotEmpty()) {
             appendLine("【世界模板】")
             worlds.forEach { w ->
@@ -284,7 +306,9 @@ object Prompt {
 
         appendLine("【输出格式】")
         appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
-        appendLine("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null}</state>")
+        // 有自定义数值时把 v 写进示例：只写在说明里，模型经常整轮都不带这个键。
+        val vDemo = if (stats.isEmpty()) "" else ",\"v\":{\"${stats.first().key}\":0}"
+        appendLine("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null$vDemo}</state>")
         // 模型会从角色卡示例里学会 <<<AT_BEG>>> / <<<AT_END>>>，把一轮写成好几段，
         // 状态块夹在中间。这不在境的协议里，写进去只会原样显示给玩家。
         appendLine("一轮只输出一个状态块，且在开头。不要输出 <<<AT_BEG>>>、<<<AT_END>>> 之类的分段标记——境不认这种格式。")
@@ -570,6 +594,12 @@ object Prompt {
                 planObj?.get(key)?.jsonPrimitive?.contentOrNull
             }.getOrNull()?.takeIf { it.isNotBlank() }
 
+            // v 是自定义数值：只做粗解析，范围与合法键名留给 apply 去裁。
+            val vars = (obj["v"] as? JsonObject)?.mapNotNull { (k, el) ->
+                val iv = runCatching { el.jsonPrimitive.intOrNull }.getOrNull() ?: return@mapNotNull null
+                k to iv.coerceIn(-8, 8)
+            }?.toMap().orEmpty()
+
             StateDelta(
                 m = v("m").coerceIn(-8, 8),
                 d = v("d").coerceIn(-8, 8),
@@ -582,7 +612,8 @@ object Prompt {
                 frame = s("frame")?.let { langGuard(it) },
                 planWhen = planStr("when"),
                 planWhat = planStr("what"),
-                planDone = planStr("done")
+                planDone = planStr("done"),
+                vars = vars
             )
         } catch (t: Throwable) {
             null
@@ -652,13 +683,36 @@ object Prompt {
         return t.lowercase().take(80)
     }
 
-    fun apply(state: CharState, delta: StateDelta): CharState = state.copy(
-        m = (state.m + delta.m).coerceIn(0, 100),
-        d = (state.d + delta.d).coerceIn(0, 100),
-        de = (state.de + delta.de).coerceIn(0, 100),
-        shame = (state.shame + delta.shame).coerceIn(0, 100),
-        scene = delta.scene ?: state.scene,
-        thought = delta.thought ?: state.thought,
-        outfit = delta.outfit ?: state.outfit
-    )
+    /**
+     * 把增量落到状态上。
+     *
+     * [stats] 是角色卡的定义表，三件事全靠它：
+     *  - 只认定义过的 key，模型编的键直接丢（否则存档里会攒一堆没主的数字）；
+     *  - 单轮步长夹到 ±pace，防它一次把好感从 10 拉到 90；
+     *  - 夹到 min..max。
+     */
+    fun apply(state: CharState, delta: StateDelta, stats: List<StatDef> = emptyList()): CharState {
+        val vars = if (stats.isEmpty() || delta.vars.isEmpty()) {
+            state.vars
+        } else {
+            val next = state.vars.toMutableMap()
+            stats.forEach { def ->
+                val d = delta.vars[def.key] ?: return@forEach
+                if (d == 0) return@forEach
+                val cur = state.vars[def.key] ?: def.start
+                next[def.key] = def.clamp(cur + d.coerceIn(-def.pace, def.pace))
+            }
+            next
+        }
+        return state.copy(
+            m = (state.m + delta.m).coerceIn(0, 100),
+            d = (state.d + delta.d).coerceIn(0, 100),
+            de = (state.de + delta.de).coerceIn(0, 100),
+            shame = (state.shame + delta.shame).coerceIn(0, 100),
+            scene = delta.scene ?: state.scene,
+            thought = delta.thought ?: state.thought,
+            outfit = delta.outfit ?: state.outfit,
+            vars = vars
+        )
+    }
 }

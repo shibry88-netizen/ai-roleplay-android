@@ -237,10 +237,16 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                             fadeOut(tween(220, easing = dropEase)) +
                                 slideOutHorizontally(tween(280, easing = dropEase)) { it / 6 }
                         }
-                        (
+                        // 手势把旧页推走以后，新页只淡入，不再从 0.978 放大。
+                        // 放大一帧就要把整页画进离屏层，正好压在松手那一下，
+                        // 看起来就是「滑到一半卡住」。
+                        val enter = if (gestureSettled) {
+                            fadeIn(tween(170, easing = dropEase))
+                        } else {
                             fadeIn(tween(280, delayMillis = 60, easing = focusEase)) +
                                 scaleIn(tween(340, easing = focusEase), initialScale = 0.978f)
-                            ).togetherWith(exit)
+                        }
+                        enter.togetherWith(exit)
                     }
                 },
                 label = "route"

@@ -18,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -77,15 +79,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.airoleplay.app.AppViewModel
+import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ChatMessage
 import com.airoleplay.app.data.GroupChat
 import com.airoleplay.app.data.StateCard
+import com.airoleplay.app.data.StatDef
 import com.airoleplay.app.ui.components.Avatar
 import com.airoleplay.app.ui.components.bubbleShape
 import com.airoleplay.app.ui.components.Backdrop
@@ -132,6 +137,8 @@ fun ChatScreen(
     var noteOpen by remember(chatId) { mutableStateOf(false) }
     // 「这一轮发了什么」：顶栏那个百分比数字打开的预算面板
     var contextOpen by remember(chatId) { mutableStateOf(false) }
+    // 顶栏那一行状态点开：自定义数值的手动加减
+    var statsOpen by remember(chatId) { mutableStateOf(false) }
     var noteDraft by remember(chatId) { mutableStateOf("") }
     var noteEvery by remember(chatId) { mutableStateOf(0) }
     val listState = rememberLazyListState()
@@ -185,12 +192,21 @@ fun ChatScreen(
     }
 
     Backdrop {
-        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+        // navigationBarsPadding 不能少：这是全 App 唯一一个底部常驻可点控件的页面，
+        // 三个键在 edge-to-edge 下会压在手势条上，看着像被系统切掉一截。
+        // 它和 imePadding 会各自消费自己的 inset，键盘弹出时不会叠成两倍。
+        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
             ChatHeader(
                 character = character,
                 group = group,
                 ownerName = character?.name ?: group?.name ?: chat.ownerName,
-                stateLine = vm.stateSummary(save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState()),
+                stateLine = vm.stateSummary(
+                    save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState(),
+                    character?.stats.orEmpty()
+                ),
+                stats = character?.stats.orEmpty(),
+                state = save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState(),
+                onStats = { statsOpen = true },
                 noteActive = vm.authorNoteActive(chat),
                 onBack = onBack,
                 onNote = {
@@ -479,6 +495,15 @@ fun ChatScreen(
         ContextDialog(vm.contextReports[chatId]) { contextOpen = false }
     }
 
+    if (statsOpen) {
+        StatsDialog(
+            stats = character?.stats.orEmpty(),
+            state = save?.state ?: character?.state ?: group?.state ?: CharState(),
+            onAdjust = { key, step -> vm.adjustVar(chatId, key, step) },
+            onClose = { statsOpen = false }
+        )
+    }
+
     if (noteOpen) {
         JingDialog(onDismiss = { noteOpen = false }) { close ->
             Column(
@@ -607,83 +632,117 @@ private fun ChatHeader(
     stateLine: String,
     noteActive: Boolean,
     report: com.airoleplay.app.domain.ContextReport?,
+    stats: List<StatDef>,
+    state: CharState,
     onBack: () -> Unit,
     onNote: () -> Unit,
     onMemory: () -> Unit,
-    onContext: () -> Unit
+    onContext: () -> Unit,
+    onStats: () -> Unit
 ) {
-    Column {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
+    BoxWithConstraints {
+        // 三个胶囊加返回、头像，一眼看是够的——但把系统字号调到 1.35 倍以后，
+        // 胶囊里的字会跟着长，标题就被挤成一个「莉」字。这里按可用宽度和字号
+        // 分两档收：先缩内边距与文案，再窄才去掉头像。
+        val fs = LocalDensity.current.fontScale
+        val compact = maxWidth < 380.dp || fs > 1.1f
+        val tiny = maxWidth < 310.dp || fs > 1.55f
+        val pad = if (compact) 10.dp else 14.dp
+        Column {
+            Row(
                 Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, Ink.Line, CircleShape)
-                    .clickable { onBack() },
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = pad, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("‹", style = TextStyle(fontSize = 23.sp, color = Ink.Text, fontFamily = Display))
-            }
-            Spacer(Modifier.width(12.dp))
-            Avatar(
-                emoji = character?.emoji ?: "✦",
-                avatar = character?.avatar,
-                accent = character?.accent ?: 1,
-                size = 36
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    ownerName,
-                    style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text),
-                    maxLines = 1
-                )
-                Text(
-                    stateLine,
-                    style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint, letterSpacing = 0.3.sp),
-                    maxLines = 1
-                )
-            }
-            // 有生效中的注释时描金：它是个「正在影响对话」的隐形设置，不标出来用户会忘
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .border(
-                        1.dp,
-                        if (noteActive) Ink.GoldDeep.copy(alpha = 0.75f) else Ink.Line,
-                        RoundedCornerShape(999.dp)
+                Box(
+                    Modifier
+                        .size(if (compact) 34.dp else 36.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, Ink.Line, CircleShape)
+                        .clickable { onBack() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("‹", style = TextStyle(fontSize = 23.sp, color = Ink.Text, fontFamily = Display))
+                }
+                Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
+                if (!tiny) {
+                    Avatar(
+                        emoji = character?.emoji ?: "✦",
+                        avatar = character?.avatar,
+                        accent = character?.accent ?: 1,
+                        size = if (compact) 32 else 36
                     )
-                    .clickable { onNote() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    "注",
-                    style = TextStyle(
-                        fontFamily = Body, fontSize = 10.5.sp,
-                        color = if (noteActive) Ink.Gold else Ink.TextFaint
+                    Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        // 有自定义数值时整块标题都能点：顶栏已经没有位置再放一个胶囊了，
+                        // 而「这一行的数字能不能改」是用户真的会问的问题。
+                        .then(if (stats.isEmpty()) Modifier else Modifier.clickable { onStats() })
+                ) {
+                    Text(
+                        ownerName,
+                        style = TextStyle(fontFamily = Display, fontSize = if (compact) 17.sp else 18.sp, color = Ink.Text),
+                        maxLines = 1,
+                        // 没有 ellipsis 时超长会直接被裁成一个字，看起来像 bug
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Text(
+                        stateLine,
+                        style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint, letterSpacing = 0.3.sp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                HeaderChip(
+                    text = "注",
+                    active = noteActive,
+                    dense = compact,
+                    onClick = onNote
                 )
+                Spacer(Modifier.width(if (compact) 5.dp else 6.dp))
+                HeaderChip(
+                    text = if (compact) "忆" else "记忆",
+                    active = false,
+                    dense = compact,
+                    onClick = onMemory
+                )
+                Spacer(Modifier.width(if (compact) 5.dp else 6.dp))
+                // 百分比本身就是信息：不用点开就知道这一轮花了多少上下文
+                ContextChip(report, dense = compact) { onContext() }
             }
-            Spacer(Modifier.width(6.dp))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .border(1.dp, Ink.Line, RoundedCornerShape(999.dp))
-                    .clickable { onMemory() }
-                    .padding(horizontal = 11.dp, vertical = 6.dp)
-            ) {
-                Text("记忆", style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim))
-            }
-            Spacer(Modifier.width(6.dp))
-            // 百分比本身就是信息：不用点开就知道这一轮花了多少上下文
-            ContextChip(report) { onContext() }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
+    }
+}
+
+/**
+ * 顶栏胶囊。
+ *
+ * 收窄档只改内边距与字号，不改可点区域的高度——手指点不准比排版难看更烦。
+ */
+@Composable
+private fun HeaderChip(text: String, active: Boolean, dense: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .border(
+                1.dp,
+                if (active) Ink.GoldDeep.copy(alpha = 0.75f) else Ink.Line,
+                RoundedCornerShape(999.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = if (dense) 8.dp else 10.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text,
+            style = TextStyle(
+                fontFamily = Body, fontSize = if (dense) 10.sp else 10.5.sp,
+                color = if (active) Ink.Gold else Ink.TextDim
+            )
+        )
     }
 }
 

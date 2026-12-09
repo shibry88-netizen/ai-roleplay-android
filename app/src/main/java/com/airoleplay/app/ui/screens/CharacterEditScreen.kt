@@ -393,6 +393,11 @@ fun CharacterEditScreen(
                             }
                         }
                     }
+                    Spacer(Modifier.height(26.dp))
+                }
+
+                item {
+                    StatSection(draft.stats) { draft = draft.copy(stats = it) }
                     Spacer(Modifier.height(30.dp))
                 }
 

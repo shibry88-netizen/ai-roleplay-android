@@ -17,8 +17,62 @@ data class CharState(
      * 必须跟 scene 一样**存成持续状态**，不能让模型每轮重新描述——每次措辞不同，
      * 出图就会每张换一套衣服。留空时按场景查 [com.airoleplay.app.domain.TagDict.outfitFor]。
      */
-    val outfit: String = ""
+    val outfit: String = "",
+    /**
+     * 角色卡自定义数值的当前值，key 对应 [Character.stats] 里的 [StatDef.key]。
+     *
+     * 缺省（没有这个键）表示这一局还没动过它，读的时候回落到 [StatDef.start]。
+     * 不把初始值提前写进来，是为了让「角色卡改了起始值、存档还没开始」时能跟上新设定。
+     */
+    val vars: Map<String, Int> = emptyMap()
 )
+
+/**
+ * 角色卡上的一个自定义数值。
+ *
+ * 内置的 m/d/de/shame 覆盖不了「体力」「声望」「警戒」「亲密度」这类每张卡都不一样的东西。
+ * 这里让作者自己定义，交给模型在状态块里增减——它读得懂剧情，比本地关键词表准得多。
+ *
+ * [key] 是模型要回写的标识，必须是英文小写；[name] 是给人看的中文名。分开是因为
+ * 模型很容易把中文键名写成同义词，「好感」和「好感度」在 JSON 里是两个键。
+ */
+@Serializable
+data class StatDef(
+    val key: String,
+    val name: String,
+    val min: Int = 0,
+    val max: Int = 100,
+    val start: Int = 20,
+    /**
+     * 单轮变化上限。模型很爱一次给 ±15 把剧情推到终点，这里做硬夹紧。
+     * 三档：慢 2 / 中 4 / 快 7（编辑器里只暴露这三档）。
+     */
+    val pace: Int = 4,
+    /**
+     * 四段描述，按 [min]..[max] 等分，用来告诉模型「这个数字此刻意味着什么」。
+     *
+     * 只给数字不够：模型不知道 30 分的「警戒」该不该拦住玩家。给一句
+     * 「她会盘问每一个靠近的人」，它才知道该怎么演。允许留空。
+     */
+    val bands: List<String> = emptyList(),
+    /** 一句话说明这个值衡量什么，拼在提示词里。 */
+    val hint: String = ""
+) {
+    fun clamp(v: Int): Int = v.coerceIn(min, max)
+
+    /** 当前值落在第几段（0..3）。范围非法时按 0 处理，不让脏数据把界面搞崩。 */
+    fun bandIndex(v: Int): Int {
+        if (max <= min) return 0
+        val f = (clamp(v) - min).toFloat() / (max - min)
+        return (f * 4f).toInt().coerceIn(0, 3)
+    }
+
+    /** 这一刻的阶段描述；没写就返回空串。 */
+    fun bandOf(v: Int): String = bands.getOrNull(bandIndex(v)).orEmpty().trim()
+
+    /** 存档里没这个键时的当前值。 */
+    fun valueOf(vars: Map<String, Int>): Int = clamp(vars[key] ?: start)
+}
 
 @Serializable
 data class Character(
@@ -51,6 +105,10 @@ data class Character(
     val accent: Int = 0,
     val avatar: String? = null,
     val state: CharState = CharState(),
+    /**
+     * 自定义数值定义。随角色卡走，也随存档快照走——开局以后改模板不会影响这一局。
+     */
+    val stats: List<StatDef> = emptyList(),
     val worldRefs: List<String> = emptyList(),
     val quickReplies: List<String> = emptyList(),
     val builtIn: Boolean = false,
@@ -540,7 +598,9 @@ data class StateDelta(
     /** 换装时才给，英文小写 tag。null 表示没换，沿用上一轮的。 */
     val outfit: String? = null,
     /** 这一帧的身体动作，3-6 个英文小写词。每轮都给，出图用。 */
-    val frame: String? = null
+    val frame: String? = null,
+    /** 自定义数值的本轮增量：key 必须是角色卡里定义过的，编造的在 apply 时丢弃。 */
+    val vars: Map<String, Int> = emptyMap()
 )
 
 /**

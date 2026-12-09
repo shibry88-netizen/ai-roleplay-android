@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.airoleplay.app.ui.components.Backdrop
@@ -157,41 +158,48 @@ private fun StyleCard(style: UiStyle, active: Boolean, expanded: Boolean, onClic
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     style.label,
+                    // fill = false：名字短的时候不占满整行，徽标才能紧跟在名字后面
+                    modifier = Modifier.weight(1f, fill = false),
                     style = TextStyle(
                         fontFamily = if (style == UiStyle.Jing) Display else Body,
                         fontSize = 15.5.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         color = Ink.Text
-                    )
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (active) {
                     Spacer(Modifier.width(7.dp))
                     Text(
                         "使用中",
-                        style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold)
+                        style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold),
+                        maxLines = 1
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "$count 套",
-                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
-                )
             }
             Spacer(Modifier.height(3.dp))
+            // 「几套」原来单独占一列，窄屏 + 大字号时会把说明文字挤成一条，
+            // 还跟右边的箭头叠在一起。并进说明行，两行以内自动折。
             Text(
-                style.caption,
-                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 15.sp)
+                "$count 套 · ${style.caption}",
+                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 15.sp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
         Spacer(Modifier.width(8.dp))
-        Text(
-            if (expanded) "︿" else "›",
-            style = TextStyle(
-                fontFamily = if (expanded) Body else Display,
-                fontSize = if (expanded) 14.sp else 18.sp,
-                color = Ink.TextFaint
+        Box(Modifier.width(18.dp), contentAlignment = Alignment.Center) {
+            Text(
+                if (expanded) "︿" else "›",
+                style = TextStyle(
+                    fontFamily = if (expanded) Body else Display,
+                    fontSize = if (expanded) 14.sp else 18.sp,
+                    color = Ink.TextFaint
+                ),
+                maxLines = 1
             )
-        )
+        }
     }
 }
 

@@ -40,7 +40,7 @@ import com.airoleplay.app.ui.theme.Ink
  * 没发过请求时显示「预算」，不显示假的 0%。
  */
 @Composable
-fun ContextChip(report: ContextReport?, onClick: () -> Unit) {
+fun ContextChip(report: ContextReport?, dense: Boolean = false, onClick: () -> Unit) {
     val pct = report?.percent
     val color = when {
         pct == null -> Ink.TextFaint
@@ -53,11 +53,11 @@ fun ContextChip(report: ContextReport?, onClick: () -> Unit) {
             .clip(RoundedCornerShape(999.dp))
             .border(1.dp, if (pct != null && pct >= 85) Ink.Rose.copy(alpha = 0.6f) else Ink.Line, RoundedCornerShape(999.dp))
             .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 6.dp)
+            .padding(horizontal = if (dense) 7.dp else 9.dp, vertical = 6.dp)
     ) {
         Text(
             report?.percentText() ?: "预算",
-            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = color)
+            style = TextStyle(fontFamily = Body, fontSize = if (dense) 10.sp else 10.5.sp, color = color)
         )
     }
 }

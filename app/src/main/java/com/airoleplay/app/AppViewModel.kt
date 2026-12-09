@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.airoleplay.app.data.StatDef
 import com.airoleplay.app.data.ApiConfig
 import com.airoleplay.app.data.AppData
 import com.airoleplay.app.data.BackupReport
@@ -894,7 +895,8 @@ class AppViewModel @JvmOverloads constructor(
             planStrong = PlanBook.strongToday(save?.plans.orEmpty(), promptDay).isNotEmpty(),
             plansTomorrow = PlanBook.tomorrow(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
             // 技能原文放在系统提示最前面：用户要的是「AI 先读技能再说话」。
-            skills = enabledSkillsOf(chat.id).map { it.name to SkillText.full(it) }
+            skills = enabledSkillsOf(chat.id).map { it.name to SkillText.full(it) },
+            stats = character?.stats.orEmpty()
         )
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
@@ -1493,7 +1495,7 @@ class AppViewModel @JvmOverloads constructor(
         val group = save?.group ?: store.group(ownerId)
         val state = save?.state ?: character?.state ?: group?.state ?: CharState()
         val delta = parsed ?: Prompt.fallbackDelta(userText, state)
-        var newState = Prompt.apply(state, delta)
+        var newState = Prompt.apply(state, delta, character?.stats.orEmpty())
         var shameDelta = delta.shame
 
         val dayBefore = save?.day ?: 1
@@ -2172,8 +2174,40 @@ class AppViewModel @JvmOverloads constructor(
         store.updateSaveState(saveId, s.state.copy(m = 50, d = 20, de = 10, shame = 40))
     }
 
-    fun stateSummary(state: CharState): String =
-        "[m] ${state.m} · [d] ${state.d} · [de] ${state.de} · [shame] ${state.shame}"
+    /**
+     * 顶栏那一行状态。
+     *
+     * 自定义数值只带前两个：它在顶栏是「顺带看一眼」的信息，不是主界面。
+     * 一行超过四段在 320dp 的机器上必然被裁，宁可少显示也不要显示半个词。
+     */
+    fun stateSummary(state: CharState, stats: List<StatDef> = emptyList()): String {
+        val built = "[m] ${state.m} · [d] ${state.d} · [de] ${state.de} · [shame] ${state.shame}"
+        if (stats.isEmpty()) return built
+        val extra = stats.take(2).joinToString(" · ") { "${it.name} ${it.valueOf(state.vars)}" }
+        return "$extra · $built"
+    }
+
+    /**
+     * 手动掰一格自定义数值。
+     *
+     * 平时是模型在改，这里只给「它这轮读错了、我懒得再聊一轮」的场景兜底。
+     * 同样受 pace 与 min/max 约束，避免手滑把值点到范围外。
+     */
+    fun adjustVar(chatId: String, key: String, step: Int) {
+        val chat = store.chat(chatId) ?: return
+        val save = store.save(chat.saveId) ?: return
+        val character = save.character(chat.ownerId) ?: store.character(chat.ownerId) ?: return
+        val def = character.stats.find { it.key == key } ?: return
+        val cur = def.valueOf(save.state.vars)
+        val next = def.clamp(cur + step.coerceIn(-def.pace, def.pace))
+        if (next == cur) return
+        store.updateSaveProgress(
+            save.id,
+            save.state.copy(vars = save.state.vars + (key to next)),
+            save.day,
+            save.plans
+        )
+    }
 
     fun moodLabel(v: Int) = StateText.moodLabel(v)
 

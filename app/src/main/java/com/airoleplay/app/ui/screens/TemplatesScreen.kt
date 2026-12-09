@@ -53,6 +53,7 @@ import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.HLine
 import com.airoleplay.app.ui.components.JingField
 import com.airoleplay.app.ui.components.Label
+import com.airoleplay.app.ui.components.PrimaryButton
 import com.airoleplay.app.ui.components.StateBars
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
@@ -65,13 +66,16 @@ private val tplJson = Json { ignoreUnknownKeys = true; isLenient = true }
 /**
  * 模板页。
  *
- * 列表是公开的，不需要登录；点开能看到角色卡，一键复制到自己的人物里。
+ * 3.24.0 起必须登录：服务端把列表、详情、取用都改成了鉴权接口，
+ * 封面走带签名的临时地址。未登录时这里只给一张登录引导卡，
+ * 连搜索框都不出现，免得让人以为「搜不到」是网络问题。
  * 管理员在设置页上传，这里只管展示与取用。
  */
 @Composable
 fun TemplatesScreen(
     vm: AppViewModel,
     onOpenCharacter: (String) -> Unit,
+    onOpenAuth: () -> Unit = {},
     preview: List<TemplateItem>? = null
 ) {
     var items by remember { mutableStateOf(preview.orEmpty()) }
@@ -87,6 +91,7 @@ fun TemplatesScreen(
     var deleting by remember { mutableStateOf(false) }
     // me 是快照状态，登录/退出会触发重组；普通用户拿不到长按，服务端也会再拦一道
     val isAdmin = vm.cloud.me?.isAdmin == true
+    val loggedIn = vm.cloud.loggedIn
     val scope = rememberCoroutineScope()
 
     // 列表接口只给摘要，正文要在点开时单独拉一次；不然 payload 为空，按钮永远是灰的。
@@ -117,8 +122,14 @@ fun TemplatesScreen(
         if (vm.cloud.loggedIn) vm.cloud.refreshMe()
     }
 
-    LaunchedEffect(tick) {
+    LaunchedEffect(tick, loggedIn) {
         if (preview != null) {
+            loading = false
+            return@LaunchedEffect
+        }
+        if (!loggedIn) {
+            items = emptyList()
+            error = null
             loading = false
             return@LaunchedEffect
         }
@@ -145,26 +156,28 @@ fun TemplatesScreen(
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
                 }
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        JingField("", q, { q = it }, placeholder = "搜名字、简介或标签", singleLine = true)
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Box(
-                        Modifier
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Ink.SurfaceMax)
-                            .clickable { tick++ }
-                            .padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("搜索", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                if (loggedIn) {
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            JingField("", q, { q = it }, placeholder = "搜名字、简介或标签", singleLine = true)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            Modifier
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Ink.SurfaceMax)
+                                .clickable { tick++ }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("搜索", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                        }
                     }
                 }
                 // 长按是隐藏手势，给管理员留一行说明，不然没人会去试
-                if (isAdmin) {
+                if (loggedIn && isAdmin) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "管理员：长按任意模板可删除",
@@ -174,6 +187,7 @@ fun TemplatesScreen(
             }
 
             when {
+                !loggedIn && preview == null -> LoginGate(onOpenAuth)
                 loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("读取中…", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint))
                 }
@@ -596,4 +610,29 @@ private fun DetailBlock(title: String, body: String, quote: Boolean = false) {
             color = if (quote) Ink.Text else Ink.TextDim
         )
     )
+}
+
+/**
+ * 未登录时的模板页：一张卡，说清为什么看不到、登录能得到什么。
+ * 不做成空白页，也不假装「加载失败」，省得用户反复点重试。
+ */
+@Composable
+private fun LoginGate(onOpenAuth: () -> Unit) {
+    Box(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(22.dp)) {
+                Text(
+                    "登录后查看云端模板",
+                    style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.Text)
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "模板库只对已登录用户开放，云端同步与云存储也一样。\n登录一次，换手机角色和对话都还在。",
+                    style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim, lineHeight = 20.sp)
+                )
+                Spacer(Modifier.height(18.dp))
+                PrimaryButton("登录 / 注册", onClick = onOpenAuth)
+            }
+        }
+    }
 }

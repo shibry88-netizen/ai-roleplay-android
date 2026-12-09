@@ -22,6 +22,7 @@ import com.airoleplay.app.ui.screens.TemplatesScreen
 import com.airoleplay.app.ui.theme.Ink
 import com.airoleplay.app.ui.theme.JingTheme
 import com.airoleplay.app.ui.theme.Palettes
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -93,6 +94,11 @@ class TemplateTakeTest {
                         MockResponse().setBody(listJson).addHeader("content-type", "application/json")
                     path == "/api/v1/templates/1" ->
                         MockResponse().setBody(detailJson).addHeader("content-type", "application/json")
+                    path == "/api/v1/auth/login" -> MockResponse().setBody(
+                        """{"token":"tk","refresh":"rf","expires_in":7200,
+                           "user":{"id":9,"email":"153999885@qq.com","role":"normal",
+                           "quota":524288000,"used":0,"name":"","created_at":1796000000}}"""
+                    ).addHeader("content-type", "application/json")
                     path == "/api/v1/templates/1/take" -> {
                         takeHits.incrementAndGet()
                         MockResponse().setBody("""{"ok":true}""").addHeader("content-type", "application/json")
@@ -110,9 +116,10 @@ class TemplateTakeTest {
     }
 
     @Test
-    fun anonymousUserCanTakeTemplate() {
+    fun loggedInUserCanTakeTemplate() {
         Ink.apply(app, Palettes[0])
         val client = CloudClient(app, server.url("/").toString().trimEnd('/'))
+        runBlocking { client.login("153999885@qq.com", "pw").getOrThrow() }
         val vm = AppViewModel(app, client, quiet = true)
         var opened: String? = null
 
@@ -185,7 +192,7 @@ class TemplateTakeTest {
         rule.onRoot().captureRoboImage("build/shots/50-template-detail.png")
     }
 
-    /** 模板列表：普通用户未登录看到的样子。 */
+    /** 模板列表：普通用户（已登录）看到的样子。 */
     @Test
     fun listShot() {
         Ink.apply(app, Palettes[0])
@@ -238,5 +245,27 @@ class TemplateTakeTest {
         rule.onNodeWithText("羞耻度").performScrollTo()
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/51-template-detail-bottom.png")
+    }
+
+    /** 未登录：只有登录引导，不该出现列表，也不该发列表请求。 */
+    @Test
+    fun anonymousSeesLoginGate() {
+        Ink.apply(app, Palettes[0])
+        CloudClient(app, server.url("/").toString().trimEnd('/')).clear()
+        val vm = AppViewModel(app, CloudClient(app, server.url("/").toString().trimEnd('/')), quiet = true)
+        var authOpened = false
+
+        rule.setContent {
+            JingTheme {
+                TemplatesScreen(vm = vm, onOpenCharacter = {}, onOpenAuth = { authOpened = true })
+            }
+        }
+
+        rule.onNodeWithText("登录后查看云端模板").assertExists()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/shots/52-template-login-gate.png")
+        rule.onNodeWithText("登录 / 注册").performClick()
+        assertTrue("点登录应该跳到登录页", authOpened)
+        assertEquals("未登录不该请求模板列表", 0, server.requestCount)
     }
 }

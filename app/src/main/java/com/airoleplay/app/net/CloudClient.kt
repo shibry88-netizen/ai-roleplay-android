@@ -420,18 +420,18 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
     // ---------- 模板 ----------
 
     suspend fun templates(q: String = ""): Result<List<TemplateItem>> = io {
-        val text = exec(build("GET", "/api/v1/templates?q=" + java.net.URLEncoder.encode(q, "UTF-8"), auth = false))
+        val text = execAuth(build("GET", "/api/v1/templates?q=" + java.net.URLEncoder.encode(q, "UTF-8")))
         json.decodeFromString(TemplateList.serializer(), text).items
     }
 
     suspend fun template(id: Long): Result<TemplateItem> = io {
-        json.decodeFromString(TemplateItem.serializer(), exec(build("GET", "/api/v1/templates/$id", auth = false)))
+        json.decodeFromString(TemplateItem.serializer(), execAuth(build("GET", "/api/v1/templates/$id")))
     }
 
     /** 取用计数。纯统计，失败不影响本地导入。 */
     suspend fun takeTemplate(id: Long): Result<Unit> = io {
         val body = "{}".toRequestBody("application/json".toMediaType())
-        exec(build("POST", "/api/v1/templates/$id/take", body, auth = false))
+        execAuth(build("POST", "/api/v1/templates/$id/take", body))
         Unit
     }
 

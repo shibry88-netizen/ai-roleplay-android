@@ -57,6 +57,10 @@ class TemplateDeleteTest {
     private lateinit var server: MockWebServer
     private val deleteHits = AtomicInteger(0)
 
+    /** /login 与 /me 共用，测试里按需要把当前用户切成普通或管理员。 */
+    @Volatile
+    private var meRole = "admin"
+
     private val listJson = """
         {"items":[
           {"id":1,"title":"朱玉莹","summary":"朱玉莹是我的亲妹妹，俏皮，外冷内热",
@@ -77,17 +81,14 @@ class TemplateDeleteTest {
                 val json = { body: String ->
                     MockResponse().setBody(body).addHeader("content-type", "application/json")
                 }
+                val user = """{"id":9,"email":"153999885@qq.com","role":"$meRole",
+                           "quota":10737418240,"used":0,"name":"管理员","created_at":1796000000}"""
                 return when {
                     path == "/api/v1/auth/login" -> json(
-                        """{"token":"tk","refresh":"rf","expires_in":7200,
-                           "user":{"id":9,"email":"153999885@qq.com","role":"admin",
-                           "quota":10737418240,"used":0,"name":"管理员","created_at":1796000000}}"""
+                        """{"token":"tk","refresh":"rf","expires_in":7200,"user":$user}"""
                     )
                     path.startsWith("/api/v1/templates?") -> json(listJson)
-                    path == "/api/v1/me" -> json(
-                        """{"user":{"id":9,"email":"153999885@qq.com","role":"admin",
-                           "quota":10737418240,"used":0,"name":"管理员","created_at":1796000000}}"""
-                    )
+                    path == "/api/v1/me" -> json("""{"user":$user}""")
                     req.method == "DELETE" && path == "/api/v1/admin/templates/1" -> {
                         deleteHits.incrementAndGet()
                         json("""{"ok":true}""")
@@ -106,9 +107,18 @@ class TemplateDeleteTest {
     }
 
     private fun newAdminClient(): CloudClient {
+        meRole = "admin"
         val c = CloudClient(app, server.url("/").toString().trimEnd('/'))
         runBlocking { c.login("153999885@qq.com", "pw").getOrThrow() }
         assertTrue("测试前置：账号必须是管理员", c.me?.isAdmin == true)
+        return c
+    }
+
+    private fun newNormalClient(): CloudClient {
+        meRole = "normal"
+        val c = CloudClient(app, server.url("/").toString().trimEnd('/'))
+        runBlocking { c.login("normal@qq.com", "pw").getOrThrow() }
+        assertTrue("测试前置：账号必须是普通用户", c.me?.isAdmin == false)
         return c
     }
 
@@ -171,8 +181,8 @@ class TemplateDeleteTest {
     @Test
     fun normalUserHasNoLongPressMenu() {
         Ink.apply(app, Palettes[0])
-        // 不登录：role 取不到，等同于普通用户
-        val vm = AppViewModel(app, CloudClient(app, server.url("/").toString().trimEnd('/')), quiet = true)
+        // 已登录的普通用户：能看能取用，但没有删除入口
+        val vm = AppViewModel(app, newNormalClient(), quiet = true)
 
         rule.setContent {
             JingTheme { Box(Modifier.fillMaxSize()) { TemplatesScreen(vm = vm, onOpenCharacter = {}) } }

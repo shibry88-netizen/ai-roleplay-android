@@ -48,6 +48,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -139,6 +140,8 @@ fun ChatScreen(
     var contextOpen by remember(chatId) { mutableStateOf(false) }
     // 顶栏那一行状态点开：自定义数值的手动加减
     var statsOpen by remember(chatId) { mutableStateOf(false) }
+    // 顶栏「趋势」：每条回复后的状态曲线
+    var trendOpen by remember(chatId) { mutableStateOf(false) }
     var noteDraft by remember(chatId) { mutableStateOf("") }
     var noteEvery by remember(chatId) { mutableStateOf(0) }
     val listState = rememberLazyListState()
@@ -207,6 +210,7 @@ fun ChatScreen(
                 stats = character?.stats.orEmpty(),
                 state = save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState(),
                 onStats = { statsOpen = true },
+                onTrend = { trendOpen = true },
                 noteActive = vm.authorNoteActive(chat),
                 onBack = onBack,
                 onNote = {
@@ -250,6 +254,11 @@ fun ChatScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
+                    item {
+                        ImpersonateChip(vm.suggesting) {
+                            vm.suggestPlayerLine(chatId) { line -> input = line }
+                        }
+                    }
                     items(quick) { q ->
                         Box(
                             Modifier
@@ -261,6 +270,34 @@ fun ChatScreen(
                         ) {
                             Text(q, style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim))
                         }
+                    }
+                }
+            }
+
+            // 朗读中：给一个始终可见的停止入口。系统语音可能读很长一段，
+            // 只能靠长按菜单再去停，等于没有停止。
+            if (vm.tts.speakingId != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Ink.Surface)
+                            .border(1.dp, Ink.Gold.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+                            .clickable { vm.stopSpeaking() }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SpeakingBars()
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            "正在朗读 · 点此停止",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.Gold)
+                        )
                     }
                 }
             }
@@ -347,6 +384,16 @@ fun ChatScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                 )
                 Spacer(Modifier.height(4.dp))
+                if (target.role != "user" && !target.failed && target.text.isNotBlank()) {
+                    val speaking = vm.tts.speakingId == target.id
+                    MessageAction(
+                        if (speaking) "停止朗读" else "朗读这条",
+                        if (speaking) "现在正在读的就是这一条" else "用手机自带的中文语音读出来，不花流量"
+                    ) {
+                        if (speaking) vm.stopSpeaking() else vm.speakMessage(target)
+                        close()
+                    }
+                }
                 MessageAction("编辑内容", "改完下一轮就按新文本走，AI 写错的也能改") {
                     draft = Prompt.stripResidue(TextRepair.fixLines(target.text))
                     editing = target
@@ -504,6 +551,32 @@ fun ChatScreen(
         )
     }
 
+    if (trendOpen) {
+        TrendDialog(
+            messages = messages,
+            stats = character?.stats.orEmpty(),
+            onClose = { trendOpen = false }
+        )
+    }
+
+    // 朗读失败只提示一次：错误原因大多是「系统没装中文语音包」，说完就够
+    vm.tts.error?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { vm.clearTtsError() },
+            containerColor = Ink.SurfaceHi,
+            title = { Text("朗读", fontFamily = Display, color = Ink.Text) },
+            text = { Text(msg, fontFamily = Body, fontSize = 13.sp, color = Ink.TextDim, lineHeight = 20.sp) },
+            confirmButton = {
+                TextButton(onClick = { vm.clearTtsError() }) { Text("知道了", color = Ink.Gold) }
+            }
+        )
+    }
+
+    // 离开会话就停：在别的页面继续读上一段，听起来像没关掉
+    DisposableEffect(chatId) {
+        onDispose { vm.stopSpeaking() }
+    }
+
     if (noteOpen) {
         JingDialog(onDismiss = { noteOpen = false }) { close ->
             Column(
@@ -638,7 +711,8 @@ private fun ChatHeader(
     onNote: () -> Unit,
     onMemory: () -> Unit,
     onContext: () -> Unit,
-    onStats: () -> Unit
+    onStats: () -> Unit,
+    onTrend: () -> Unit
 ) {
     BoxWithConstraints {
         // 三个胶囊加返回、头像，一眼看是够的——但把系统字号调到 1.35 倍以后，
@@ -708,6 +782,13 @@ private fun ChatHeader(
                     active = false,
                     dense = compact,
                     onClick = onMemory
+                )
+                Spacer(Modifier.width(if (compact) 5.dp else 6.dp))
+                HeaderChip(
+                    text = if (compact) "势" else "趋势",
+                    active = false,
+                    dense = compact,
+                    onClick = onTrend
                 )
                 Spacer(Modifier.width(if (compact) 5.dp else 6.dp))
                 // 百分比本身就是信息：不用点开就知道这一轮花了多少上下文
@@ -1133,6 +1214,68 @@ private fun StreamingRow(vm: AppViewModel, character: Character?, group: GroupCh
                     style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.Text, lineHeight = 23.sp)
                 )
             }
+        }
+    }
+}
+
+/**
+ * 「替我说」：让模型用玩家的口吻写下一句，只填进输入框。
+ *
+ * 放在快捷回复行的第一个：输入框空着的时候，用户本来就在找「下一句说什么」。
+ * 生成中显示「正在想…」，并禁用重复点击 —— 连点会发两次请求。
+ */
+@Composable
+private fun ImpersonateChip(busy: Boolean, onClick: () -> Unit) {
+    val alpha = if (busy) {
+        val t = rememberInfiniteTransition(label = "think")
+        val a by t.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(760), RepeatMode.Reverse),
+            label = "thinkAlpha"
+        )
+        a
+    } else 1f
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (busy) Ink.Gold.copy(alpha = 0.10f) else Ink.Surface)
+            .border(1.dp, if (busy) Ink.Gold.copy(alpha = 0.35f) else Ink.Gold.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+            .clickable(enabled = !busy) { onClick() }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "✎",
+            style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold.copy(alpha = alpha))
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            if (busy) "正在想…" else "替我说",
+            style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Gold.copy(alpha = alpha))
+        )
+    }
+}
+
+/** 朗读中的三根小竖条，轻轻跳动。比静态喇叭更容易看出「正在出声」。 */
+@Composable
+private fun SpeakingBars() {
+    val t = rememberInfiniteTransition(label = "speak")
+    val a by t.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
+        label = "speakAlpha"
+    )
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        listOf(7, 11, 8).forEachIndexed { i, h ->
+            Box(
+                Modifier
+                    .width(2.dp)
+                    .height(h.dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(Ink.Gold.copy(alpha = if (i == 1) a else 1f - a * 0.6f))
+            )
         }
     }
 }

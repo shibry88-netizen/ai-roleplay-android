@@ -41,6 +41,9 @@ class Store(context: Context) {
     private val _summaryConfig = MutableStateFlow(loadSummaryConfig())
     val summaryConfig: StateFlow<SummaryConfig> = _summaryConfig.asStateFlow()
 
+    private val _ttsConfig = MutableStateFlow(loadTtsConfig())
+    val ttsConfig: StateFlow<TtsConfig> = _ttsConfig.asStateFlow()
+
     private val _profile = MutableStateFlow(loadProfile())
     val profile: StateFlow<PlayerProfile> = _profile.asStateFlow()
 
@@ -144,6 +147,22 @@ class Store(context: Context) {
     fun saveSummaryConfig(cfg: SummaryConfig) {
         _summaryConfig.value = cfg
         configPrefs.edit().putString("summary_config", json.encodeToString(SummaryConfig.serializer(), cfg)).apply()
+    }
+
+    // ---------- 朗读 ----------
+
+    private fun loadTtsConfig(): TtsConfig {
+        val raw = configPrefs.getString("tts_config", null) ?: return TtsConfig()
+        return try {
+            json.decodeFromString<TtsConfig>(raw)
+        } catch (t: Throwable) {
+            TtsConfig()
+        }
+    }
+
+    fun saveTtsConfig(cfg: TtsConfig) {
+        _ttsConfig.value = cfg
+        configPrefs.edit().putString("tts_config", json.encodeToString(TtsConfig.serializer(), cfg)).apply()
     }
 
     // ---------- 前置文档 ----------

@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.25.0'
+      VERSION_NAME: '3.26.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4

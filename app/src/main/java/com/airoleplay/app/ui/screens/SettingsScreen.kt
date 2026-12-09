@@ -98,7 +98,7 @@ fun SettingsScreen(
     initialTab: Int = 0
 ) {
     // 设置改成「主页 + 子页」：0 主页，1 我的形象，2 对话与生成，
-    // 3 云端，4 备份与迁移，5 记忆与上下文，6 出图与画面。
+    // 3 云端，4 备份与迁移，5 记忆与上下文，6 出图与画面，7 朗读。
     // 之前是三个 Tab，模型、出图和生成参数混在一页里，找一样东西要翻三屏。
     // initialTab 保留老语义（1=API、2=云端），额外的 5/6 给深链和测试直达用。
     var page by remember {
@@ -133,6 +133,7 @@ fun SettingsScreen(
     var profile by remember { mutableStateOf(vm.profile()) }
 
     var summaryCfg by remember { mutableStateOf(vm.summaryConfig()) }
+    var ttsCfg by remember { mutableStateOf(vm.ttsConfig()) }
     // 核心记忆的模型列表：以前只能手敲模型名，网关一换名就写错。现在和对话模型一样能拉。
     var summaryModels by remember { mutableStateOf<List<ModelOption>>(emptyList()) }
     var summaryLoading by remember { mutableStateOf(false) }
@@ -481,6 +482,13 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     SettingsEntry(
+                        "朗读",
+                        if (ttsCfg.auto) "自动朗读新回复 · 语速 ${ttsCfg.rate}×"
+                        else "用系统中文语音读她的回复 · 自动朗读已关",
+                        onClick = { go(7) }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    SettingsEntry(
                         "备份与迁移",
                         "把角色、存档、对话、记忆打成一个文件 · 换手机时导回来",
                         onClick = { go(4) }
@@ -500,6 +508,7 @@ fun SettingsScreen(
                             4 -> "备份与迁移"
                             5 -> "记忆与上下文"
                             6 -> "出图与画面"
+                            7 -> "朗读"
                             else -> "云端"
                         },
                         desc = when (page) {
@@ -508,6 +517,7 @@ fun SettingsScreen(
                             4 -> "导出成一个文件，随时导回来"
                             5 -> "前置文档、核心记忆与状态引擎"
                             6 -> "生图模型、提示词顺序与出图入口"
+                            7 -> "系统语音、自动朗读与语速"
                             else -> "额度、同步与账号"
                         },
                         onBack = { go(0) }
@@ -1580,6 +1590,71 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(26.dp))
+                }
+            }
+
+            if (page == 7) {
+                item {
+                    SectionTitle("朗读", "只用手机自带的语音，不联网、不花钱")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            ToggleRow(
+                                "自动朗读新回复",
+                                "只读当前打开的这段对话；切到别的页面不会突然出声",
+                                ttsCfg.auto
+                            ) {
+                                ttsCfg = ttsCfg.copy(auto = it)
+                                vm.saveTtsConfig(ttsCfg)
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("语速", style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    String.format("%.1f×", ttsCfg.rate),
+                                    style = TextStyle(fontFamily = Display, fontSize = 17.sp, color = Ink.Gold)
+                                )
+                            }
+                            Slider(
+                                value = ttsCfg.rate,
+                                onValueChange = {
+                                    val v = (it * 10).toInt() / 10f
+                                    ttsCfg = ttsCfg.copy(rate = v)
+                                    vm.saveTtsConfig(ttsCfg)
+                                },
+                                valueRange = 0.7f..1.5f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Ink.Gold,
+                                    activeTrackColor = Ink.Gold,
+                                    inactiveTrackColor = Ink.SurfaceMax
+                                )
+                            )
+                            Text(
+                                "1.0 是系统默认。听长段可以调慢，听对话可以稍快。",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Ink.Surface)
+                                    .border(1.dp, Ink.Gold.copy(alpha = 0.30f), RoundedCornerShape(999.dp))
+                                    .clickable { vm.speakPreview() }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("试听一句", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "朗读用的是系统 TTS。没有声音时，先去系统设置里下载中文语音包；" +
+                            "在聊天页长按任意一条回复也能单独朗读。",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
+                    )
                     Spacer(Modifier.height(26.dp))
                 }
             }

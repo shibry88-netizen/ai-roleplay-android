@@ -32,12 +32,14 @@ import com.airoleplay.app.data.StateCard
 import com.airoleplay.app.data.StateDelta
 import com.airoleplay.app.data.Store
 import com.airoleplay.app.data.SummaryConfig
+import com.airoleplay.app.data.TtsConfig
 import com.airoleplay.app.data.World
 import com.airoleplay.app.data.newId
 import com.airoleplay.app.domain.ContextMeter
 import com.airoleplay.app.domain.ContextReport
 import com.airoleplay.app.domain.DaySkip
 import com.airoleplay.app.domain.ImagePrompt
+import com.airoleplay.app.domain.Impersonate
 import com.airoleplay.app.domain.ImageTranslate
 import com.airoleplay.app.domain.LocationPick
 import com.airoleplay.app.domain.MemoryPick
@@ -56,6 +58,7 @@ import com.airoleplay.app.net.Announcement
 import com.airoleplay.app.net.LlmClient
 import com.airoleplay.app.net.UpdateClient
 import com.airoleplay.app.net.UpdateInfo
+import com.airoleplay.app.net.TtsSpeaker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -86,6 +89,37 @@ class AppViewModel @JvmOverloads constructor(
 
     // ---------- 更新与公告 ----------
     val updater = UpdateClient(app)
+
+    // ---------- 朗读 ----------
+    /** 系统语音。懒初始化：App 启动时不碰 TTS，第一次点朗读才创建引擎。 */
+    val tts = TtsSpeaker(app)
+
+    /** 「替我说」正在生成。界面据此把胶囊换成「正在想…」。 */
+    var suggesting by mutableStateOf(false)
+        private set
+
+    private var suggestJob: Job? = null
+
+    fun ttsConfig(): TtsConfig = store.ttsConfig.value
+
+    fun saveTtsConfig(cfg: TtsConfig) = store.saveTtsConfig(cfg)
+
+    /** 读一条消息。失败原因放在 tts.error，由界面统一提示一次。 */
+    fun speakMessage(m: ChatMessage) {
+        if (m.text.isBlank()) return
+        tts.error = null
+        tts.speak(m.id, m.text, ttsConfig().rate)
+    }
+
+    fun stopSpeaking() = tts.stop()
+
+    /** 设置页的试听：用当前语速读一句，让用户先听见再决定。 */
+    fun speakPreview() {
+        tts.error = null
+        tts.speak("preview", "晚上好。今天辛苦了，先把外套脱了吧。", ttsConfig().rate)
+    }
+
+    fun clearTtsError() { tts.error = null }
 
     /** 检测到的新版本。null 表示没有更新或已经提示过。 */
     var update by mutableStateOf<UpdateInfo?>(null)
@@ -763,6 +797,57 @@ class AppViewModel @JvmOverloads constructor(
 
     // ---------------- 生成 ----------------
 
+    /**
+     * 替玩家写下一句。
+     *
+     * 只回填输入框、不直接发送：写得好不好，用户自己看一眼再决定。
+     * 提示词和正常回合共用 [systemPack]，人设、事实卡、当前场景、记忆都在里面，
+     * 否则写出来的话会像另一个人。
+     */
+    fun suggestPlayerLine(chatId: String, onDone: (String) -> Unit) {
+        if (suggesting) return
+        val cfg = store.config.value
+        if (cfg.key.isBlank() || cfg.base.isBlank()) {
+            banner = "先在「设置」里填写 API 地址与密钥"
+            return
+        }
+        val chat = store.chat(chatId) ?: return
+        val save = store.save(chat.saveId)
+        val character = save?.character(chat.ownerId) ?: store.character(chat.ownerId)
+        val group = save?.group ?: store.group(chat.ownerId)
+        val state = save?.state ?: character?.state ?: group?.state ?: CharState()
+        val ownerIsGroup = save?.isGroup == true || store.group(chat.ownerId) != null
+        // 用最近几条对话当检索关键词：替写要贴着当前的语气，隔太远的记忆反而干扰
+        val query = chat.messages.takeLast(4).joinToString("\n") { it.text }
+        val pack = systemPack(chat, save, character, group, state, save?.day ?: 1, query, ownerIsGroup)
+        val charName = character?.name ?: group?.name ?: "角色"
+        val player = store.profile.value
+        val history = buildHistory(chat.messages) + ("system" to Impersonate.task(player.name))
+
+        suggesting = true
+        suggestJob?.cancel()
+        suggestJob = viewModelScope.launch {
+            val sb = StringBuilder()
+            val ok = withTimeoutOrNull(60_000) {
+                try {
+                    llm.stream(cfg, pack.text, history, Impersonate.instruction(player)) { sb.append(it) }
+                    true
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    false
+                }
+            } ?: false
+            suggesting = false
+            val cleaned = Impersonate.clean(sb.toString(), charName, player.name)
+            when {
+                cleaned.isNotBlank() -> onDone(cleaned)
+                !ok -> banner = "没替你想出来：网络或模型没有响应，稍后再试"
+                else -> banner = "这次没写出合适的句子，再点一次试试"
+            }
+        }
+    }
+
     fun sendMessage(rawText: String) = startTurn(rawText, appendUser = true)
 
     fun retryLast() {
@@ -808,6 +893,91 @@ class AppViewModel @JvmOverloads constructor(
         return listOf(core, events).filter { it.isNotBlank() }.joinToString("\n\n")
     }
 
+    /** 一轮系统提示，连同预算面板要用的计数。 */
+    private data class SystemPack(
+        val text: String,
+        val memoryCount: Int,
+        val pinnedCount: Int,
+        val coreChars: Int
+    )
+
+    /**
+     * 组装这一轮的系统提示。
+     *
+     * 正常回合和「替我说」共用同一条路径。两套拼法迟早会漂移：改人设注入时
+     * 只改了一边，替写出来的话就会突然不像本人，而这种错很难在测试里发现。
+     */
+    private fun systemPack(
+        chat: ChatSession,
+        save: SaveSlot?,
+        character: Character?,
+        group: GroupChat?,
+        state: CharState,
+        promptDay: Int,
+        query: String,
+        ownerIsGroup: Boolean
+    ): SystemPack {
+        val memberIds = group?.memberIds.orEmpty()
+        val memberNames = memberIds.mapNotNull { save?.character(it)?.name ?: store.character(it)?.name }
+        val memberLooks = memberIds
+            .mapNotNull { id ->
+                val c = save?.character(id) ?: store.character(id)
+                c?.let { it.name to it.appearance }
+            }
+            .filter { it.second.isNotBlank() }
+            .toMap()
+        val memberSupplements = memberIds
+            .mapNotNull { id ->
+                val c = save?.character(id) ?: store.character(id)
+                c?.let { it.name to it.supplement }
+            }
+            .filter { it.second.isNotBlank() }
+            .toMap()
+        val memoriesAll = store.data.value.memories.filter {
+            if (save != null) it.saveId == save.id else it.ownerId == chat.ownerId
+        }
+        // 挑一次，两个地方用：拼 prompt 和给预算面板报「带了几条」。
+        // 各挑一次的话，面板上的条数和实际注入的可能对不上（相关度打分不该跑两遍）。
+        val pickedMemories = MemoryPick.pick(memoriesAll, query)
+        val coreText = coreTextFor(save)
+        val text = Prompt.build(
+            name = character?.name ?: group?.name ?: "角色",
+            desc = character?.desc ?: group?.desc.orEmpty(),
+            persona = character?.persona.orEmpty(),
+            scenario = character?.scenario.orEmpty(),
+            greeting = character?.greeting.orEmpty(),
+            example = character?.example.orEmpty(),
+            state = state,
+            worlds = worldsOf(character, group, save),
+            // 近的必带、远的按关键词捞：只 takeLast 会让聊得久的人「失忆」
+            memories = pickedMemories,
+            isGroup = ownerIsGroup,
+            memberNames = memberNames,
+            appearance = character?.appearance.orEmpty(),
+            looks = memberLooks,
+            supplement = character?.supplement.orEmpty(),
+            supplements = memberSupplements,
+            player = store.profile.value,
+            preDoc = store.preDocText(),
+            // 关掉「核心记忆」就既不生成也不注入：设置页写的是「只靠对话记忆」，
+            // 留着旧核心记忆继续注入会和开关说明不符。
+            // 事件簿跟着核心记忆一起开关：它也是「折叠过的记忆」。
+            summary = coreText,
+            // 计划按游戏内天数注入，不进记忆池：池子会淘汰，计划越久越不能丢。
+            // 各取 3 条封顶：同一天堆七八个约定只会稀释注意力。
+            plansToday = PlanBook.today(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
+            planStrong = PlanBook.strongToday(save?.plans.orEmpty(), promptDay).isNotEmpty(),
+            plansTomorrow = PlanBook.tomorrow(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
+            // 技能原文放在系统提示最前面：用户要的是「AI 先读技能再说话」。
+            skills = enabledSkillsOf(chat.id).map { it.name to SkillText.full(it) },
+            stats = character?.stats.orEmpty(),
+            // 事实卡跟存档快照里的那份角色走（上面 character 已经是 save 优先），
+            // 所以回溯旧存档时，称呼、约定也会跟着回到当时的样子。
+            facts = character?.facts.orEmpty()
+        )
+        return SystemPack(text, pickedMemories.size, pickedMemories.count { it.pinned }, coreText.length)
+    }
+
     private fun startTurn(rawText: String, appendUser: Boolean) {
         val text = rawText.trim()
         if (text.isEmpty() || generating) return
@@ -843,64 +1013,8 @@ class AppViewModel @JvmOverloads constructor(
         val group = save?.group ?: store.group(chat.ownerId)
         val state = save?.state ?: character?.state ?: group?.state ?: CharState()
 
-        val memberIds = group?.memberIds.orEmpty()
-        val memberNames = memberIds.mapNotNull { save?.character(it)?.name ?: store.character(it)?.name }
-        val memberLooks = memberIds
-            .mapNotNull { id ->
-                val c = save?.character(id) ?: store.character(id)
-                c?.let { it.name to it.appearance }
-            }
-            .filter { it.second.isNotBlank() }
-            .toMap()
-        val memberSupplements = memberIds
-            .mapNotNull { id ->
-                val c = save?.character(id) ?: store.character(id)
-                c?.let { it.name to it.supplement }
-            }
-            .filter { it.second.isNotBlank() }
-            .toMap()
-        val memoriesAll = store.data.value.memories.filter {
-            if (save != null) it.saveId == save.id else it.ownerId == chat.ownerId
-        }
-        // 挑一次，两个地方用：拼 prompt 和给预算面板报「带了几条」。
-        // 各挑一次的话，面板上的条数和实际注入的可能对不上（相关度打分不该跑两遍）。
-        val pickedMemories = MemoryPick.pick(memoriesAll, text)
-        val coreText = coreTextFor(save)
-        val system = Prompt.build(
-            name = character?.name ?: group?.name ?: "角色",
-            desc = character?.desc ?: group?.desc.orEmpty(),
-            persona = character?.persona.orEmpty(),
-            scenario = character?.scenario.orEmpty(),
-            greeting = character?.greeting.orEmpty(),
-            example = character?.example.orEmpty(),
-            state = state,
-            worlds = worldsOf(character, group, save),
-            // 近的必带、远的按关键词捞：只 takeLast 会让聊得久的人「失忆」
-            memories = pickedMemories,
-            isGroup = ownerIsGroup,
-            memberNames = memberNames,
-            appearance = character?.appearance.orEmpty(),
-            looks = memberLooks,
-            supplement = character?.supplement.orEmpty(),
-            supplements = memberSupplements,
-            player = store.profile.value,
-            preDoc = store.preDocText(),
-            // 关掉「核心记忆」就既不生成也不注入：设置页写的是「只靠对话记忆」，
-            // 留着旧核心记忆继续注入会和开关说明不符。
-            // 事件簿跟着核心记忆一起开关：它也是「折叠过的记忆」。
-            summary = coreText,
-            // 计划按游戏内天数注入，不进记忆池：池子会淘汰，计划越久越不能丢。
-            // 各取 3 条封顶：同一天堆七八个约定只会稀释注意力。
-            plansToday = PlanBook.today(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
-            planStrong = PlanBook.strongToday(save?.plans.orEmpty(), promptDay).isNotEmpty(),
-            plansTomorrow = PlanBook.tomorrow(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
-            // 技能原文放在系统提示最前面：用户要的是「AI 先读技能再说话」。
-            skills = enabledSkillsOf(chat.id).map { it.name to SkillText.full(it) },
-            stats = character?.stats.orEmpty(),
-            // 事实卡跟存档快照里的那份角色走（上面 character 已经是 save 优先），
-            // 所以回溯旧存档时，称呼、约定也会跟着回到当时的样子。
-            facts = character?.facts.orEmpty()
-        )
+        val pack = systemPack(chat, save, character, group, state, promptDay, text, ownerIsGroup)
+        val system = pack.text
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
         val history = buildHistory(historyMessages)
@@ -942,9 +1056,9 @@ class AppViewModel @JvmOverloads constructor(
                 historyDropped = historyDropped,
                 userText = promptUser,
                 noteText = note.orEmpty(),
-                memoryCount = pickedMemories.size,
-                pinnedCount = pickedMemories.count { it.pinned },
-                coreChars = coreText.length,
+                memoryCount = pack.memoryCount,
+                pinnedCount = pack.pinnedCount,
+                coreChars = pack.coreChars,
                 coreBudget = if (summaryCfg.enabled) coreBudgetChars(cfgNow.model, summaryCfg) else 0
             )
         )
@@ -1604,7 +1718,10 @@ class AppViewModel @JvmOverloads constructor(
             reason = delta.reason.ifBlank { Prompt.FALLBACK_REASON },
             scene = newState.scene,
             thought = newState.thought,
-            frame = delta.frame.orEmpty()
+            frame = delta.frame.orEmpty(),
+            // 趋势图读这份快照。存当轮结束值，不是增量 —— 增量只够解释「这一轮为什么变了」，
+            // 画曲线要的是「那时她多少」。
+            vars = newState.vars
         )
 
         val newMessages = mutableListOf<ChatMessage>()
@@ -1628,6 +1745,12 @@ class AppViewModel @JvmOverloads constructor(
 
         val updated = chat.copy(messages = chat.messages + newMessages, updatedAt = now)
         store.upsertChat(updated)
+
+        // 自动朗读：只读「当前正开着的这段对话」的新回复。
+        // 后台生成完时用户可能已经切走，突然出声比不读更打扰。
+        if (!partial && chat.id == activeChatId && store.ttsConfig.value.auto) {
+            newMessages.lastOrNull { it.text.isNotBlank() }?.let { speakMessage(it) }
+        }
 
         maybeRemember(updated, userText, visible, newState)
         return true
@@ -2242,6 +2365,11 @@ class AppViewModel @JvmOverloads constructor(
         fun summaryTimeout(maxChars: Int): Long =
             (60_000L + maxChars * 40L).coerceIn(90_000L, 420_000L)
     }
+
+    override fun onCleared() {
+        tts.shutdown()
+        super.onCleared()
+    }
 }
 
 /**
@@ -2268,3 +2396,4 @@ private val IMAGE_HINTS = listOf(
     "midjourney", "mj-", "ideogram", "recraft", "playground-v2",
     "hidream", "janus", "luma", "photon"
 )
+

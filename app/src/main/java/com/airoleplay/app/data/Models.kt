@@ -259,7 +259,14 @@ data class StateCard(
      * 只活在状态卡上、不进 [CharState]：动作是「这一帧」的，不是持续状态。
      * 存下来是为了点出图时能拿到最近一帧，而不是让模型再猜一次。
      */
-    val frame: String = ""
+    val frame: String = "",
+    /**
+     * 这一轮结束时自定义数值的快照。
+     *
+     * 状态卡本来就落在每条回复上，趋势图直接读它，不用另存一张历史表。
+     * 老消息没有这个字段，反序列化成空 map —— 自定义曲线为空，内置四项照常画。
+     */
+    val vars: Map<String, Int> = emptyMap()
 )
 
 /**
@@ -620,6 +627,19 @@ data class SummaryConfig(
     /** 真正发请求前要用的模型名：留空就用对话模型。 */
     fun modelOr(chatModel: String): String = model.ifBlank { chatModel }
 }
+
+/**
+ * 朗读设置。
+ *
+ * 只用系统 TTS：不填密钥、不联网也能出声，代价是音色由手机决定。
+ * 自动朗读默认关闭 —— 突然出声比不出声更吓人，让用户自己开。
+ */
+@Serializable
+data class TtsConfig(
+    val auto: Boolean = false,
+    /** 0.7 ~ 1.5。1.0 是系统默认。 */
+    val rate: Float = 1.0f
+)
 
 /**
  * 一个模型的可选信息。

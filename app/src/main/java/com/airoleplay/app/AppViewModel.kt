@@ -959,7 +959,21 @@ class AppViewModel @JvmOverloads constructor(
         val duo = if (ownerIsGroup && memberIds.size == 2) {
             memberIds.mapNotNull { id ->
                 val c = save?.character(id) ?: store.character(id) ?: return@mapNotNull null
-                DuoMember(c.name, save?.stateOf(id) ?: c.state, c.stats)
+                // 整张卡都要带上：3.30.0 只传了名字和状态，两个角色的人设一个字都没进提示词，
+                // 模型只能凭名字瞎编，玩家在角色卡里写的性格与禁忌全部失效。
+                DuoMember(
+                    name = c.name,
+                    state = save?.stateOf(id) ?: c.state,
+                    stats = c.stats,
+                    desc = c.desc,
+                    persona = c.persona,
+                    scenario = c.scenario,
+                    greeting = c.greeting,
+                    example = c.example,
+                    appearance = c.appearance,
+                    supplement = c.supplement,
+                    facts = c.facts
+                )
             }
         } else emptyList()
         val memberLooks = memberIds

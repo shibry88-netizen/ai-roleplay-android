@@ -46,11 +46,29 @@ object StateText {
     }
 }
 
-/** 双人模式里的一个成员：名字、当前状态、这张卡自己定义的数值。 */
+/**
+ * 双人模式里的一个成员。
+ *
+ * 3.30.0 只带了名字、状态和自定义数值 —— 结果是**两个人的人设一个字都没进提示词**：
+ * 群聊的 ownerId 是群 id，`store.character(ownerId)` 取不到角色，
+ * 于是 desc / persona / scenario / greeting / example / supplement / facts 全是空串，
+ * 提示词里只剩「你同时扮演 A、B」一句话。模型只能凭名字和关系说明瞎编，
+ * 玩家在角色卡里写的性格、口吻、禁忌全部失效 —— 这就是「怪怪的」的来源。
+ *
+ * 所以这里必须把整张卡带上。宁可多占 token，也不能让人设缺席。
+ */
 data class DuoMember(
     val name: String,
     val state: CharState,
-    val stats: List<StatDef> = emptyList()
+    val stats: List<StatDef> = emptyList(),
+    val desc: String = "",
+    val persona: String = "",
+    val scenario: String = "",
+    val greeting: String = "",
+    val example: String = "",
+    val appearance: String = "",
+    val supplement: String = "",
+    val facts: List<Fact> = emptyList()
 )
 
 object Prompt {
@@ -210,18 +228,39 @@ object Prompt {
         }
         appendLine()
 
-        appendLine("【角色描述】")
-        appendLine(desc.ifBlank { "（未填写）" })
-        appendLine()
+        if (duo.size != 2) {
+            appendLine("【角色描述】")
+            appendLine(desc.ifBlank { "（未填写）" })
+            appendLine()
+        }
 
-        appendLine("【角色设定】")
-        appendLine("姓名：$name")
-        if (appearance.isNotBlank()) appendLine("外貌：$appearance")
-        if (persona.isNotBlank()) appendLine("性格：$persona")
-        if (scenario.isNotBlank()) appendLine("场景：$scenario")
-        if (example.isNotBlank()) appendLine("对话示例：\n$example")
-        if (greeting.isNotBlank()) appendLine("开场白：\n$greeting")
-        appendLine()
+        if (duo.size == 2) {
+            // 双人：上面那个「角色设定」装的是群聊的名字与简介，不是任何一个角色的人设。
+            // 两个角色各自的设定必须完整写一遍，否则模型只知道有两个人，不知道她们是谁。
+            appendLine("【角色设定】（两个人各有一份，逐字遵守，不要互换、不要合并）")
+            duo.forEach { who ->
+                appendLine("《${who.name}》")
+                if (who.desc.isNotBlank()) appendLine("简介：${who.desc.trim()}")
+                if (who.appearance.isNotBlank()) appendLine("外貌：${who.appearance.trim()}")
+                if (who.persona.isNotBlank()) appendLine("性格：${who.persona.trim()}")
+                if (who.scenario.isNotBlank()) appendLine("场景：${who.scenario.trim()}")
+                if (who.example.isNotBlank()) appendLine("对话示例（照这个口吻写）：\n${who.example.trim()}")
+                if (who.greeting.isNotBlank()) appendLine("开场白：\n${who.greeting.trim()}")
+                appendLine()
+            }
+            appendLine("上面两份设定互不通用：${duo[0].name} 的性格、口吻、经历只属于 ${duo[0].name}。")
+            appendLine("不要把两个人的性格揉成一个，也不要让一个人替另一个人说话。")
+            appendLine()
+        } else {
+            appendLine("【角色设定】")
+            appendLine("姓名：$name")
+            if (appearance.isNotBlank()) appendLine("外貌：$appearance")
+            if (persona.isNotBlank()) appendLine("性格：$persona")
+            if (scenario.isNotBlank()) appendLine("场景：$scenario")
+            if (example.isNotBlank()) appendLine("对话示例：\n$example")
+            if (greeting.isNotBlank()) appendLine("开场白：\n$greeting")
+            appendLine()
+        }
 
         // 玩家画像紧跟角色设定：先说清「她是谁」，再说清「我是谁」。
         // 放在状态值之前，是因为它是事实设定而不是本轮指令，不需要靠后的位置去压谁。
@@ -352,20 +391,48 @@ object Prompt {
         // 事实卡如果放在记忆前面，一句过时的摘要就能把「称呼：阿澈」盖掉——
         // 而「不得改写」正是这个功能存在的理由。放在这里，冲突时模型以事实为准；
         // 补充设定留在最后，用户的临时规则照旧压得过事实卡。
-        val factList = Fact.cleanAll(facts)
-        if (factList.isNotEmpty()) {
-            appendLine("【事实】（你们之间已经确立的事实，不得改写、不得遗忘、不得否认；与上面的记忆冲突时以此为准）")
-            factList.forEach { appendLine(it.line()) }
-            appendLine()
+        if (duo.size == 2) {
+            // 双人：事实卡是「我和她之间」的事，必须挂名字，否则模型不知道哪条约束谁。
+            val withFacts = duo.mapNotNull { who ->
+                val list = Fact.cleanAll(who.facts)
+                if (list.isEmpty()) null else who.name to list
+            }
+            if (withFacts.isNotEmpty()) {
+                appendLine("【事实】（每个人各自已经确立的事实，不得改写、不得遗忘、不得否认；与上面的记忆冲突时以此为准）")
+                withFacts.forEach { (who, list) ->
+                    appendLine("《$who》")
+                    list.forEach { appendLine(it.line()) }
+                }
+                appendLine()
+            }
+        } else {
+            val factList = Fact.cleanAll(facts)
+            if (factList.isNotEmpty()) {
+                appendLine("【事实】（你们之间已经确立的事实，不得改写、不得遗忘、不得否认；与上面的记忆冲突时以此为准）")
+                factList.forEach { appendLine(it.line()) }
+                appendLine()
+            }
         }
 
         // 补充设定放在靠后的位置：模型对末尾指令更敏感，用户想压过的旧设定才压得住
-        if (supplement.isNotBlank()) {
+        if (duo.size == 2) {
+            // 双人：补充设定是玩家给某个人追加的规则，必须挂名字。
+            // 混在一起的话，「她不许说脏话」会被模型当成两个人的共同约束。
+            val withSup = duo.filter { it.supplement.isNotBlank() }
+            if (withSup.isNotEmpty()) {
+                appendLine("【各人补充设定】（优先级高于上面各自的描述；只约束本人，不要套到另一个人身上）")
+                withSup.forEach { who ->
+                    appendLine("《${who.name}》${who.supplement.trim()}")
+                }
+                appendLine()
+            }
+        } else if (supplement.isNotBlank()) {
             appendLine("【补充设定】（用户追加，优先级高于上面的描述；两者冲突时以此为准）")
             appendLine(supplement.trim())
             appendLine()
         }
-        if (isGroup && supplements.isNotEmpty()) {
+        // 双人已经在上面按人写过补充设定，这里跳过，避免同一段出现两次。
+        if (isGroup && duo.size != 2 && supplements.isNotEmpty()) {
             appendLine("【各人补充设定】（优先级高于上面各自的描述）")
             supplements.forEach { (who, s) -> appendLine("《$who》：${s.trim()}") }
             appendLine()

@@ -39,6 +39,7 @@ jobs:
         run: |
           gradle :app:testDebugUnitTest --no-daemon \
             --tests "com.airoleplay.app.CloudClientTest" \
+            --tests "com.airoleplay.app.DuoTest" \
             --tests "com.airoleplay.app.EventPromptTest" \
             --tests "com.airoleplay.app.FlowTest" \
             --tests "com.airoleplay.app.PromptTest"

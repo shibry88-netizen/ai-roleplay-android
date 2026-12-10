@@ -343,6 +343,14 @@ data class SaveSlot(
     val title: String = "存档",
     /** 游玩进度。模板里的 state 是初始值，这里才是会变的那份。 */
     val state: CharState = CharState(),
+    /**
+     * 双人模式下每个角色各自的状态值，key 是角色 id。
+     *
+     * [state] 只有一份，两个人共用它就必然串台：模型只能给出一组心情、依赖、羞耻，
+     * 写着写着就成了同一个人的数值，连心里话都只有一句。双人模式改用这张表，
+     * 每人一份，互不干扰。空表时回落到 [state]，单聊与老存档都不受影响。
+     */
+    val memberStates: Map<String, CharState> = emptyMap(),
     /** 游戏内第几天。只由剧情跨日推进，和真实日期无关。 */
     val day: Int = 1,
     /**
@@ -383,6 +391,9 @@ data class SaveSlot(
     fun character(id: String): Character? = characters.find { it.id == id }
     val primary: Character? get() = characters.firstOrNull()
     val isGroup: Boolean get() = group != null
+
+    /** 取某个角色当前的状态值：双人模式读 [memberStates]，其余回落到 [state]。 */
+    fun stateOf(characterId: String): CharState = memberStates[characterId] ?: state
 }
 
 @Serializable

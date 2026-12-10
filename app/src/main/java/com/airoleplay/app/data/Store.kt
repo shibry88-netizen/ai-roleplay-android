@@ -547,11 +547,13 @@ class Store(context: Context) {
         state: CharState,
         day: Int,
         plans: List<Plan>,
-        minuteOfDay: Int
+        minuteOfDay: Int,
+        memberStates: Map<String, CharState> = emptyMap()
     ) = update { d ->
         d.copy(saves = d.saves.map {
             if (it.id == saveId) it.copy(
                 state = state, day = day, plans = plans, minuteOfDay = minuteOfDay,
+                memberStates = memberStates,
                 updatedAt = System.currentTimeMillis()
             ) else it
         })

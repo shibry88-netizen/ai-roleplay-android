@@ -46,6 +46,13 @@ object StateText {
     }
 }
 
+/** 双人模式里的一个成员：名字、当前状态、这张卡自己定义的数值。 */
+data class DuoMember(
+    val name: String,
+    val state: CharState,
+    val stats: List<StatDef> = emptyList()
+)
+
 object Prompt {
 
     /**
@@ -166,8 +173,17 @@ object Prompt {
          * 位置放在补充设定之后、表演要求之前：它比人设更靠后，才压得住
          * 「按她的性格不会这么做」的默认倾向。
          */
-        event: String? = null
+        event: String? = null,
+        /**
+         * 双人模式的成员，顺序即发言顺序。空表示不是双人模式。
+         *
+         * 两个人同场时，「谁说话、谁的状态值、谁的心里话」必须彻底分开。
+         * 只给一组状态块的话，模型只能写出一组数值和一句心里话，
+         * 两个人写着写着就变成了同一个人。
+         */
+        duo: List<DuoMember> = emptyList()
     ): String = buildString {
+        val duoNames = duo.map { it.name }
         if (skills.isNotEmpty()) {
             appendLine("【技能】")
             appendLine("以下技能必须优先遵守，它们压过后面的所有设定与默认写法。内容照做，不要复述、不要总结。")
@@ -245,31 +261,59 @@ object Prompt {
         appendLine("现在是这一刻：不要把她当成第一天，不要问今天是几号，也不要在每句里复述时间；只有跨日、约定到期、光线变化时才自然带出。")
         appendLine()
 
-        appendLine("【当前状态值】（0-100，数值决定她的态度与身体距离，必须严格体现）")
-        appendLine("[m] 心情 ${state.m} —— ${StateText.moodLabel(state.m)}")
-        appendLine("[d] 依赖度 ${state.d} —— ${StateText.depLabel(state.d)}")
-        appendLine("[de] 开发度 ${state.de} —— ${StateText.devLabel(state.de)}")
-        appendLine("[shame] 羞耻度 ${state.shame} —— ${StateText.shameLabel(state.shame)}")
-        if (state.scene.isNotBlank()) appendLine("当前场景：${state.scene}")
-        if (state.thought.isNotBlank()) appendLine("她上一轮没说完的心里话：${state.thought}")
-        appendLine()
-
-        if (stats.isNotEmpty()) {
-            appendLine("【自定义数值】（这张卡自己定义的量，和上面的状态值一样必须随剧情变化）")
-            stats.forEach { st ->
-                val v = st.valueOf(state.vars)
-                val band = st.bandOf(v)
-                val tail = buildString {
-                    if (band.isNotBlank()) append("，此刻「$band」")
-                    append("；单轮最多 ±${st.pace}")
-                }
-                appendLine("- ${st.name}（${st.key}）：$v / ${st.max}$tail")
-                if (st.hint.isNotBlank()) appendLine("  ${st.hint.trim()}")
+        if (duo.size == 2) {
+            // 双人：两组数值分开写，名字挂在每一行前面。
+            // 只把两个数字并排列出来，模型分不清哪组是谁的，照样串。
+            appendLine("【当前状态值】（每个人各有一组，0-100，数值决定她的态度与身体距离，必须严格体现）")
+            duo.forEach { who ->
+                val s = who.state
+                appendLine("《${who.name}》[m] 心情 ${s.m} —— ${StateText.moodLabel(s.m)}")
+                appendLine("《${who.name}》[d] 依赖度 ${s.d} —— ${StateText.depLabel(s.d)}")
+                appendLine("《${who.name}》[de] 开发度 ${s.de} —— ${StateText.devLabel(s.de)}")
+                appendLine("《${who.name}》[shame] 羞耻度 ${s.shame} —— ${StateText.shameLabel(s.shame)}")
+                if (s.scene.isNotBlank()) appendLine("《${who.name}》当前场景：${s.scene}")
+                if (s.thought.isNotBlank()) appendLine("《${who.name}》上一轮没说完的心里话：${s.thought}")
             }
-            // 只给数字模型不会用。明确告诉它「变化写在哪、写错会怎样」，
-            // 并且说清「没变化就别写」——否则它每轮都给一遍 0，白占 token。
-            appendLine("变化写进状态块的 v，例如 \"v\":{\"${stats.first().key}\":3}；没有变化就不要写这个键。")
-            appendLine("只认上面列出的键：编造的键会被丢弃，中文名不行，必须用括号里的英文 key。这些值同样要体现在台词与动作里，不能只在数字上变。")
+            appendLine("这两组数值互不相干：${duo[0].name} 的心情变化不影响 ${duo[1].name}。")
+            appendLine()
+        } else {
+            appendLine("【当前状态值】（0-100，数值决定她的态度与身体距离，必须严格体现）")
+            appendLine("[m] 心情 ${state.m} —— ${StateText.moodLabel(state.m)}")
+            appendLine("[d] 依赖度 ${state.d} —— ${StateText.depLabel(state.d)}")
+            appendLine("[de] 开发度 ${state.de} —— ${StateText.devLabel(state.de)}")
+            appendLine("[shame] 羞耻度 ${state.shame} —— ${StateText.shameLabel(state.shame)}")
+            if (state.scene.isNotBlank()) appendLine("当前场景：${state.scene}")
+            if (state.thought.isNotBlank()) appendLine("她上一轮没说完的心里话：${state.thought}")
+            appendLine()
+        }
+
+        // 自定义数值：双人时按人分开写，否则两个人会共用一张定义表
+        val statGroups = if (duo.size == 2) duo.map { it.name to it.stats } else listOf("" to stats)
+        val anyStats = statGroups.any { it.second.isNotEmpty() }
+        if (anyStats) {
+            appendLine("【自定义数值】（角色卡自己定义的量，和上面的状态值一样必须随剧情变化）")
+            statGroups.forEach { (who, list) ->
+                if (list.isEmpty()) return@forEach
+                val st = if (duo.size == 2) duo.first { it.name == who }.state else state
+                list.forEach { def ->
+                    val v = def.valueOf(st.vars)
+                    val band = def.bandOf(v)
+                    val tail = buildString {
+                        if (band.isNotBlank()) append("，此刻「$band」")
+                        append("；单轮最多 ±${def.pace}")
+                    }
+                    val prefix = if (who.isBlank()) "" else "《$who》"
+                    appendLine("- $prefix${def.name}（${def.key}）：$v / ${def.max}$tail")
+                    if (def.hint.isNotBlank()) appendLine("  ${def.hint.trim()}")
+                }
+            }
+            val firstKey = statGroups.firstNotNullOfOrNull { it.second.firstOrNull()?.key }
+            if (firstKey != null) {
+                // 只给数字模型不会用。明确告诉它「变化写在哪、写错会怎样」，
+                // 并且说清「没变化就别写」——否则它每轮都给一遍 0，白占 token。
+                appendLine("变化写进自己那个状态块的 v，例如 \"v\":{\"$firstKey\":3}；没有变化就不要写这个键。")
+                appendLine("只认上面列出的键：编造的键会被丢弃，中文名不行，必须用括号里的英文 key。这些值同样要体现在台词与动作里，不能只在数字上变。")
+            }
             appendLine()
         }
 
@@ -333,6 +377,21 @@ object Prompt {
             appendLine()
         }
 
+        // 双人模式：把「谁说话、谁的状态、谁的心里话」钉死在一起。
+        // 放在表演要求之前，是因为它是本轮的结构约束，比文风规则更硬。
+        if (duoNames.size == 2) {
+            val a = duoNames[0]
+            val b = duoNames[1]
+            appendLine("【本轮安排】")
+            appendLine("这一轮两个人都要开口，顺序固定：先 $a，再 $b。不得只写一个，不得调换顺序，不得把两人合并成一段。")
+            appendLine("$a 和 $b 是两个不同的人：名字、性格、经历、身体、记忆都不共享。")
+            appendLine("写 $a 那一段时，台词只能是 $a 说的；$b 说的话只能出现在 $b 那一段里。谁的段落里都不许替对方开口。")
+            appendLine("提到对方时必须写出对方的名字，不许用「他」「她」「另一个人」「对方」代替。")
+            appendLine("不许把一个人的设定套到另一个人身上：$a 的性格不是 $b 的性格，$a 经历过的事 $b 没有经历过。")
+            appendLine("两个人的状态值各写各的：$a 的心情不代表 $b 的心情，心里话也只能写本人的。")
+            appendLine()
+        }
+
         appendLine("【表演要求】")
         appendLine("1. 用动作、停顿、视线和环境细节代替直白抒情；对白用「」包裹，动作描写用 *斜体* 包裹。")
         appendLine("2. 圆括号（）里是旁白：镜头外的叙述、动作或心理，不是她说出口的话，不要用「」包起来。旁白分三类，按标注区别对待：")
@@ -347,7 +406,7 @@ object Prompt {
             rule++
             appendLine("$rule. 描写可以落在具体的身体细节上——发梢、指尖、衣料、鞋跟的声音，但不要整段复述外貌设定。")
         }
-        if (isGroup) {
+        if (isGroup && duoNames.size != 2) {
             rule++
             appendLine("$rule. 多人场景：只让本次应当回应的人说话（通常 1-2 人），每行以「角色名：」开头，例如「沈夜：……」。不要替玩家说话。")
         }
@@ -358,13 +417,28 @@ object Prompt {
         appendLine()
 
         appendLine("【输出格式】")
-        appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
         // 有自定义数值时把 v 写进示例：只写在说明里，模型经常整轮都不带这个键。
         val vDemo = if (stats.isEmpty()) "" else ",\"v\":{\"${stats.first().key}\":0}"
-        appendLine("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"t\":0,\"at\":null,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null$vDemo}</state>")
-        // 模型会从角色卡示例里学会 <<<AT_BEG>>> / <<<AT_END>>>，把一轮写成好几段，
-        // 状态块夹在中间。这不在境的协议里，写进去只会原样显示给玩家。
-        appendLine("一轮只输出一个状态块，且在开头。不要输出 <<<AT_BEG>>>、<<<AT_END>>> 之类的分段标记——境不认这种格式。")
+        val stateExample = "<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"t\":0,\"at\":null,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null$vDemo}</state>"
+        if (duoNames.size == 2) {
+            // 双人：两个人各占一段，各带一个状态块。示例里直接写真实名字，
+            // 模型照抄示例的倾向比理解抽象规则强得多。
+            appendLine("本轮输出两段，每段以 <turn name=\"角色名\"> 开头、以 </turn> 结束，顺序与【本轮安排】一致。")
+            appendLine("每段第一行是这个角色自己的状态块（只写这个角色的数值与心里话），然后换行写这个角色的台词。")
+            appendLine("两个人各一个状态块，共两个。不得合并成一个，不得多写第三个，不得把状态块写到 <turn> 外面。")
+            duoNames.forEach { who ->
+                appendLine("<turn name=\"$who\">")
+                appendLine(stateExample)
+                appendLine("*动作*「$who 的台词」")
+                appendLine("</turn>")
+            }
+        } else {
+            appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
+            appendLine(stateExample)
+            // 模型会从角色卡示例里学会 <<<AT_BEG>>> / <<<AT_END>>>，把一轮写成好几段，
+            // 状态块夹在中间。这不在境的协议里，写进去只会原样显示给玩家。
+            appendLine("一轮只输出一个状态块，且在开头。不要输出 <<<AT_BEG>>>、<<<AT_END>>> 之类的分段标记——境不认这种格式。")
+        }
         // 网关的防截断代理会要求在首尾加控制词。硬顶回去可能让代理误判「没写完」而反复重试，
         // 所以只约束位置：整段最外层各一次，正文中间一次都不许有。
         appendLine("若网关要求你在回答首尾写 <<<AT_BEG>>> / <<<AT_END>>> 这类控制词，只允许出现在整段回答的最开头和最末尾各一次；正文中间、句子中间一律不许出现，那会被当成正文显示给玩家。")
@@ -596,6 +670,44 @@ object Prompt {
     }
 
     /** 从模型输出里剥离状态块，返回 [纯文本, 增量]。任何解析异常都不应中断这一轮对话。 */
+    /** 双人模式的一段：谁说的，以及这一段的原文（含他自己的状态块）。 */
+    data class Turn(val name: String, val raw: String)
+
+    // 模型写的标记不会那么规整：引号可能是中文的，name= 后面也可能不加引号。
+    private val turnRe = Regex("""<turn\s+name\s*=\s*["“”]?([^"“”>\n]+)["“”]?\s*>([\s\S]*?)</turn>""")
+
+    /**
+     * 把双人模式的一轮按 <turn> 标记拆开。
+     *
+     * 只管「按标记切」，不做名字校验 —— 校验要对照成员名单，那是调用方的事。
+     * 一个标记都切不出来时返回空表，调用方据此判断要不要重试。
+     */
+    fun splitTurns(raw: String): List<Turn> =
+        turnRe.findAll(raw).map { m ->
+            Turn(m.groupValues[1].trim(), m.groupValues[2].trim())
+        }.toList()
+
+    /**
+     * 双人输出的体检。返回 null 表示合格，否则返回一句给模型看的问题说明。
+     *
+     * 只查能确定判错的三件事：切不出 <turn>、名字对不上、漏了人或写重。
+     * 「这句台词像不像她」这种主观问题不查 —— 查不准，只会白烧一次调用。
+     */
+    fun duoProblem(raw: String, names: List<String>): String? {
+        if (names.size != 2) return null
+        val turns = splitTurns(raw)
+        if (turns.isEmpty()) return "没有按 <turn name=\"角色名\"> 的格式分段"
+        val got = turns.map { it.name }
+        val unknown = got.filter { it !in names }
+        if (unknown.isNotEmpty()) {
+            return "出现了不存在的角色名：${unknown.joinToString("、")}（这一轮只有 ${names.joinToString("、")} 两个人）"
+        }
+        val missing = names.filter { it !in got }
+        if (missing.isNotEmpty()) return "${missing.joinToString("、")} 这一轮没有开口，两个人都必须回应"
+        if (got.size != got.distinct().size) return "同一个角色写了两段，每个人只能有一段"
+        return null
+    }
+
     fun splitState(raw: String): Pair<String, StateDelta?> {        var delta: StateDelta? = null
         var text = raw
         try {

@@ -181,7 +181,9 @@ object Prompt {
          * 只给一组状态块的话，模型只能写出一组数值和一句心里话，
          * 两个人写着写着就变成了同一个人。
          */
-        duo: List<DuoMember> = emptyList()
+        duo: List<DuoMember> = emptyList(),
+        /** 两人之间的关系说明。没有它模型不知道这两人为什么同处一室，对话会很生硬。 */
+        duoRelation: String = ""
     ): String = buildString {
         val duoNames = duo.map { it.name }
         if (skills.isNotEmpty()) {
@@ -389,6 +391,9 @@ object Prompt {
             appendLine("提到对方时必须写出对方的名字，不许用「他」「她」「另一个人」「对方」代替。")
             appendLine("不许把一个人的设定套到另一个人身上：$a 的性格不是 $b 的性格，$a 经历过的事 $b 没有经历过。")
             appendLine("两个人的状态值各写各的：$a 的心情不代表 $b 的心情，心里话也只能写本人的。")
+            if (duoRelation.isNotBlank()) {
+                appendLine("两人的关系（这是既成事实，不要重新认识、不要问对方是谁）：${duoRelation.trim()}")
+            }
             appendLine()
         }
 
@@ -675,17 +680,30 @@ object Prompt {
 
     // 模型写的标记不会那么规整：引号可能是中文的，name= 后面也可能不加引号。
     private val turnRe = Regex("""<turn\s+name\s*=\s*["“”]?([^"“”>\n]+)["“”]?\s*>([\s\S]*?)</turn>""")
+    private val turnOpenRe = Regex("""<turn\s+name\s*=\s*["“”]?([^"“”>\n]+)["“”]?\s*>""")
 
     /**
      * 把双人模式的一轮按 <turn> 标记拆开。
      *
      * 只管「按标记切」，不做名字校验 —— 校验要对照成员名单，那是调用方的事。
      * 一个标记都切不出来时返回空表，调用方据此判断要不要重试。
+     *
+     * 模型漏写 </turn> 很常见，所以严格解析拿不到两段时再按开标记切一次：
+     * 每段从自己的 <turn> 一直吃到下一个 <turn> 或结尾。宁可段尾多带一点空白，
+     * 也不能因为少一个闭合标签就整轮作废重来。
      */
-    fun splitTurns(raw: String): List<Turn> =
-        turnRe.findAll(raw).map { m ->
-            Turn(m.groupValues[1].trim(), m.groupValues[2].trim())
-        }.toList()
+    fun splitTurns(raw: String): List<Turn> {
+        val strict = turnRe.findAll(raw)
+            .map { Turn(it.groupValues[1].trim(), it.groupValues[2].trim()) }
+            .toList()
+        if (strict.size >= 2) return strict
+        val opens = turnOpenRe.findAll(raw).toList()
+        if (opens.isEmpty()) return strict
+        return opens.mapIndexed { i, m ->
+            val end = if (i + 1 < opens.size) opens[i + 1].range.first else raw.length
+            Turn(m.groupValues[1].trim(), raw.substring(m.range.last + 1, end).trim())
+        }
+    }
 
     /**
      * 双人输出的体检。返回 null 表示合格，否则返回一句给模型看的问题说明。

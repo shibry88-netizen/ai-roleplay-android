@@ -1020,7 +1020,8 @@ class AppViewModel @JvmOverloads constructor(
             clockDay = promptDay,
             clockMinute = promptMinute,
             event = event,
-            duo = duo
+            duo = duo,
+            duoRelation = group?.desc.orEmpty()
         )
         return SystemPack(text, pickedMemories.size, pickedMemories.count { it.pinned }, coreText.length)
     }

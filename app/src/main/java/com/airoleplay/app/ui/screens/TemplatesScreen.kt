@@ -72,7 +72,11 @@ private val tplJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
 /** 双人模板的 payload：正好两个角色，导入后建成群聊。 */
 @Serializable
-private data class DuoPayload(val duo: List<Character> = emptyList())
+private data class DuoPayload(
+    val duo: List<Character> = emptyList(),
+    /** 两人之间的关系，导入后写进群聊简介，每轮都注入提示词。 */
+    val relation: String = ""
+)
 
 /**
  * 模板页。
@@ -248,9 +252,10 @@ fun TemplatesScreen(
             onOpenEvents = if (isAdmin) ({ eventTarget = t }) else null,
             onUse = {
                 if (t.kind == "duo") {
-                    val pair = runCatching {
-                        tplJson.decodeFromString(DuoPayload.serializer(), t.payload).duo
+                    val duoPayload = runCatching {
+                        tplJson.decodeFromString(DuoPayload.serializer(), t.payload)
                     }.getOrNull()
+                    val pair = duoPayload?.duo
                     if (pair == null || pair.size != 2) {
                         toast = "这个双人模板的内容读不出来"
                     } else {
@@ -264,7 +269,8 @@ fun TemplatesScreen(
                             id = newId("g"),
                             name = t.title,
                             memberIds = listOf(a.id, b.id),
-                            desc = t.summary,
+                            // 关系写在群聊简介里：双人的提示词每轮都要用它
+                            desc = duoPayload.relation.ifBlank { t.summary },
                             createdAt = now
                         )
                         vm.saveGroup(g)

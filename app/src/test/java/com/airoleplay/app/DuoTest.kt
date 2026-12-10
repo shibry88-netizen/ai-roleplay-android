@@ -97,6 +97,22 @@ class DuoTest {
         assertNull(Prompt.duoProblem(raw, names))
     }
 
+    /** 模型漏写 </turn> 很常见，不能因为少一个闭合标签就整轮作废。 */
+    @Test
+    fun toleratesMissingClosingTag() {
+        val raw = "<turn name=\"林晚桐\">\n<state>{}</state>\n甲\n" +
+            "<turn name=\"沈知意\">\n<state>{}</state>\n乙"
+        val turns = Prompt.splitTurns(raw)
+        assertEquals(2, turns.size)
+        assertEquals("林晚桐", turns[0].name)
+        assertEquals("沈知意", turns[1].name)
+        // 第一段不能把第二段的内容吃掉
+        assertTrue(turns[0].raw.contains("甲"))
+        assertFalse(turns[0].raw.contains("乙"))
+        assertTrue(turns[1].raw.contains("乙"))
+        assertNull(Prompt.duoProblem(raw, names))
+    }
+
     @Test
     fun notDuoWhenNotTwoMembers() {
         assertNull(Prompt.duoProblem("随便什么", listOf("只有一个人")))

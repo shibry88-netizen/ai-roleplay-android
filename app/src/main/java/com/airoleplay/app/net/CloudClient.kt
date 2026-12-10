@@ -201,9 +201,20 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
         prefs.edit().putString("user", json.encodeToString(CloudUser.serializer(), me!!)).apply()
     }
 
-    fun clear() {
+    /** 只清会话，保留「自动同步」「同步密钥」这些用户设置。 */
+    fun clearSession() {
         token = null
         me = null
+        prefs.edit()
+            .remove("token")
+            .remove("refresh")
+            .remove("user")
+            .apply()
+    }
+
+    /** 彻底清空本机云端相关数据，包括设置。仅在用户主动重置时用。 */
+    fun clear() {
+        clearSession()
         prefs.edit().clear().apply()
     }
 
@@ -272,26 +283,61 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
         }
     }
 
+    /** 刷新会话时只允许一个线程进去，其余的在锁上等，等到直接复用结果。 */
+    private val refreshLock = Any()
+
     /** 401 时自动刷新一次再重试，用户看不到「登录过期」这种噪音。 */
     private fun execAuth(req: Request): String {
+        val used = token
         return try {
             exec(req)
         } catch (e: CloudException) {
-            if (e.status == 401 && refreshBlocking()) exec(req) else throw e
+            if (e.status != 401 || !refreshBlocking(used)) throw e
+            // req 的 Authorization 头是 build() 那一刻写死的，刷新完直接重试还是旧 token，
+            // 必然再吃一个 401。必须拿新 token 重建一次。
+            exec(withToken(req))
         }
     }
 
-    private fun refreshBlocking(): Boolean {
-        val rt = prefs.getString("refresh", null) ?: return false
-        return try {
-            val body = """{"refresh":${json.encodeToString(String.serializer(), rt)}}"""
-                .toRequestBody("application/json".toMediaType())
-            val text = exec(build("POST", "/api/v1/auth/refresh", body, auth = false))
-            saveSession(json.decodeFromString(CloudSession.serializer(), text))
+    private fun withToken(req: Request): Request {
+        val b = req.newBuilder()
+        val t = token
+        if (t != null) b.header("Authorization", "Bearer $t") else b.removeHeader("Authorization")
+        return b.build()
+    }
+
+    /**
+     * 刷新会话。并发安全：多个请求同时 401 时只会真正刷一次。
+     *
+     * [stale] 是调用方这次请求用的 access token。等锁期间如果 token 已经变了，
+     * 说明别的线程刷过了，直接返回成功，让调用方带新 token 重试即可——
+     * 否则第二个请求会拿着已被轮换掉的 refresh 去换，服务端 401，客户端再把登录态清空，
+     * 用户看到的就是「老是掉登录」。
+     */
+    private fun refreshBlocking(stale: String?): Boolean = synchronized(refreshLock) {
+        val current = token
+        if (current != null && current != stale) {
             true
-        } catch (e: Throwable) {
-            clear()
-            false
+        } else {
+            val rt = prefs.getString("refresh", null)
+            if (rt == null) {
+                false
+            } else {
+                try {
+                    val body = """{"refresh":${json.encodeToString(String.serializer(), rt)}}"""
+                        .toRequestBody("application/json".toMediaType())
+                    val text = exec(build("POST", "/api/v1/auth/refresh", body, auth = false))
+                    saveSession(json.decodeFromString(CloudSession.serializer(), text))
+                    true
+                } catch (e: CloudException) {
+                    // 服务端明确不认这组凭证才登出。5xx 是它自己的问题，不该连坐用户。
+                    if (e.status == 401 || e.status == 403) clearSession()
+                    false
+                } catch (e: IOException) {
+                    // 超时、断网、DNS 失败：登录态留着，下一次请求再试。
+                    false
+                }
+            }
         }
     }
 
@@ -390,7 +436,8 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
                 }
             }
         }
-        clear()
+        // 主动退出只清会话：下次登录不该发现同步开关被重置了
+        clearSession()
     }
 
     // ---------- 存储 ----------

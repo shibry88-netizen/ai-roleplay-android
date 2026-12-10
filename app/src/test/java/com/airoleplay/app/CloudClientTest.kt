@@ -4,17 +4,26 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.airoleplay.app.net.CloudClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 客户端与服务端的契约测试。
@@ -95,8 +104,85 @@ class CloudClientTest {
         assertEquals("NEWTOKEN", client.token)
         assertEquals(12L, me.getOrThrow().used)
 
-        val paths = (1..3).map { server.takeRequest().path }
-        assertEquals(listOf("/api/v1/auth/login", "/api/v1/me", "/api/v1/auth/refresh"), paths)
+        val reqs = (1..4).map { server.takeRequest() }
+        assertEquals(
+            listOf("/api/v1/auth/login", "/api/v1/me", "/api/v1/auth/refresh", "/api/v1/me"),
+            reqs.map { it.path }
+        )
+        // 重试那一次必须带着新 token。旧实现直接重发原请求，Authorization 还是旧值，
+        // 刷新等于白刷，用户看到的仍然是「登录已过期」。
+        assertEquals("Bearer NEWTOKEN", reqs[3].getHeader("Authorization"))
+    }
+
+    @Test
+    fun concurrent401LogsInOnce() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        val old = "Bearer eyJhbGciOiJIUzI1NiJ9.x.y"
+        val refreshes = AtomicInteger()
+        val gate = CountDownLatch(2) // 两个请求都撞上 401 之后才放行，制造真并发
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.contains("/auth/refresh") -> {
+                        val n = refreshes.incrementAndGet()
+                        MockResponse().setBody(sessionJson.replace("eyJhbGciOiJIUzI1NiJ9.x.y", "T$n"))
+                    }
+                    path.contains("/me") -> {
+                        if (request.getHeader("Authorization") == old) {
+                            gate.countDown()
+                            gate.await(5, TimeUnit.SECONDS)
+                            MockResponse().setResponseCode(401)
+                                .setBody("""{"error":"token_invalid","message":"登录已过期"}""")
+                        } else {
+                            MockResponse().setBody("""{"user":{"id":7,"email":"a@qq.com","role":"admin","quota":100,"used":1,"name":"","created_at":1}}""")
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val results = (1..2).map {
+            async(Dispatchers.IO) { client.refreshMe() }
+        }.awaitAll()
+
+        assertTrue(results.all { it.isSuccess })
+        // 关键断言：两个请求同时过期，也只该换一次。以前第二个会拿着已作废的 refresh
+        // 撞 401，进而把整个登录态清掉。
+        assertEquals(1, refreshes.get())
+        assertTrue(client.loggedIn)
+    }
+
+    @Test
+    fun serverErrorDuringRefreshKeepsSession() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"token_invalid","message":"过期"}"""))
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"db","message":"服务器开小差"}"""))
+
+        val r = client.refreshMe()
+        assertTrue(r.isFailure)
+        // 服务端自己的 5xx 不该把用户踢下线
+        assertTrue(client.loggedIn)
+    }
+
+    @Test
+    fun revokedRefreshClearsSession() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"token_invalid","message":"过期"}"""))
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"refresh_invalid","message":"登录状态已失效，请重新登录"}"""))
+
+        val r = client.refreshMe()
+        assertTrue(r.isFailure)
+        // 服务端明确说凭证无效时才真的登出
+        assertFalse(client.loggedIn)
     }
 
     @Test

@@ -126,6 +126,50 @@ class StoryClockTest {
         assertTrue("要明确禁止她当成第一天", text.contains("不要把她当成第一天"))
     }
 
+    /** 时间不许回拨：模型在 21:40 的剧情里写「现在是下午三点」，不能真拨回去。 */
+    @Test
+    fun clockNeverGoesBackward() {
+        // 同一天往回
+        assertEquals(3 to (21 * 60 + 40), StoryClock.forwardOnly(3, 21 * 60 + 40, 3, 15 * 60))
+        // 跨天往回（说第 2 天 08:00，但现在是第 3 天）
+        assertEquals(3 to (21 * 60 + 40), StoryClock.forwardOnly(3, 21 * 60 + 40, 2, 8 * 60))
+        // 往前走照常
+        assertEquals(3 to (22 * 60), StoryClock.forwardOnly(3, 21 * 60 + 40, 3, 22 * 60))
+        assertEquals(4 to (8 * 60), StoryClock.forwardOnly(3, 21 * 60 + 40, 4, 8 * 60))
+        // 原地不动也算合法
+        assertEquals(3 to (21 * 60 + 40), StoryClock.forwardOnly(3, 21 * 60 + 40, 3, 21 * 60 + 40))
+    }
+
+    /** 模型给的 t 单轮封顶 12 小时：一句「一周后」不该把存档甩到第 8 天。 */
+    @Test
+    fun modelStepIsCapped() {
+        assertEquals(12 * 60, StoryClock.MAX_MODEL_STEP_MINUTES)
+        assertTrue("总封顶要远大于单轮封顶", StoryClock.MAX_ADVANCE_MINUTES > StoryClock.MAX_MODEL_STEP_MINUTES)
+    }
+
+    /** 提示词必须写清「不许回拨」「别写大数」，否则模型还是会乱给。 */
+    @Test
+    fun promptForbidsTimeJumps() {
+        val text = Prompt.build(
+            name = "林晚桐",
+            desc = "",
+            persona = "",
+            scenario = "",
+            greeting = "",
+            example = "",
+            state = CharState(),
+            worlds = emptyList(),
+            memories = emptyList(),
+            isGroup = false,
+            clockDay = 3,
+            clockMinute = 21 * 60 + 40
+        )
+        assertTrue("要写明时间只能往前走", text.contains("时间只能往前走"))
+        assertTrue("要写明台词里的钟点不改变现在", text.contains("台词里提到别的钟点不会改变现在几点"))
+        assertTrue("要写明 t 的单轮上限", text.contains("单轮最多认 12 小时"))
+        assertTrue("要写明 at 不能写过去", text.contains("at 只能写比现在更晚的钟点"))
+    }
+
     @Test
     fun promptDefaultsToDayOneMorning() {
         val text = Prompt.build(

@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.31.0'
+      VERSION_NAME: '3.32.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -43,6 +43,8 @@ jobs:
             --tests "com.airoleplay.app.EventPromptTest" \
             --tests "com.airoleplay.app.FlowTest" \
             --tests "com.airoleplay.app.PromptTest" \
+            --tests "com.airoleplay.app.ScreenshotTest" \
+            --tests "com.airoleplay.app.StoryClockTest" \
             --tests "com.airoleplay.app.TemplateTakeTest" \
             --tests "com.airoleplay.app.UploadSheetShot"
 
@@ -94,7 +96,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.31.0：双人模板可以自己做了。设置 → 云端 → 上传，新增「双人模板」选项：从本机角色或已发布的单人模板里挑两个，写一句两人的关系就能发布；模板页点开双人模板也能正常看到两个角色并加入场景（上一版这里显示「内容读不出来」）。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.32.0：状态卡显示自定义数值；时间不再乱跳。状态卡在心情/依赖/开发/羞耻下面多一行，放角色卡自定义的数值和本轮增减。时间只许往前走：模型在台词里提到的钟点不再被当成「现在是几点」，单轮最多推进 12 小时，写过去的时间会被忽略。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

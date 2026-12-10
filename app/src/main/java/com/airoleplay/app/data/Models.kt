@@ -274,7 +274,14 @@ data class StateCard(
      * 状态卡本来就落在每条回复上，趋势图直接读它，不用另存一张历史表。
      * 老消息没有这个字段，反序列化成空 map —— 自定义曲线为空，内置四项照常画。
      */
-    val vars: Map<String, Int> = emptyMap()
+    val vars: Map<String, Int> = emptyMap(),
+    /**
+     * 自定义数值的本轮增量，和 [vars] 配套：vars 存「那时她多少」，这份存「这一轮变了多少」。
+     *
+     * 状态卡要显示 +3 / -2，光有快照得拿上一条消息去比，跨分支、跨存档都对不上。
+     * 老消息没有这个字段，反序列化成空 map —— 自定义那一行不显示，内置四项照常。
+     */
+    val dvars: Map<String, Int> = emptyMap()
 )
 
 /**

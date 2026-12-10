@@ -140,6 +140,37 @@ class StoryClockTest {
         assertEquals(3 to (21 * 60 + 40), StoryClock.forwardOnly(3, 21 * 60 + 40, 3, 21 * 60 + 40))
     }
 
+    /**
+     * 钟点说死了就不再叠加流逝量。
+     *
+     * 3.32.0 的真实现象：玩家说「晚上六点」= 18:00，模型台词里一句
+     * 「十八个小时过去了」，时间被推到第二天 12:00。玩家说钟点的意思是
+     * 「现在就是六点」，不是「六点之后再过多久」。
+     */
+    @Test
+    fun statedClockBeatsAdvance() {
+        // 玩家说「晚上六点」，台词里又有「十八个小时过去了」→ 就是 18:00
+        assertEquals(1 to (18 * 60), StoryClock.resolveStated(1, 7 * 60 + 20, 18 * 60, 18 * 60))
+        // 玩家说「晚上六点」，模型给了 t=60 → 还是 18:00
+        assertEquals(1 to (18 * 60), StoryClock.resolveStated(1, 7 * 60 + 20, 18 * 60, 60))
+        // 没说钟点，只有流逝量 → 正常累加
+        assertEquals(1 to (8 * 60 + 20), StoryClock.resolveStated(1, 7 * 60 + 20, null, 60))
+        // 两者都没有 → 时间不动
+        assertEquals(1 to (7 * 60 + 20), StoryClock.resolveStated(1, 7 * 60 + 20, null, null))
+        assertEquals(1 to (7 * 60 + 20), StoryClock.resolveStated(1, 7 * 60 + 20, null, 0))
+        // 流逝量跨零点照常进位
+        assertEquals(2 to (1 * 60 + 20), StoryClock.resolveStated(1, 23 * 60 + 20, null, 120))
+    }
+
+    /** 玩家说的钟点要能解析出来：句首带时段词的不该因为缺定调词被丢掉。 */
+    @Test
+    fun playerClockPhrasesParse() {
+        assertEquals(18 * 60, StoryClock.parseClockMinute("晚上六点"))
+        assertEquals(18 * 60 + 30, StoryClock.parseClockMinute("晚上六点半"))
+        assertEquals(15 * 60, StoryClock.parseClockMinute("现在是下午三点"))
+        assertEquals(20 * 60, StoryClock.parseClockMinute("20:00"))
+    }
+
     /** 模型给的 t 单轮封顶 12 小时：一句「一周后」不该把存档甩到第 8 天。 */
     @Test
     fun modelStepIsCapped() {

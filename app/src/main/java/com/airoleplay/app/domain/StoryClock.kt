@@ -41,6 +41,27 @@ object StoryClock {
     const val MAX_MODEL_STEP_MINUTES = 12 * 60
 
     /**
+     * 玩家把钟点说死了（「晚上六点」），这一轮就不再叠加流逝量。
+     *
+     * 3.32.0 之前两者是叠加的：玩家说「晚上六点」= 18:00，模型台词里再来一句
+     * 「十八个小时过去了」，时间就被推到第二天 12:00。玩家说钟点的意思是
+     * 「现在就是六点」，不是「六点之后再过多久」——钟点已经包含了全部信息，
+     * 再叠加就是把两个互斥的设定加在一起。
+     *
+     * 玩家真想说「六点，然后过了三小时」，会写成两句，第二句才会走流逝量。
+     */
+    fun resolveStated(
+        day: Int,
+        minuteOfDay: Int,
+        statedMinute: Int?,
+        advance: Int?
+    ): Pair<Int, Int> {
+        if (statedMinute != null) return day.coerceAtLeast(1) to minute(statedMinute)
+        if (advance == null || advance <= 0) return day.coerceAtLeast(1) to minute(minuteOfDay)
+        return plus(day, minuteOfDay, advance)
+    }
+
+    /**
      * 时间只许往前走，不许往回拨。
      *
      * 「现在是下午三点」如果出现在已经 21:40 的剧情里，多半是模型在回顾、

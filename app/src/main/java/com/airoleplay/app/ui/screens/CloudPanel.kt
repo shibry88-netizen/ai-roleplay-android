@@ -51,6 +51,7 @@ import com.airoleplay.app.data.ImageStore
 import com.airoleplay.app.domain.SkillZip
 import com.airoleplay.app.net.AdminUser
 import com.airoleplay.app.net.InviteItem
+import com.airoleplay.app.net.TemplateItem
 import com.airoleplay.app.ui.components.GhostButton
 import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.HLine
@@ -62,6 +63,7 @@ import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -503,7 +505,7 @@ internal fun UploadTemplateSheet(
     var picking by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
-    /** 0 = 角色模板，1 = 技能。上传页共用一套外框，换的只是中间的表单。 */
+    /** 0 = 单人模板，1 = 双人模板，2 = 技能。上传页共用一套外框，换的只是中间的表单。 */
     var tab by remember { mutableStateOf(0) }
 
     lateinit var launchPicker: () -> Unit
@@ -550,14 +552,15 @@ internal fun UploadTemplateSheet(
             Text("上传", style = TextStyle(fontFamily = Display, fontSize = 19.sp, color = Ink.Text))
             Spacer(Modifier.height(4.dp))
             Text(
-                "角色模板发布到「册」页；技能存到云端，在对话页按会话启用。",
+                "角色模板发布到「册」页；双人模板是「你 + 两个 AI 角色」；技能存到云端，在对话页按会话启用。",
                 style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
             )
 
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                UploadTab("角色模板", tab == 0) { tab = 0 }
-                UploadTab("技能", tab == 1) { tab = 1 }
+                UploadTab("单人模板", tab == 0) { tab = 0 }
+                UploadTab("双人模板", tab == 1) { tab = 1 }
+                UploadTab("技能", tab == 2) { tab = 2 }
             }
             Spacer(Modifier.height(16.dp))
             if (tab == 0) {
@@ -712,6 +715,8 @@ internal fun UploadTemplateSheet(
                     }
                 }
             }
+            } else if (tab == 1) {
+                DuoUploadPane(vm, onDismiss, onResult)
             } else {
                 SkillUploadPane(vm, onDismiss, onResult)
             }
@@ -750,6 +755,296 @@ private fun UploadTab(text: String, on: Boolean, onClick: () -> Unit) {
                 fontWeight = if (on) FontWeight.Medium else FontWeight.Normal
             )
         )
+    }
+}
+
+/** 双人模板的 payload。和服务端约定的形状：正好两个角色 + 一段关系说明。 */
+@Serializable
+private data class DuoUploadPayload(
+    val duo: List<Character> = emptyList(),
+    val relation: String = ""
+)
+
+/**
+ * 双人模板上传表单。
+ *
+ * 两个角色可以是本机自建的，也可以直接挑云端已有的单人模板 —— 后者更常用：
+ * 角色都已经写好了，双人只是换一种同场方式，不必再抄一遍设定。
+ * 关系必填：没有它模型不知道这两人为什么同处一室，对话会很生硬。
+ */
+@Composable
+private fun DuoUploadPane(
+    vm: AppViewModel,
+    onDismiss: () -> Unit,
+    onResult: (Boolean, String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val chars = vm.data.value.characters.filterNot { it.builtIn }
+
+    /** 0 = 本机角色，1 = 云端模板。 */
+    var source by remember { mutableStateOf(if (chars.isEmpty()) 1 else 0) }
+    var cloud by remember { mutableStateOf<List<TemplateItem>>(emptyList()) }
+    var cloudLoading by remember { mutableStateOf(false) }
+    var cloudErr by remember { mutableStateOf<String?>(null) }
+
+    // 选择键统一成字符串：本机角色是 "c:<id>"，云端模板是 "t:<id>"。
+    // 早先想用 Long 装两边（角色 id 取哈希），哈希碰撞会让两个不同角色看起来是同一个。
+    var firstKey by remember { mutableStateOf<String?>(null) }
+    var secondKey by remember { mutableStateOf<String?>(null) }
+    var relation by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var summary by remember { mutableStateOf("") }
+    var tag by remember { mutableStateOf("双人") }
+    var coverPath by remember { mutableStateOf<String?>(null) }
+    var coverBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        picking = true
+        val path = ImageStore.import(context, uri)
+        val bytes = path?.let { runCatching { File(it).readBytes() }.getOrNull() }
+        when {
+            path == null || bytes == null -> err = "这张图读不出来，换一张试试"
+            bytes.size > 2 * 1024 * 1024 -> err = "照片超过 2 MB，换一张小一点的"
+            else -> {
+                coverPath = path
+                coverBytes = bytes
+                err = null
+            }
+        }
+        picking = false
+    }
+
+    // 云端模板只在切过去时拉一次：上传页不是常驻页面，每次进来都重新拉是白费流量。
+    androidx.compose.runtime.LaunchedEffect(source) {
+        if (source != 1 || cloud.isNotEmpty()) return@LaunchedEffect
+        cloudLoading = true
+        vm.cloud.templates()
+            .onSuccess { cloud = it.filter { t -> t.kind != "duo" } }
+            .onFailure { cloudErr = it.message ?: "模板列表读不出来" }
+        cloudLoading = false
+    }
+
+    val samePicked = firstKey != null && firstKey == secondKey
+    val ready = firstKey != null && secondKey != null && !samePicked &&
+        relation.isNotBlank() && title.isNotBlank()
+
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallPill("本机角色") { source = 0; firstKey = null; secondKey = null; err = null }
+            SmallPill("云端模板") { source = 1; firstKey = null; secondKey = null; err = null }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (source == 0) "从本机自建角色里挑两个" else "从已发布的单人模板里挑两个，不用重新写设定",
+            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+        )
+
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(58.dp)
+                    .height(74.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Ink.SurfaceMax)
+                    .clickable {
+                        err = null
+                        runCatching {
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                        Unit
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val cp = coverPath
+                if (cp != null) {
+                    AsyncImage(
+                        model = File(cp),
+                        contentDescription = "模板封面",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text("双", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.GoldDeep))
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("封面", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (coverPath == null) "可以传一张合照，不传就用左边的「双」字"
+                    else "已选好，发布后显示在模板左侧",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 15.sp)
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallPill(if (picking) "读取中…" else if (coverPath == null) "选照片" else "换一张") {
+                        if (!picking) {
+                            err = null
+                            runCatching {
+                                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                        }
+                    }
+                    if (coverPath != null) {
+                        SmallPill("去掉") { coverPath = null; coverBytes = null }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        if (source == 0 && chars.isEmpty()) {
+            Text("本机还没有自建角色", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim))
+        } else if (source == 1 && cloudLoading) {
+            Text("正在取回模板列表…", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint))
+        } else if (source == 1 && cloudErr != null) {
+            Text(cloudErr!!, style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Rose))
+        } else if (source == 1 && cloud.isEmpty()) {
+            Text("云端还没有单人模板", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim))
+        } else {
+            val list = if (source == 0) {
+                chars.map { Triple("c:${it.id}", it.name, it.tagline) }
+            } else {
+                cloud.map { Triple("t:${it.id}", it.title, it.summary) }
+            }
+            list.forEach { (key, name, sub) ->
+                val isFirst = firstKey == key
+                val isSecond = secondKey == key
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isFirst || isSecond) Ink.SurfaceMax else Ink.SurfaceHi)
+                        .border(
+                            1.dp,
+                            if (isFirst || isSecond) Ink.Gold else androidx.compose.ui.graphics.Color.Transparent,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable {
+                            err = null
+                            when {
+                                isFirst -> firstKey = null
+                                isSecond -> secondKey = null
+                                firstKey == null -> firstKey = key
+                                secondKey == null -> secondKey = key
+                                else -> secondKey = key
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            name,
+                            style = TextStyle(
+                                fontFamily = Body, fontSize = 13.sp,
+                                color = if (isFirst || isSecond) Ink.Gold else Ink.Text,
+                                fontWeight = if (isFirst || isSecond) FontWeight.Medium else FontWeight.Normal
+                            )
+                        )
+                        if (sub.isNotBlank()) {
+                            Text(
+                                sub,
+                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (isFirst) {
+                        Text("第一", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
+                    } else if (isSecond) {
+                        Text("第二", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
+                    }
+                }
+                Spacer(Modifier.height(5.dp))
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                when {
+                    samePicked -> "两个人不能是同一个角色"
+                    firstKey == null -> "点一个当第一个"
+                    secondKey == null -> "再点一个当第二个"
+                    else -> "已选好两个，顺序就是每轮开口的顺序"
+                },
+                style = TextStyle(
+                    fontFamily = Body, fontSize = 10.5.sp,
+                    color = if (samePicked) Ink.Rose else Ink.TextFaint
+                )
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        JingField(
+            "两人的关系", relation, { relation = it },
+            hint = "必填。写成既成事实，例如「表姐妹，认识多年，互相拆台」"
+        )
+        Spacer(Modifier.height(10.dp))
+        JingField("标题", title, { title = it }, singleLine = true, hint = "最多 40 字")
+        Spacer(Modifier.height(10.dp))
+        JingField("一句话简介", summary, { summary = it }, singleLine = true)
+        Spacer(Modifier.height(10.dp))
+        JingField("标签", tag, { tag = it }, singleLine = true)
+
+        if (err != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(err!!, style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose))
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) { GhostButton("取消") { onDismiss() } }
+            Box(Modifier.weight(1.2f)) {
+                PrimaryButton(
+                    text = when {
+                        busy -> "上传中…"
+                        picking -> "读取照片…"
+                        else -> "发布"
+                    },
+                    enabled = !busy && !picking && ready
+                ) {
+                    busy = true
+                    err = null
+                    scope.launch {
+                        // 云端模板要先取回 payload 才拿得到角色本体；列表接口只给摘要。
+                        val resolve: suspend (String) -> Character? = { key ->
+                            if (key.startsWith("c:")) {
+                                chars.firstOrNull { it.id == key.removePrefix("c:") }
+                            } else {
+                                val id = key.removePrefix("t:").toLongOrNull()
+                                if (id == null) null else vm.cloud.template(id).getOrNull()?.let { full ->
+                                    runCatching {
+                                        tplJson.decodeFromString(Character.serializer(), full.payload)
+                                    }.getOrNull()
+                                }
+                            }
+                        }
+                        val a = firstKey?.let { resolve(it) }
+                        val b = secondKey?.let { resolve(it) }
+                        if (a == null || b == null) {
+                            err = "角色内容读不出来，可能模板已下架"
+                            busy = false
+                            return@launch
+                        }
+                        val payload = tplJson.encodeToString(
+                            DuoUploadPayload.serializer(),
+                            DuoUploadPayload(listOf(a.forTemplate(), b.forTemplate()), relation.trim())
+                        )
+                        vm.cloud.uploadTemplate(
+                            title.trim(), summary.trim(), tag.trim(), payload, coverBytes, kind = "duo"
+                        )
+                            .onSuccess { onResult(true, "双人模板已发布，模板页可以看到") }
+                            .onFailure { err = it.message; busy = false }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -569,11 +569,22 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
         events.count { it.text.isNotBlank() }
     }
 
-    suspend fun uploadTemplate(title: String, summary: String, tag: String, payload: String, cover: ByteArray?): Result<Long> = io {
+    suspend fun uploadTemplate(
+        title: String,
+        summary: String,
+        tag: String,
+        payload: String,
+        cover: ByteArray?,
+        kind: String = "single"
+    ): Result<Long> = io {
         val meta = buildString {
             append("{\"title\":").append(json.encodeToString(String.serializer(), title))
             append(",\"summary\":").append(json.encodeToString(String.serializer(), summary))
-            append(",\"tag\":").append(json.encodeToString(String.serializer(), tag)).append("}")
+            append(",\"tag\":").append(json.encodeToString(String.serializer(), tag))
+            // kind 必须显式带上：服务端靠它决定要不要校验「正好两个角色」，
+            // 漏了就一律按单人存，双人模板取用时会被当成一个角色解析失败。
+            append(",\"kind\":").append(json.encodeToString(String.serializer(), kind))
+            append("}")
         }
         val mb = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("meta", meta)

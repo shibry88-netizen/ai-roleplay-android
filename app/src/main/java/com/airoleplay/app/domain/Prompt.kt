@@ -150,7 +150,15 @@ object Prompt {
          * 空表示这张卡没写事实卡，整段不出现。位置刻意放在记忆之后、补充设定之前：
          * 提示词的优先级是越靠后越高，事实卡必须在记忆后面才能压住过时的摘要。
          */
-        facts: List<Fact> = emptyList()
+        facts: List<Fact> = emptyList(),
+        /**
+         * 剧情时钟：第几天、当天第几分钟。
+         *
+         * 和现实时间无关（见 [StoryClock]）。放在状态值之前，是因为它和「此刻场景」
+         * 是同一层信息，模型写台词与动作时要同时看这两样。
+         */
+        clockDay: Int = 1,
+        clockMinute: Int = StoryClock.UNKNOWN
     ): String = buildString {
         if (skills.isNotEmpty()) {
             appendLine("【技能】")
@@ -210,7 +218,7 @@ object Prompt {
         // 计划不放进记忆池（会被最近 6 条挤掉、会被摘要压掉），只在这里按天注入。
         if (plansToday.isNotEmpty()) {
             val what = plansToday.joinToString("、")
-            appendLine("【今天】（最高优先级）")
+            appendLine("【今日约定】（最高优先级）")
             if (planStrong) {
                 appendLine("今天是你们约好「$what」的日子。她一直记着，这一轮必须主动提起——自然地问一句，不要生硬复述，更不能当成没发生过。")
             } else {
@@ -219,9 +227,15 @@ object Prompt {
             appendLine()
         }
         if (plansTomorrow.isNotEmpty()) {
-            appendLine("【明天】你们约好明天「${plansTomorrow.joinToString("、")}」。她可以顺口提一句，不用展开。")
+            appendLine("【明日约定】你们约好明天「${plansTomorrow.joinToString("、")}」。她可以顺口提一句，不用展开。")
             appendLine()
         }
+
+        // 时间排在状态值之前：模型写台词和动作时要同时看「现在几点」与「此刻场景」。
+        // 它不会自己数日子，不写这段就会把第 8 天当成刚认识的第一天。
+        appendLine("【时间】${StoryClock.label(clockDay, clockMinute)}")
+        appendLine("现在是这一刻：不要把她当成第一天，不要问今天是几号，也不要在每句里复述时间；只有跨日、约定到期、光线变化时才自然带出。")
+        appendLine()
 
         appendLine("【当前状态值】（0-100，数值决定她的态度与身体距离，必须严格体现）")
         appendLine("[m] 心情 ${state.m} —— ${StateText.moodLabel(state.m)}")
@@ -329,7 +343,7 @@ object Prompt {
         appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
         // 有自定义数值时把 v 写进示例：只写在说明里，模型经常整轮都不带这个键。
         val vDemo = if (stats.isEmpty()) "" else ",\"v\":{\"${stats.first().key}\":0}"
-        appendLine("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null$vDemo}</state>")
+        appendLine("<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"t\":0,\"at\":null,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null$vDemo}</state>")
         // 模型会从角色卡示例里学会 <<<AT_BEG>>> / <<<AT_END>>>，把一轮写成好几段，
         // 状态块夹在中间。这不在境的协议里，写进去只会原样显示给玩家。
         appendLine("一轮只输出一个状态块，且在开头。不要输出 <<<AT_BEG>>>、<<<AT_END>>> 之类的分段标记——境不认这种格式。")
@@ -349,6 +363,10 @@ object Prompt {
         // 减半由 DaySkip 在代码里结算（见 AppViewModel.commit）。这里只交代「别重复扣」，
         // 否则模型再给一笔负增量，一夜之间会掉两遍。
         appendLine("若本轮推进到第二天/次日（隔夜），羞耻度会由系统自动减半；你只需演出这个变化，不要为此额外扣减 shame。")
+        // 时间是「模型读得懂、正则读不懂」的典型：同一句「15 分钟」，
+        // 可能是流逝、可能是剩余、可能是距离，只有模型分得清。所以以 t / at 为主路。
+        appendLine("t 写这一轮剧情过去了多少分钟（只算剧情内时间，不是现实时间）：没有变化写 0；「15 分钟过去」写 15，「一小时后」写 60，「三天后」写 4320。跨到第二天不用你算分钟，系统会识别「第二天 / 次日」，t 写 0 即可。")
+        appendLine("at 只在钟点被说定时才写，格式 \"HH:mm\"：玩家说「现在是下午三点」就写 \"15:00\"，旁白说「天已经黑了」不用写。没定就写 null，不要猜。")
         appendLine("plan 只有两种情况要写，其余一律 null：① 约定以后要做的事 → {\"when\":\"后天\",\"what\":\"去露营\"}，when 只用 明天 / 后天 / 大后天 / N天后 这几种说法；② 这一轮做完了某件之前约好的事 → {\"done\":\"搬家\"}。")
         appendLine("状态块之后换行，再输出角色台词。")
     }
@@ -634,6 +652,10 @@ object Prompt {
                 planWhen = planStr("when"),
                 planWhat = planStr("what"),
                 planDone = planStr("done"),
+                // 负数与超长都按「这轮没推进」处理：模型偶尔会把「还剩 15 分钟」写成 t=-15，
+                // 让它倒流比不走更糟。
+                t = v("t").coerceIn(0, StoryClock.MAX_ADVANCE_MINUTES),
+                at = s("at"),
                 vars = vars
             )
         } catch (t: Throwable) {

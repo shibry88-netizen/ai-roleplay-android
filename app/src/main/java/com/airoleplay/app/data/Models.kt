@@ -337,6 +337,14 @@ data class SaveSlot(
     val state: CharState = CharState(),
     /** 游戏内第几天。只由剧情跨日推进，和真实日期无关。 */
     val day: Int = 1,
+    /**
+     * 游戏内钟点：当天第几分钟（0–1439）。
+     *
+     * 和 [day] 一样只听剧情的：不读系统时间，关掉 App 十天回来还是这一刻。
+     * -1 = 还没在剧情里定过时间，读的时候按 [com.airoleplay.app.domain.StoryClock.DEFAULT_MINUTE]
+     * （07:20）算，不写回存档，等第一次出现时间描述时再落盘。
+     */
+    val minuteOfDay: Int = -1,
     /** 还没发生的约定。独立于记忆池，不参与淘汰，也不进摘要。 */
     val plans: List<Plan> = emptyList(),
     /** 设定快照：单聊只有本人，群聊是全部成员。 */
@@ -701,6 +709,16 @@ data class StateDelta(
     val outfit: String? = null,
     /** 这一帧的身体动作，3-6 个英文小写词。每轮都给，出图用。 */
     val frame: String? = null,
+    /**
+     * 这一轮剧情过去了多少分钟。
+     *
+     * 只算剧情内时间，和现实时间无关。模型读得懂「还有 15 分钟」和「15 分钟过去」
+     * 的区别，正则读不懂，所以这是主路；解析不出来时由 [com.airoleplay.app.domain.StoryClock]
+     * 的正则兜底。
+     */
+    val t: Int = 0,
+    /** 这一轮把钟点说定了（"20:00"），没定就是 null。 */
+    val at: String? = null,
     /** 自定义数值的本轮增量：key 必须是角色卡里定义过的，编造的在 apply 时丢弃。 */
     val vars: Map<String, Int> = emptyMap()
 )

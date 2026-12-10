@@ -45,6 +45,7 @@ import com.airoleplay.app.domain.LocationPick
 import com.airoleplay.app.domain.MemoryPick
 import com.airoleplay.app.domain.PlanBook
 import com.airoleplay.app.domain.Prompt
+import com.airoleplay.app.domain.StoryClock
 import com.airoleplay.app.domain.StateText
 import com.airoleplay.app.domain.SkillText
 import com.airoleplay.app.domain.SkillZip
@@ -819,7 +820,12 @@ class AppViewModel @JvmOverloads constructor(
         val ownerIsGroup = save?.isGroup == true || store.group(chat.ownerId) != null
         // 用最近几条对话当检索关键词：替写要贴着当前的语气，隔太远的记忆反而干扰
         val query = chat.messages.takeLast(4).joinToString("\n") { it.text }
-        val pack = systemPack(chat, save, character, group, state, save?.day ?: 1, query, ownerIsGroup)
+        val pack = systemPack(
+            chat, save, character, group, state,
+            save?.day ?: 1,
+            StoryClock.minute(save?.minuteOfDay ?: StoryClock.UNKNOWN),
+            query, ownerIsGroup
+        )
         val charName = character?.name ?: group?.name ?: "角色"
         val player = store.profile.value
         val history = buildHistory(chat.messages) + ("system" to Impersonate.task(player.name))
@@ -914,6 +920,7 @@ class AppViewModel @JvmOverloads constructor(
         group: GroupChat?,
         state: CharState,
         promptDay: Int,
+        promptMinute: Int,
         query: String,
         ownerIsGroup: Boolean
     ): SystemPack {
@@ -973,7 +980,9 @@ class AppViewModel @JvmOverloads constructor(
             stats = character?.stats.orEmpty(),
             // 事实卡跟存档快照里的那份角色走（上面 character 已经是 save 优先），
             // 所以回溯旧存档时，称呼、约定也会跟着回到当时的样子。
-            facts = character?.facts.orEmpty()
+            facts = character?.facts.orEmpty(),
+            clockDay = promptDay,
+            clockMinute = promptMinute
         )
         return SystemPack(text, pickedMemories.size, pickedMemories.count { it.pinned }, coreText.length)
     }
@@ -999,21 +1008,30 @@ class AppViewModel @JvmOverloads constructor(
         val save = store.save(chat.saveId)
         // 玩家自己把时间推到第二天时，这一轮的 prompt 就该按新的一天写。
         // 若等到 commit 里才 +1，「次日清晨」这一轮反而还在用昨天的日程。
-        val promptDay = run {
+        val promptClock = run {
             val today = save?.day ?: 1
+            val baseMinute = StoryClock.minute(save?.minuteOfDay ?: StoryClock.UNKNOWN)
             val rounds = base.messages.count { it.role == "user" }
             val settled = daySettledAt[chat.id]
             // 这一轮已经结算过（重试 / 中止后重发）就不再预判，否则会按明天写 prompt 却只加一天
             val already = settled != null && rounds <= settled
-            if (!already && DaySkip.hit(text)) today + 1 else today
+            if (!already && DaySkip.hit(text)) {
+                val stated = StoryClock.parseClockMinute(text)
+                (today + 1) to (stated ?: StoryClock.DEFAULT_MINUTE)
+            } else {
+                // 这一句里如果明说了钟点（「现在是下午三点」），本轮 prompt 就该按新钟点写
+                today to (StoryClock.parseClockMinute(text) ?: baseMinute)
+            }
         }
+        val promptDay = promptClock.first
+        val promptMinute = promptClock.second
         val ownerIsGroup = save?.isGroup == true || store.group(chat.ownerId) != null
         // 设定一律取存档快照；万一这条对话没有存档（极旧的脏数据），退回模板
         val character = save?.character(chat.ownerId) ?: store.character(chat.ownerId)
         val group = save?.group ?: store.group(chat.ownerId)
         val state = save?.state ?: character?.state ?: group?.state ?: CharState()
 
-        val pack = systemPack(chat, save, character, group, state, promptDay, text, ownerIsGroup)
+        val pack = systemPack(chat, save, character, group, state, promptDay, promptMinute, text, ownerIsGroup)
         val system = pack.text
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
@@ -1616,7 +1634,7 @@ class AppViewModel @JvmOverloads constructor(
         var shameDelta = delta.shame
 
         val dayBefore = save?.day ?: 1
-        var day = dayBefore
+        val minuteBefore = StoryClock.minute(save?.minuteOfDay ?: StoryClock.UNKNOWN)
         var plans = save?.plans.orEmpty()
 
         // 剧情跨到第二天：羞耻度砍半，游戏内天数 +1。
@@ -1627,17 +1645,46 @@ class AppViewModel @JvmOverloads constructor(
         val last = daySettledAt[chat.id]
         // 同一轮只结算一次：重试、中止后重发时 rounds 没变，不能再加一天
         val already = last != null && rounds <= last
-        val crossed = !already && (byUser || (DaySkip.hit(visible) && DaySkip.shouldSettle(rounds, last)))
+        val crossedByText =
+            !already && (byUser || (DaySkip.hit(visible) && DaySkip.shouldSettle(rounds, last)))
         // prompt 是 startTurn 按「当时的天数」构建的。模型单方面推进的那一轮，
         // 强提示并没有真的注入过，所以 noticedDay 必须按 promptDay 记，
         // 否则到期提醒会在没人看见的情况下被标成「已提过」。
         val promptDay = if (!already && byUser) dayBefore + 1 else dayBefore
-        if (crossed) {
+
+        // 时间：模型给的 t / at 是主路，正则只在它没给时兜底。
+        //
+        // 同一句「15 分钟」，可能是流逝、剩余、也可能是路程，只有模型分得清；
+        // 正则只认「过了 / 过去 / 之后」这些明确标记，宁可少走也不乱走。
+        val statedMinute = StoryClock.parseClockMinute(delta.at.orEmpty())
+            ?: StoryClock.parseClockMinute(userText)
+            ?: StoryClock.parseClockMinute(visible)
+        val advance = delta.t.takeIf { it > 0 }
+            ?: StoryClock.parseDuration(userText)
+            ?: StoryClock.parseDuration(visible)
+
+        var day = dayBefore
+        var minuteOfDay = minuteBefore
+        if (crossedByText) {
+            // 跨日不沿用旧钟点（21:40 直接变次日 21:40 明显不对），统一落到 07:20，
+            // 除非这一轮把钟点说定了。
+            day = dayBefore + 1
+            minuteOfDay = statedMinute ?: StoryClock.DEFAULT_MINUTE
+        } else {
+            if (statedMinute != null) minuteOfDay = statedMinute
+            if (advance != null) {
+                val (d, m) = StoryClock.plus(day, minuteOfDay, advance)
+                day = d
+                minuteOfDay = m
+            }
+        }
+
+        // 跨日（文本推进，或时间累加跨过零点）都要结算，且每轮只结算一次。
+        if (day > dayBefore && !already) {
             val (settled, change) = DaySkip.settle(newState)
             newState = settled
             shameDelta += change
             daySettledAt[chat.id] = rounds
-            day += 1
         }
 
         // 玩家用旁白说明换了地方（「东西都搬到新家了」），模型却没更新 scene 时，
@@ -1709,7 +1756,7 @@ class AppViewModel @JvmOverloads constructor(
         }
 
         // 进度只写存档。模板的初始状态永远不变，所以模板随时能拿去发布。
-        if (save != null) store.updateSaveProgress(save.id, newState, day, plans)
+        if (save != null) store.updateSaveProgress(save.id, newState, day, plans, minuteOfDay)
 
         val now = System.currentTimeMillis()
         val card = StateCard(
@@ -2331,7 +2378,8 @@ class AppViewModel @JvmOverloads constructor(
             save.id,
             save.state.copy(vars = save.state.vars + (key to next)),
             save.day,
-            save.plans
+            save.plans,
+            save.minuteOfDay
         )
     }
 

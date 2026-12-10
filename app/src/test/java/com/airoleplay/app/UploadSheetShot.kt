@@ -80,6 +80,43 @@ class UploadSheetShot {
         rule.onRoot().captureRoboImage("build/shots/40-upload-sheet.png")
     }
 
+    /** 双人页签：三个选项都在，切过去能看到「两人的关系」输入框。 */
+    @Test
+    fun duoTabShowsRelationField() {
+        Ink.apply(app, Palettes[0])
+        val vm = AppViewModel(app, quiet = true)
+        seed(vm)
+        rule.setContent {
+            JingTheme {
+                Box(Modifier.fillMaxSize().background(Ink.Bg).padding(20.dp)) {
+                    UploadTemplateSheet(vm = vm, onDismiss = {}, onResult = { _, _ -> })
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // 三个选项都在
+        rule.onNodeWithText("单人模板").assertExists()
+        rule.onNodeWithText("双人模板").assertExists()
+        rule.onNodeWithText("技能").assertExists()
+
+        rule.onNodeWithText("双人模板").performClick()
+        rule.waitForIdle()
+
+        // 切过去之后是双人表单：能挑两个角色，关系必填
+        rule.onNodeWithText("两人的关系").assertExists()
+        rule.onNodeWithText("点一个当第一个").assertExists()
+        rule.onRoot().captureRoboImage("build/shots/42-upload-duo.png")
+
+        // 选两个角色，提示要跟着变
+        rule.onNodeWithText("朱玉莹").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("再点一个当第二个").assertExists()
+        rule.onNodeWithText("柳如烟").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("已选好两个，顺序就是每轮开口的顺序").assertExists()
+    }
+
     /** 点第二个角色，标题与简介要跟着换，不能再是第一个的。 */
     @Test
     fun pickingSecondCharacterUpdatesFields() {

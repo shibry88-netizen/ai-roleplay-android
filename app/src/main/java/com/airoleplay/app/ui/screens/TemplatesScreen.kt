@@ -518,10 +518,20 @@ internal fun TemplateDetailCard(
     onUse: () -> Unit,
     onOpenEvents: (() -> Unit)? = null
 ) {
+    // 单人与双人的 payload 形状完全不同：单人是一个角色对象，双人是 {"duo":[A,B],"relation":…}。
+    // 3.30.0 只在「取用」分支里认双人，详情页还按单人解析，于是所有双人模板
+    // 都显示「内容读不出来」且按钮是灰的。
+    val isDuo = t.kind == "duo"
     val c = remember(t.id, t.payload) {
-        if (t.payload.isBlank()) null
+        if (t.payload.isBlank() || isDuo) null
         else runCatching { tplJson.decodeFromString(Character.serializer(), t.payload) }.getOrNull()
     }
+    val duo = remember(t.id, t.payload) {
+        if (t.payload.isBlank() || !isDuo) null
+        else runCatching { tplJson.decodeFromString(DuoPayload.serializer(), t.payload) }.getOrNull()
+            ?.takeIf { it.duo.size == 2 }
+    }
+    val usable = (c != null || duo != null) && !loading
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.84f).dp
 
     Column(
@@ -655,6 +665,65 @@ internal fun TemplateDetailCard(
 
                     Spacer(Modifier.height(6.dp))
                 }
+                duo != null -> {
+                    Text(
+                        "你和下面两个人同场。两个人每轮各自开口，各有自己的状态值与心里话。",
+                        style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint, lineHeight = 18.sp)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    duo.duo.forEachIndexed { i, m ->
+                        if (i > 0) {
+                            Spacer(Modifier.height(12.dp))
+                            HLine()
+                            Spacer(Modifier.height(12.dp))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .width(46.dp)
+                                    .height(58.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Ink.SurfaceMax),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(m.emoji, fontSize = 22.sp)
+                            }
+                            Spacer(Modifier.width(11.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    m.name,
+                                    style = TextStyle(fontFamily = Display, fontSize = 16.sp, color = Ink.Text)
+                                )
+                                if (m.tagline.isNotBlank()) {
+                                    Text(
+                                        m.tagline,
+                                        style = TextStyle(
+                                            fontFamily = Body, fontSize = 10.5.sp,
+                                            color = Ink.TextFaint, lineHeight = 16.sp
+                                        ),
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        DetailBlock("简介", m.desc)
+                        DetailBlock("性格", m.persona)
+                        DetailBlock("开场白", m.greeting, quote = true)
+                    }
+                    if (duo.relation.isNotBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        HLine()
+                        Spacer(Modifier.height(12.dp))
+                        Label("两人的关系")
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            duo.relation,
+                            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim, lineHeight = 19.sp)
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
                 else -> {
                     Text(
                         t.summary,
@@ -678,8 +747,8 @@ internal fun TemplateDetailCard(
             }
             Box(Modifier.weight(1.3f)) {
                 com.airoleplay.app.ui.components.PrimaryButton(
-                    "取用这个角色",
-                    enabled = c != null && !loading
+                    if (isDuo) "加入双人场景" else "取用这个角色",
+                    enabled = usable
                 ) { onUse() }
             }
         }

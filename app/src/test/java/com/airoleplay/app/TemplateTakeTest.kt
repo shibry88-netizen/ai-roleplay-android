@@ -247,6 +247,50 @@ class TemplateTakeTest {
         rule.onRoot().captureRoboImage("build/shots/51-template-detail-bottom.png")
     }
 
+    /**
+     * 双人模板详情：3.30.0 这里按单人格式解析，所有双人模板都显示
+     * 「内容读不出来」且按钮是灰的。锁住「能解析、按钮亮、按钮文案是双人」。
+     */
+    @Test
+    fun duoDetailCardIsUsable() {
+        Ink.apply(app, Palettes[0])
+        val duoJson = """
+            {"duo":[$characterJson,${characterJson.replace("c_t1", "c_t2").replace("朱玉莹", "柳如烟")}],
+             "relation":"表姐妹，认识多年，凑到一起就互相拆台。"}
+        """.trimIndent()
+        val item = TemplateItem(
+            id = 15,
+            title = "朱玉莹与柳如烟",
+            summary = "两个人都往你这边跑",
+            tag = "双人",
+            downloads = 0,
+            cover = "",
+            author = "153999885@qq.com",
+            createdAt = 1796535294,
+            payload = duoJson,
+            official = true,
+            kind = "duo"
+        )
+        rule.setContent {
+            JingTheme {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.fillMaxSize().background(Ink.Bg).padding(20.dp)
+                ) {
+                    TemplateDetailCard(item, false, null, {}, {}, {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        // 两个角色都在，且关系也显示了
+        rule.onNodeWithText("朱玉莹").assertExists()
+        rule.onNodeWithText("柳如烟").assertExists()
+        rule.onNodeWithText("两人的关系").assertExists()
+        // 关键：不能再报「读不出来」，按钮必须是亮的
+        rule.onAllNodesWithText("这个模板的内容读不出来，可能发布时出了错。").assertCountEquals(0)
+        rule.onNodeWithText("加入双人场景").assertIsEnabled()
+        rule.onRoot().captureRoboImage("build/shots/53-duo-detail.png")
+    }
+
     /** 未登录：只有登录引导，不该出现列表，也不该发列表请求。 */
     @Test
     fun anonymousSeesLoginGate() {

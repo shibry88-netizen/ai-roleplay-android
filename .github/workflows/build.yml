@@ -35,6 +35,13 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Run targeted unit tests
+        run: |
+          gradle :app:testDebugUnitTest --no-daemon \
+            --tests "com.airoleplay.app.CloudClientTest" \
+            --tests "com.airoleplay.app.FlowTest" \
+            --tests "com.airoleplay.app.PromptTest"
+
       - name: Decode signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -77,6 +84,7 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -104,7 +112,7 @@ jobs:
       # 便于通过 Git Blob API 取回（api.github.com 可达即可）。
       # always：release 步骤挂了也要镜像，否则下载入口会停在上一版。
       - name: Mirror APK to apk branch
-        if: always()
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           mkdir -p /tmp/mirror
           cp dist/*.apk /tmp/mirror/

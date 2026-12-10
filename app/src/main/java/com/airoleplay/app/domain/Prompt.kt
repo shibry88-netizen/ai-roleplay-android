@@ -158,7 +158,15 @@ object Prompt {
          * 是同一层信息，模型写台词与动作时要同时看这两样。
          */
         clockDay: Int = 1,
-        clockMinute: Int = StoryClock.UNKNOWN
+        clockMinute: Int = StoryClock.UNKNOWN,
+        /**
+         * 本轮触发的概率事件：一句话写「必须发生的事」，null 表示这轮没有。
+         *
+         * 由服务端掷骰决定（概率与事件池都不下发给客户端），这里只负责注入。
+         * 位置放在补充设定之后、表演要求之前：它比人设更靠后，才压得住
+         * 「按她的性格不会这么做」的默认倾向。
+         */
+        event: String? = null
     ): String = buildString {
         if (skills.isNotEmpty()) {
             appendLine("【技能】")
@@ -312,6 +320,16 @@ object Prompt {
         if (isGroup && supplements.isNotEmpty()) {
             appendLine("【各人补充设定】（优先级高于上面各自的描述）")
             supplements.forEach { (who, s) -> appendLine("《$who》：${s.trim()}") }
+            appendLine()
+        }
+
+        // 概率事件：命中才出现。措辞刻意写「怎么反应由她决定」——
+        // 只要求事情发生，不规定她怎么表现，否则会盖掉人设。
+        if (!event.isNullOrBlank()) {
+            appendLine("【突发】（本轮必须发生，不得跳过）")
+            appendLine(event.trim())
+            appendLine("把它自然地写进这一轮：不要生硬宣布，不要专门用一句话交代它，也不要为此打断正在说的话。")
+            appendLine("事情必须发生；她怎么反应由她的性格决定。")
             appendLine()
         }
 

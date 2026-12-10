@@ -188,6 +188,13 @@ data class Character(
     val facts: List<Fact> = emptyList(),
     val worldRefs: List<String> = emptyList(),
     val quickReplies: List<String> = emptyList(),
+    /**
+     * 这个角色取自哪个云端模板；0 表示本机自建。
+     *
+     * 只用来每轮向服务端掷概率事件，不参与任何内容生成。
+     * 发布模板时会被抹掉（见 [forTemplate]），否则取用者会继承别人的来源。
+     */
+    val tplId: Long = 0L,
     val builtIn: Boolean = false,
     val createdAt: Long = 0L
 ) {
@@ -211,6 +218,7 @@ data class Character(
         avatar = null,
         worldRefs = emptyList(),
         facts = emptyList(),
+        tplId = 0L,
         builtIn = false
     )
 }

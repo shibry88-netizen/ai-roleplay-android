@@ -16,6 +16,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -274,5 +275,101 @@ class CloudClientTest {
         client.logout()
         assertEquals(null, client.token)
         assertTrue(!client.loggedIn)
+    }
+
+    @Test
+    fun rollEventParsesHit() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        server.enqueue(MockResponse().setBody("""{"event":{"id":"e1","text":"门外传来敲门声","weight":1,"once":false}}"""))
+        val e = client.rollEvent(13L, "chat-1")
+        assertEquals("e1", e?.id)
+        assertEquals("门外传来敲门声", e?.text)
+
+        server.takeRequest() // login
+        val req = server.takeRequest()
+        assertEquals("/api/v1/templates/13/event", req.path)
+        assertTrue(req.body.readUtf8().contains("\"chat\":\"chat-1\""))
+    }
+
+    @Test
+    fun rollEventNullWhenServerMisses() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        server.enqueue(MockResponse().setBody("""{"event":null}"""))
+        assertNull(client.rollEvent(13L, "chat-1"))
+    }
+
+    /** 本机自建的角色不该去问服务端，白白发一次请求。 */
+    @Test
+    fun rollEventSkippedForLocalCharacter() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        assertNull(client.rollEvent(0L, "chat-1"))
+        assertEquals(1, server.requestCount)
+    }
+
+    /** 服务端挂了也不能把这一轮对话带崩。 */
+    @Test
+    fun rollEventSurvivesServerError() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"db"}"""))
+        assertNull(client.rollEvent(13L, "chat-1"))
+    }
+
+    /** 没登录就不掷骰。 */
+    @Test
+    fun rollEventSkippedWhenLoggedOut() = runBlocking {
+        assertNull(client.rollEvent(13L, "chat-1"))
+        assertEquals(0, server.requestCount)
+    }
+
+    /** 管理员能读到完整配置，普通用户拿不到这个接口。 */
+    @Test
+    fun templateEventsParsesConfig() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":13,"title":"林晚桐","official":true,"event_chance":8,"event_cooldown":30,
+                    "events":[{"id":"e1","text":"门外传来敲门声","weight":2,"once":false}]}"""
+            )
+        )
+        val cfg = client.templateEvents(13L).getOrThrow()
+        assertEquals(8, cfg.chance)
+        assertEquals(30, cfg.cooldown)
+        assertTrue(cfg.official)
+        assertEquals(1, cfg.events.size)
+        assertEquals(2, cfg.events[0].weight)
+    }
+
+    @Test
+    fun saveTemplateEventsSendsAllFields() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        server.enqueue(MockResponse().setBody("""{"ok":true,"events":2}"""))
+        val n = client.saveTemplateEvents(
+            13L, official = true, chance = 12, cooldown = 45,
+            events = listOf(
+                com.airoleplay.app.net.EventItem("e1", "门外传来敲门声", 1, false),
+                com.airoleplay.app.net.EventItem("e2", "  ", 1, false) // 留空的行不该计数
+            )
+        ).getOrThrow()
+        assertEquals(1, n)
+
+        server.takeRequest() // login
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("\"event_chance\":12"))
+        assertTrue(body.contains("\"event_cooldown\":45"))
+        assertTrue(body.contains("\"official\":true"))
     }
 }

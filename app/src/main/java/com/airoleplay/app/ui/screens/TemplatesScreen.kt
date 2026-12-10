@@ -22,10 +22,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -46,6 +50,7 @@ import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.newId
 import com.airoleplay.app.net.CloudClient
+import com.airoleplay.app.net.EventItem
 import com.airoleplay.app.net.TemplateItem
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.EmptyState
@@ -88,6 +93,8 @@ fun TemplatesScreen(
     var tick by remember { mutableStateOf(0) }
     var toast by remember { mutableStateOf<String?>(null) }
     var delTarget by remember { mutableStateOf<TemplateItem?>(null) }
+    /** 管理员正在配置概率事件的模板。普通用户永远为 null。 */
+    var eventTarget by remember { mutableStateOf<TemplateItem?>(null) }
     var deleting by remember { mutableStateOf(false) }
     // me 是快照状态，登录/退出会触发重组；普通用户拿不到长按，服务端也会再拦一道
     val isAdmin = vm.cloud.me?.isAdmin == true
@@ -230,12 +237,19 @@ fun TemplatesScreen(
                 detail = null
                 detailErr = null
             },
+            onOpenEvents = if (isAdmin) ({ eventTarget = t }) else null,
             onUse = {
                 val c = runCatching { tplJson.decodeFromString(Character.serializer(), t.payload) }.getOrNull()
                 if (c == null) {
                     toast = "这个模板的内容读不出来"
                 } else {
-                    val copy = c.copy(id = newId("c"), builtIn = false, createdAt = System.currentTimeMillis())
+                    // 记下来源模板：这个角色以后每轮都要凭它向服务端掷概率事件的骰子
+                    val copy = c.copy(
+                        id = newId("c"),
+                        builtIn = false,
+                        createdAt = System.currentTimeMillis(),
+                        tplId = t.id
+                    )
                     vm.store.upsertCharacter(copy)
                     items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
                     detail = null
@@ -271,6 +285,20 @@ fun TemplatesScreen(
                         deleting = false
                     }
                 }
+            }
+        )
+    }
+
+    eventTarget?.let { t ->
+        EventConfigDialog(
+            vm = vm,
+            tplId = t.id,
+            title = t.title,
+            onDismiss = { eventTarget = null },
+            onSaved = { msg ->
+                eventTarget = null
+                detail = null
+                toast = msg
             }
         )
     }
@@ -428,10 +456,11 @@ private fun TemplateDetail(
     error: String?,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
-    onUse: () -> Unit
+    onUse: () -> Unit,
+    onOpenEvents: (() -> Unit)? = null
 ) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        TemplateDetailCard(t, loading, error, onRetry, onDismiss, onUse)
+        TemplateDetailCard(t, loading, error, onRetry, onDismiss, onUse, onOpenEvents)
     }
 }
 
@@ -443,7 +472,8 @@ internal fun TemplateDetailCard(
     error: String?,
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
-    onUse: () -> Unit
+    onUse: () -> Unit,
+    onOpenEvents: (() -> Unit)? = null
 ) {
     val c = remember(t.id, t.payload) {
         if (t.payload.isBlank()) null
@@ -463,10 +493,28 @@ internal fun TemplateDetailCard(
         Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 12.dp)) {
             Text(t.title, style = TextStyle(fontFamily = Display, fontSize = 21.sp, color = Ink.Text))
             Spacer(Modifier.height(4.dp))
-            Text(
-                "${t.author} · ${t.downloads} 次取用",
-                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${t.author} · ${t.downloads} 次取用",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
+                    modifier = Modifier.weight(1f)
+                )
+                // 只有管理员看得到：普通用户连入口都没有，更看不到概率是多少
+                if (onOpenEvents != null) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .border(1.dp, Ink.Gold.copy(alpha = 0.5f), RoundedCornerShape(9.dp))
+                            .clickable { onOpenEvents() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            "概率事件",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.Gold)
+                        )
+                    }
+                }
+            }
         }
 
         HLine(Modifier.padding(horizontal = 22.dp))
@@ -634,5 +682,287 @@ private fun LoginGate(onOpenAuth: () -> Unit) {
                 PrimaryButton("登录 / 注册", onClick = onOpenAuth)
             }
         }
+    }
+}
+
+/** 事件草稿。id 留空由服务端按序号补，但这里主动生成，避免删行后编号错位。 */
+private data class EventDraft(
+    val id: String,
+    val text: String,
+    val weight: Int,
+    val once: Boolean
+)
+
+/**
+ * 管理员的概率事件配置面板。
+ *
+ * 概率、冷却、事件池只在这里可见：服务端对普通用户一律不下发，这个面板也只在
+ * 管理员身份下才被打开（见 [TemplatesScreen] 里 onOpenEvents 的赋值）。
+ */
+@Composable
+private fun EventConfigDialog(
+    vm: AppViewModel,
+    tplId: Long,
+    title: String,
+    onDismiss: () -> Unit,
+    onSaved: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(true) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var official by remember { mutableStateOf(false) }
+    var chance by remember { mutableStateOf(0) }
+    var cooldown by remember { mutableStateOf(30) }
+    val rows = remember { mutableStateListOf<EventDraft>() }
+    var saving by remember { mutableStateOf(false) }
+
+    LaunchedEffect(tplId) {
+        vm.cloud.templateEvents(tplId)
+            .onSuccess { cfg ->
+                official = cfg.official
+                chance = cfg.chance
+                cooldown = cfg.cooldown
+                rows.clear()
+                rows.addAll(cfg.events.map { EventDraft(it.id, it.text, it.weight, it.once) })
+            }
+            .onFailure { err = it.message ?: "读取失败" }
+        loading = false
+    }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = { if (!saving) onDismiss() }) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.86f).dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Ink.Surface)
+                .border(1.dp, Ink.Line, RoundedCornerShape(24.dp))
+        ) {
+            Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 22.dp, bottom = 12.dp)) {
+                Text("概率事件", style = TextStyle(fontFamily = Display, fontSize = 19.sp, color = Ink.Text))
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "《$title》· 只有管理员看得到这些设置",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                )
+            }
+
+            HLine(Modifier.padding(horizontal = 22.dp))
+
+            Column(
+                Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 22.dp, end = 22.dp, bottom = 8.dp)
+            ) {
+                when {
+                    loading -> Text(
+                        "正在读取配置…",
+                        style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextFaint),
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                    err != null -> Text(
+                        err!!,
+                        style = TextStyle(
+                            fontFamily = Body, fontSize = 12.5.sp,
+                            color = Ink.Rose, lineHeight = 19.sp
+                        ),
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                    else -> {
+                        ToggleLine(
+                            "官方模板",
+                            if (official) "会掷骰" else "不掷骰",
+                            official
+                        ) { official = it }
+                        Spacer(Modifier.height(14.dp))
+
+                        NumSlider("每轮触发概率", "$chance%", chance, 0f..100f) { chance = it }
+                        Spacer(Modifier.height(10.dp))
+                        NumSlider("触发后冷却", "$cooldown 分钟", cooldown, 0f..120f) { cooldown = it }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "每轮对话开始前掷一次骰子，命中才把事件写进这一轮的提示词。" +
+                                "普通用户看不到概率，也看不到这里有哪些事件。",
+                            style = TextStyle(
+                                fontFamily = Body, fontSize = 10.5.sp,
+                                color = Ink.TextFaint, lineHeight = 17.sp
+                            )
+                        )
+
+                        Spacer(Modifier.height(16.dp))
+                        Label("事件池（${rows.count { it.text.isNotBlank() }} 条）")
+                        Spacer(Modifier.height(4.dp))
+
+                        // 遍历快照而不是 rows 本身：删除行会改列表，直接遍历会抛并发修改异常
+                        val snapshot = rows.toList()
+                        snapshot.forEachIndexed { i, d ->
+                            EventDraftRow(
+                                index = i,
+                                d = d,
+                                onChange = { rows[i] = it },
+                                onRemove = { rows.remove(d) }
+                            )
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, Ink.Line, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    rows.add(
+                                        EventDraft("e" + System.currentTimeMillis().toString(36), "", 1, false)
+                                    )
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("+ 加一条", style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Text))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+            }
+
+            Row(
+                Modifier.padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 22.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(Modifier.weight(1f)) {
+                    com.airoleplay.app.ui.components.GhostButton("取消") { if (!saving) onDismiss() }
+                }
+                Box(Modifier.weight(1.3f)) {
+                    PrimaryButton("保存", enabled = !saving && !loading) {
+                        saving = true
+                        scope.launch {
+                            vm.cloud.saveTemplateEvents(
+                                tplId, official, chance, cooldown,
+                                rows.map { EventItem(it.id, it.text.trim(), it.weight, it.once) }
+                            )
+                                .onSuccess { n -> onSaved("已保存，事件池 $n 条") }
+                                .onFailure { err = it.message ?: "保存失败" }
+                            saving = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToggleLine(title: String, state: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onChange(!on) },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+            Text(state, style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint))
+        }
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(9.dp))
+                .background(if (on) Ink.Gold.copy(alpha = 0.22f) else Ink.SurfaceMax)
+                .border(1.dp, if (on) Ink.Gold else Ink.Line, RoundedCornerShape(9.dp))
+                .padding(horizontal = 14.dp, vertical = 5.dp)
+        ) {
+            Text(
+                if (on) "开" else "关",
+                style = TextStyle(
+                    fontFamily = Body, fontSize = 11.sp,
+                    color = if (on) Ink.Gold else Ink.TextFaint
+                )
+            )
+        }
+    }
+}
+
+@Composable
+private fun NumSlider(
+    label: String,
+    valueText: String,
+    value: Int,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Int) -> Unit
+) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label,
+                style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim),
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                valueText,
+                style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Text, fontWeight = FontWeight.Medium)
+            )
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.toInt()) },
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = Ink.Gold,
+                activeTrackColor = Ink.Gold,
+                inactiveTrackColor = Ink.SurfaceMax
+            )
+        )
+    }
+}
+
+@Composable
+private fun EventDraftRow(
+    index: Int,
+    d: EventDraft,
+    onChange: (EventDraft) -> Unit,
+    onRemove: () -> Unit
+) {
+    Column(Modifier.padding(vertical = 6.dp)) {
+        JingField(
+            "事件 ${index + 1}",
+            d.text,
+            { onChange(d.copy(text = it)) },
+            placeholder = "一句话写「这一轮必须发生的事」",
+            minHeight = 46,
+            hint = if (d.once) "只触发一次" else null
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("权重", style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint))
+            Spacer(Modifier.width(6.dp))
+            MiniChip("−") { onChange(d.copy(weight = (d.weight - 1).coerceAtLeast(1))) }
+            Spacer(Modifier.width(6.dp))
+            Text(d.weight.toString(), style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Text))
+            Spacer(Modifier.width(6.dp))
+            MiniChip("+") { onChange(d.copy(weight = (d.weight + 1).coerceAtMost(9))) }
+            Spacer(Modifier.width(12.dp))
+            MiniChip(if (d.once) "一次性 ✓" else "可重复", on = d.once) {
+                onChange(d.copy(once = !d.once))
+            }
+            Spacer(Modifier.weight(1f))
+            MiniChip("删除") { onRemove() }
+        }
+    }
+}
+
+@Composable
+private fun MiniChip(text: String, on: Boolean = false, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (on) Ink.Gold.copy(alpha = 0.18f) else Ink.SurfaceHi)
+            .border(1.dp, if (on) Ink.Gold.copy(alpha = 0.6f) else Ink.LineSoft, RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 9.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text,
+            style = TextStyle(
+                fontFamily = Body, fontSize = 10.5.sp,
+                color = if (on) Ink.Gold else Ink.TextDim
+            )
+        )
     }
 }

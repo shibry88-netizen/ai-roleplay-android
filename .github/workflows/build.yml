@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.28.0'
+      VERSION_NAME: '3.29.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,6 +39,7 @@ jobs:
         run: |
           gradle :app:testDebugUnitTest --no-daemon \
             --tests "com.airoleplay.app.CloudClientTest" \
+            --tests "com.airoleplay.app.EventPromptTest" \
             --tests "com.airoleplay.app.FlowTest" \
             --tests "com.airoleplay.app.PromptTest"
 
@@ -90,7 +91,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.28.0：修掉「老是掉登录」。以前多个请求同时过期会各自去刷新，晚一步的那个被服务端判成失效，客户端顺手清空登录态，于是一起被踢下线；弱网下刷新超时也会直接登出。现在并发只刷一次、刷新后重试带新 token、断网与 5xx 不再动登录态，退出登录也不会再把自动同步等设置清掉。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.29.0：概率事件。从云端模板取来的角色，每轮对话有小概率（默认 8%）撞上一件意外的事——敲门声、突然停电、窗外下雨、她想起旧事。概率、冷却和事件池都由服务端掷骰，只有管理员能看到和修改；普通用户看不到概率，也不知道池子里有哪些事件，触发时才第一次看见。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

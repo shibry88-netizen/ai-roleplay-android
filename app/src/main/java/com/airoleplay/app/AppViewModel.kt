@@ -1735,10 +1735,15 @@ class AppViewModel @JvmOverloads constructor(
         //
         // 同一句「15 分钟」，可能是流逝、剩余、也可能是路程，只有模型分得清；
         // 正则只认「过了 / 过去 / 之后」这些明确标记，宁可少走也不乱走。
+        //
+        // 钟点只认两处：模型在状态块里明确给的 at，和玩家自己说的话。
+        // **不再从模型台词里抓** —— 这是时间乱跳的头号来源：台词里随便一句
+        // 「她想起昨晚十点的事」「明天早上八点见」都会被当成「现在是十点」，
+        // 而钟点是绝对值，认错一次整条时间线就错位。流逝量（过了多久）是相对值，
+        // 认错只差几十分钟，所以台词里的流逝仍然兜底。
         val statedMinute = StoryClock.parseClockMinute(delta.at.orEmpty())
             ?: StoryClock.parseClockMinute(userText)
-            ?: StoryClock.parseClockMinute(visible)
-        val advance = delta.t.takeIf { it > 0 }
+        val advance = delta.t.takeIf { it > 0 }?.coerceAtMost(StoryClock.MAX_MODEL_STEP_MINUTES)
             ?: StoryClock.parseDuration(userText)
             ?: StoryClock.parseDuration(visible)
 
@@ -1757,6 +1762,11 @@ class AppViewModel @JvmOverloads constructor(
                 minuteOfDay = m
             }
         }
+        // 时间只许往前走。模型在已经 21:40 的剧情里写「现在是下午三点」，
+        // 多半是回顾、假设或者干脆在编；往回拨会把约定到期、跨日结算全搞乱。
+        val settled = StoryClock.forwardOnly(dayBefore, minuteBefore, day, minuteOfDay)
+        day = settled.first
+        minuteOfDay = settled.second
 
         // 跨日（文本推进，或时间累加跨过零点）都要结算，且每轮只结算一次。
         if (day > dayBefore && !already) {
@@ -1847,7 +1857,8 @@ class AppViewModel @JvmOverloads constructor(
             frame = delta.frame.orEmpty(),
             // 趋势图读这份快照。存当轮结束值，不是增量 —— 增量只够解释「这一轮为什么变了」，
             // 画曲线要的是「那时她多少」。
-            vars = newState.vars
+            vars = newState.vars,
+            dvars = delta.vars
         )
 
         val newMessages = mutableListOf<ChatMessage>()
@@ -1926,7 +1937,7 @@ class AppViewModel @JvmOverloads constructor(
                     dm = d.m, dd = d.d, dde = d.de, dshame = d.shame,
                     reason = d.reason.ifBlank { Prompt.FALLBACK_REASON },
                     scene = after.scene, thought = after.thought,
-                    frame = d.frame.orEmpty(), vars = after.vars
+                    frame = d.frame.orEmpty(), vars = after.vars, dvars = d.vars
                 ),
                 ts = now + idx, partial = partial
             )
@@ -1943,10 +1954,10 @@ class AppViewModel @JvmOverloads constructor(
         val byUser = DaySkip.hit(userText)
         val crossedByText =
             !already && (byUser || (DaySkip.hit(visible) && DaySkip.shouldSettle(rounds, last)))
+        // 口径与单人分支一致：钟点不认台词里的，流逝量认；模型给的 t 封顶 12 小时。
         val statedMinute = StoryClock.parseClockMinute(delta.at.orEmpty())
             ?: StoryClock.parseClockMinute(userText)
-            ?: StoryClock.parseClockMinute(visible)
-        val advance = delta.t.takeIf { it > 0 }
+        val advance = delta.t.takeIf { it > 0 }?.coerceAtMost(StoryClock.MAX_MODEL_STEP_MINUTES)
             ?: StoryClock.parseDuration(userText)
             ?: StoryClock.parseDuration(visible)
 
@@ -1963,6 +1974,9 @@ class AppViewModel @JvmOverloads constructor(
                 minuteOfDay = m
             }
         }
+        val settledClock = StoryClock.forwardOnly(dayBefore, minuteBefore, day, minuteOfDay)
+        day = settledClock.first
+        minuteOfDay = settledClock.second
         // 跨日结算：两个人的羞耻度各自减半，不能只给一个人算
         if (day > dayBefore && !already) {
             members.forEach { m ->

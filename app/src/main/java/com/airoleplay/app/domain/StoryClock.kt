@@ -30,6 +30,30 @@ object StoryClock {
     /** 兜底解析最多认 30 天，防止一句「十年后」把存档冲掉。 */
     private const val MAX_FALLBACK_MINUTES = 30 * DAY_MINUTES
 
+    /**
+     * 模型给的 `t` 单轮上限：12 小时。
+     *
+     * 3.27.0 只做了 30 天的总封顶，等于没封。实测模型很爱在普通一轮里写
+     * 「三天后」「一周后」来推进剧情，一句话就把存档从第 1 天甩到第 8 天，
+     * 玩家根本没这个意图。真要跳更久，得由玩家自己说「三天后」——
+     * 那种情况走跨日词，不受这个上限约束。
+     */
+    const val MAX_MODEL_STEP_MINUTES = 12 * 60
+
+    /**
+     * 时间只许往前走，不许往回拨。
+     *
+     * 「现在是下午三点」如果出现在已经 21:40 的剧情里，多半是模型在回顾、
+     * 在假设、或者干脆在编。往回拨会让约定、跨日结算、羞耻减半全部错乱。
+     * 玩家真想回到某个钟点，重开一局比拨回去合理。
+     */
+    fun forwardOnly(day: Int, minuteOfDay: Int, nextDay: Int, nextMinute: Int): Pair<Int, Int> {
+        val cur = (day.coerceAtLeast(1) - 1) * DAY_MINUTES + minute(minuteOfDay)
+        val nxt = (nextDay.coerceAtLeast(1) - 1) * DAY_MINUTES + minute(nextMinute)
+        return if (nxt >= cur) nextDay.coerceAtLeast(1) to minute(nextMinute)
+        else day.coerceAtLeast(1) to minute(minuteOfDay)
+    }
+
     fun minute(minuteOfDay: Int): Int =
         if (minuteOfDay in 0 until DAY_MINUTES) minuteOfDay else DEFAULT_MINUTE
 

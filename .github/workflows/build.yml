@@ -43,6 +43,8 @@ jobs:
             --tests "com.airoleplay.app.EventPromptTest" \
             --tests "com.airoleplay.app.FlowTest" \
             --tests "com.airoleplay.app.PromptTest" \
+            --tests "com.airoleplay.app.ScreenshotTest" \
+            --tests "com.airoleplay.app.StoryClockTest" \
             --tests "com.airoleplay.app.TemplateTakeTest" \
             --tests "com.airoleplay.app.UploadSheetShot"
 

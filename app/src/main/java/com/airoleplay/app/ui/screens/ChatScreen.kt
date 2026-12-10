@@ -954,7 +954,10 @@ private fun MessageRow(
                     MessageFlags(m)
                     if (m.card != null) {
                         Spacer(Modifier.height(9.dp))
-                        StateCardView(m.card)
+                        // 自定义数值的名字只在角色卡上，状态卡自己不知道 key 叫什么。
+                        // 群聊里说话的人可能不是会话主角，优先按这条消息的说话人取。
+                        val speaker = m.speakerId?.let { vm.store.character(it) } ?: character
+                        StateCardView(m.card, speaker?.stats.orEmpty())
                     }
                 }
             }
@@ -1135,7 +1138,7 @@ internal fun DevelopingRow(
 }
 
 @Composable
-private fun StateCardView(card: StateCard) {
+private fun StateCardView(card: StateCard, stats: List<StatDef> = emptyList()) {
     GlassCard(Modifier.fillMaxWidth(), color = Ink.Card, corner = 16) {
         Column(Modifier.padding(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1157,6 +1160,25 @@ private fun StateCardView(card: StateCard) {
                 CardStat("d", "依赖", card.d, card.dd, Modifier.weight(1f))
                 CardStat("de", "开发", card.de, card.dde, Modifier.weight(1f))
                 CardStat("shame", "羞耻", card.shame, card.dshame, Modifier.weight(1f))
+            }
+            // 自定义数值另起一行：内置四项是固定的四个，多出来的塞进同一行会把数字挤到换行。
+            // 只画角色卡里定义过的 key —— 模型编造的键在 apply 时已经丢了，这里再过滤一次。
+            val extras = stats.filter { card.vars.containsKey(it.key) || card.dvars.containsKey(it.key) }
+            if (extras.isNotEmpty()) {
+                Spacer(Modifier.height(11.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    extras.take(4).forEach { def ->
+                        CardStat(
+                            def.key,
+                            def.name,
+                            def.valueOf(card.vars),
+                            card.dvars[def.key] ?: 0,
+                            Modifier.weight(1f)
+                        )
+                    }
+                    // 不足四个时补空位，否则最后一项会被拉宽、和上面四项对不齐
+                    repeat(4 - extras.take(4).size) { Spacer(Modifier.weight(1f)) }
+                }
             }
             if (card.thought.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))

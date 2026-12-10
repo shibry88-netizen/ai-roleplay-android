@@ -2,6 +2,8 @@ package com.airoleplay.app
 
 import android.app.Application
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -70,6 +72,53 @@ class ScreenshotTest {
         }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/shots/02-chat.png")
+    }
+
+    /**
+     * 状态卡上的自定义数值行。
+     *
+     * 内置四项是固定的四个，自定义数值必须另起一行；这一行只在角色卡定义了
+     * 自定义数值、且状态卡里有对应快照时才出现。
+     */
+    @Test
+    fun stateCardShowsCustomStats() {
+        val model = vm()
+        val chatId = model.startChat("c_livia", "莉薇娅")
+        val chat = model.store.chat(chatId)!!
+        val char = model.store.character("c_livia")!!
+        model.store.upsertCharacter(
+            char.copy(
+                stats = listOf(
+                    com.airoleplay.app.data.StatDef(key = "trust", name = "信任", start = 20, pace = 4),
+                    com.airoleplay.app.data.StatDef(key = "alert", name = "警戒", start = 10, pace = 2)
+                )
+            )
+        )
+        val withCard = chat.copy(
+            messages = chat.messages + ChatMessage(
+                id = newId(), role = "ai",
+                text = "*她把那杯水推到你面前。*\n「喝吧。」",
+                speakerId = "c_livia", speakerName = "莉薇娅",
+                card = StateCard(
+                    61, 27, 13, 45, dm = 3, dd = 3, dde = 1, dshame = -1,
+                    reason = "你露出了疲惫，她选择留下", scene = "星港 · 观星台",
+                    vars = mapOf("trust" to 26, "alert" to 8),
+                    dvars = mapOf("trust" to 6, "alert" to -2)
+                ),
+                ts = System.currentTimeMillis()
+            )
+        )
+        model.store.upsertChat(withCard)
+        rule.setContent {
+            JingTheme {
+                com.airoleplay.app.ui.screens.ChatScreen(model, chatId, {}, {})
+            }
+        }
+        rule.waitForIdle()
+        // 自定义数值的名字与数值都要在
+        rule.onAllNodesWithText("信任").assertCountEquals(1)
+        rule.onAllNodesWithText("警戒").assertCountEquals(1)
+        rule.onRoot().captureRoboImage("build/shots/03-chat-custom-stats.png")
     }
 
     @Test

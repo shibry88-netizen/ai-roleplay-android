@@ -1741,8 +1741,12 @@ class AppViewModel @JvmOverloads constructor(
         // 「她想起昨晚十点的事」「明天早上八点见」都会被当成「现在是十点」，
         // 而钟点是绝对值，认错一次整条时间线就错位。流逝量（过了多久）是相对值，
         // 认错只差几十分钟，所以台词里的流逝仍然兜底。
-        val statedMinute = StoryClock.parseClockMinute(delta.at.orEmpty())
-            ?: StoryClock.parseClockMinute(userText)
+        //
+        // 玩家说几就是几：玩家的钟点压过模型在状态块里给的 at。
+        // 3.32.0 是反过来的（at 优先），于是玩家说「晚上六点」、模型给了 at="12:00"，
+        // 时间就跳到了中午。玩家是这个世界里唯一有权威定时间的人。
+        val statedMinute = StoryClock.parseClockMinute(userText)
+            ?: StoryClock.parseClockMinute(delta.at.orEmpty())
         val advance = delta.t.takeIf { it > 0 }?.coerceAtMost(StoryClock.MAX_MODEL_STEP_MINUTES)
             ?: StoryClock.parseDuration(userText)
             ?: StoryClock.parseDuration(visible)
@@ -1755,12 +1759,11 @@ class AppViewModel @JvmOverloads constructor(
             day = dayBefore + 1
             minuteOfDay = statedMinute ?: StoryClock.DEFAULT_MINUTE
         } else {
-            if (statedMinute != null) minuteOfDay = statedMinute
-            if (advance != null) {
-                val (d, m) = StoryClock.plus(day, minuteOfDay, advance)
-                day = d
-                minuteOfDay = m
-            }
+            // 钟点说死了就不再叠加流逝量：玩家说「晚上六点」意思是「现在就是六点」，
+            // 不是「六点之后再过十八小时」。两者叠加会把 18:00 推到第二天 12:00。
+            val (d, m) = StoryClock.resolveStated(day, minuteOfDay, statedMinute, advance)
+            day = d
+            minuteOfDay = m
         }
         // 时间只许往前走。模型在已经 21:40 的剧情里写「现在是下午三点」，
         // 多半是回顾、假设或者干脆在编；往回拨会把约定到期、跨日结算全搞乱。
@@ -1954,9 +1957,9 @@ class AppViewModel @JvmOverloads constructor(
         val byUser = DaySkip.hit(userText)
         val crossedByText =
             !already && (byUser || (DaySkip.hit(visible) && DaySkip.shouldSettle(rounds, last)))
-        // 口径与单人分支一致：钟点不认台词里的，流逝量认；模型给的 t 封顶 12 小时。
-        val statedMinute = StoryClock.parseClockMinute(delta.at.orEmpty())
-            ?: StoryClock.parseClockMinute(userText)
+        // 口径与单人分支一致：玩家说的钟点最优先，模型给的 at 次之；钟点与流逝量不叠加。
+        val statedMinute = StoryClock.parseClockMinute(userText)
+            ?: StoryClock.parseClockMinute(delta.at.orEmpty())
         val advance = delta.t.takeIf { it > 0 }?.coerceAtMost(StoryClock.MAX_MODEL_STEP_MINUTES)
             ?: StoryClock.parseDuration(userText)
             ?: StoryClock.parseDuration(visible)
@@ -1967,12 +1970,9 @@ class AppViewModel @JvmOverloads constructor(
             day = dayBefore + 1
             minuteOfDay = statedMinute ?: StoryClock.DEFAULT_MINUTE
         } else {
-            if (statedMinute != null) minuteOfDay = statedMinute
-            if (advance != null) {
-                val (d, m) = StoryClock.plus(day, minuteOfDay, advance)
-                day = d
-                minuteOfDay = m
-            }
+            val (d, m) = StoryClock.resolveStated(day, minuteOfDay, statedMinute, advance)
+            day = d
+            minuteOfDay = m
         }
         val settledClock = StoryClock.forwardOnly(dayBefore, minuteBefore, day, minuteOfDay)
         day = settledClock.first

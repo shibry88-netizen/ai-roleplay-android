@@ -78,7 +78,9 @@ data class TemplateItem(
     @SerialName("created_at") val createdAt: Long = 0,
     val payload: String = "",
     /** 官方模板才会掷概率事件。只是个角标，概率本身不随模板下发。 */
-    val official: Boolean = false
+    val official: Boolean = false,
+    /** single = 单个角色；duo = 一个玩家 + AI 扮演两个角色，payload 是 {"duo":[A,B]}。 */
+    val kind: String = "single"
 )
 
 /** 概率事件池里的一条。 */

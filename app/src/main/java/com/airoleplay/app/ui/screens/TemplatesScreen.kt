@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.Character
+import com.airoleplay.app.data.GroupChat
 import com.airoleplay.app.data.newId
 import com.airoleplay.app.net.CloudClient
 import com.airoleplay.app.net.EventItem
@@ -64,9 +65,14 @@ import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 private val tplJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
+/** 双人模板的 payload：正好两个角色，导入后建成群聊。 */
+@Serializable
+private data class DuoPayload(val duo: List<Character> = emptyList())
 
 /**
  * 模板页。
@@ -81,6 +87,8 @@ fun TemplatesScreen(
     vm: AppViewModel,
     onOpenCharacter: (String) -> Unit,
     onOpenAuth: () -> Unit = {},
+    /** 导入双人模板后跳到群聊。 */
+    onOpenGroup: (String) -> Unit = {},
     preview: List<TemplateItem>? = null
 ) {
     var items by remember { mutableStateOf(preview.orEmpty()) }
@@ -239,6 +247,34 @@ fun TemplatesScreen(
             },
             onOpenEvents = if (isAdmin) ({ eventTarget = t }) else null,
             onUse = {
+                if (t.kind == "duo") {
+                    val pair = runCatching {
+                        tplJson.decodeFromString(DuoPayload.serializer(), t.payload).duo
+                    }.getOrNull()
+                    if (pair == null || pair.size != 2) {
+                        toast = "这个双人模板的内容读不出来"
+                    } else {
+                        val now = System.currentTimeMillis()
+                        // 两个角色都记下来源模板：概率事件对两个人都生效
+                        val a = pair[0].copy(id = newId("c"), builtIn = false, createdAt = now, tplId = t.id)
+                        val b = pair[1].copy(id = newId("c"), builtIn = false, createdAt = now, tplId = t.id)
+                        vm.store.upsertCharacter(a)
+                        vm.store.upsertCharacter(b)
+                        val g = GroupChat(
+                            id = newId("g"),
+                            name = t.title,
+                            memberIds = listOf(a.id, b.id),
+                            desc = t.summary,
+                            createdAt = now
+                        )
+                        vm.saveGroup(g)
+                        items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
+                        detail = null
+                        toast = "已加入双人场景：${a.name} 与 ${b.name}"
+                        scope.launch { vm.cloud.takeTemplate(t.id) }
+                        onOpenGroup(g.id)
+                    }
+                } else {
                 val c = runCatching { tplJson.decodeFromString(Character.serializer(), t.payload) }.getOrNull()
                 if (c == null) {
                     toast = "这个模板的内容读不出来"
@@ -257,6 +293,7 @@ fun TemplatesScreen(
                     // 计数是锦上添花，失败也不该挡着用户用
                     scope.launch { vm.cloud.takeTemplate(t.id) }
                     onOpenCharacter(copy.id)
+                }
                 }
             }
         )

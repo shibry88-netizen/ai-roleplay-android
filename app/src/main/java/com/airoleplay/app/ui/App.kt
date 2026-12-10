@@ -300,7 +300,8 @@ fun JingApp(vm: AppViewModel = viewModel()) {
                     is Route.Template -> TemplatesScreen(
                         vm = vm,
                         onOpenCharacter = { push(Route.Character(it)) },
-                        onOpenAuth = { push(Route.Auth) }
+                        onOpenAuth = { push(Route.Auth) },
+                        onOpenGroup = { push(Route.Group(it)) }
                     )
 
                     is Route.Settings -> SettingsScreen(

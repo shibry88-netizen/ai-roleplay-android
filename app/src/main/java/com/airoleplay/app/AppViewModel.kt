@@ -44,6 +44,7 @@ import com.airoleplay.app.domain.ImageTranslate
 import com.airoleplay.app.domain.LocationPick
 import com.airoleplay.app.domain.MemoryPick
 import com.airoleplay.app.domain.PlanBook
+import com.airoleplay.app.domain.DuoMember
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.StoryClock
 import com.airoleplay.app.domain.StateText
@@ -953,6 +954,14 @@ class AppViewModel @JvmOverloads constructor(
     ): SystemPack {
         val memberIds = group?.memberIds.orEmpty()
         val memberNames = memberIds.mapNotNull { save?.character(it)?.name ?: store.character(it)?.name }
+        // 双人模式：恰好两个成员时启用。每人带自己的状态值进提示词，
+        // 这样模型写出来的两组数值才各自对得上人。
+        val duo = if (ownerIsGroup && memberIds.size == 2) {
+            memberIds.mapNotNull { id ->
+                val c = save?.character(id) ?: store.character(id) ?: return@mapNotNull null
+                DuoMember(c.name, save?.stateOf(id) ?: c.state, c.stats)
+            }
+        } else emptyList()
         val memberLooks = memberIds
             .mapNotNull { id ->
                 val c = save?.character(id) ?: store.character(id)
@@ -1010,7 +1019,9 @@ class AppViewModel @JvmOverloads constructor(
             facts = character?.facts.orEmpty(),
             clockDay = promptDay,
             clockMinute = promptMinute,
-            event = event
+            event = event,
+            duo = duo,
+            duoRelation = group?.desc.orEmpty()
         )
         return SystemPack(text, pickedMemories.size, pickedMemories.count { it.pinned }, coreText.length)
     }
@@ -1064,6 +1075,10 @@ class AppViewModel @JvmOverloads constructor(
         val eventText = cloud.rollEvent(character?.tplId ?: 0L, chat.id)?.text
 
         val pack = systemPack(chat, save, character, group, state, promptDay, promptMinute, text, ownerIsGroup, eventText)
+        // 双人模式的成员名单：生成完要拿它体检输出，不合格就重试一次
+        val duoNames = if (ownerIsGroup) {
+            group?.memberIds.orEmpty().mapNotNull { save?.character(it)?.name ?: store.character(it)?.name }
+        } else emptyList()
         val system = pack.text
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
@@ -1155,7 +1170,30 @@ class AppViewModel @JvmOverloads constructor(
                         }
                     }
                 }
-                if (seq == turnSeq) commit(chat.id, text, sb.toString(), ownerIsGroup)
+                // 双人：先体检，不合格就带着问题重试一次。
+                // 串台一旦写进历史，后面每一轮都带着它往下滚，必须在进历史之前拦掉。
+                var finalRaw = sb.toString()
+                val problem = if (seq == turnSeq) Prompt.duoProblem(finalRaw, duoNames) else null
+                if (problem != null) {
+                    val retry = StringBuilder()
+                    runCatching {
+                        llm.stream(
+                            cfgNow, system,
+                            historyWithNote + ("user" to
+                                "你上一轮的输出不合格：$problem\n" +
+                                "请重写这一轮，严格按【输出格式】给出两个人各自的 <turn> 段，不要解释。"),
+                            promptUser
+                        ) { chunk -> retry.append(chunk) }
+                    }
+                    if (retry.isNotBlank()) {
+                        synchronized(liveLock) {
+                            sb.clear()
+                            sb.append(retry)
+                        }
+                        finalRaw = retry.toString()
+                    }
+                }
+                if (seq == turnSeq) commit(chat.id, text, finalRaw, ownerIsGroup)
             } catch (c: CancellationException) {
                 if (sb.isNotEmpty() && seq == turnSeq) {
                     commit(chat.id, text, sb.toString(), ownerIsGroup, partial = true)
@@ -1658,6 +1696,15 @@ class AppViewModel @JvmOverloads constructor(
 
         val ownerId = chat.ownerId
         val save = store.save(chat.saveId)
+        // 双人模式：输出是 <turn> 分段结构，和单聊的一整段完全不是一回事，单独走一条路。
+        // 模型没写 <turn> 标记时按普通群聊处理，至少还能显示出来。
+        if (isGroup) {
+            val g = save?.group ?: store.group(ownerId)
+            val members = g?.memberIds.orEmpty().mapNotNull { save?.character(it) ?: store.character(it) }
+            if (g != null && members.size == 2 && Prompt.splitTurns(raw).isNotEmpty()) {
+                return commitDuo(chat, save, members, userText, raw, partial)
+            }
+        }
         val character = save?.character(ownerId) ?: store.character(ownerId)
         val group = save?.group ?: store.group(ownerId)
         val state = save?.state ?: character?.state ?: group?.state ?: CharState()
@@ -1832,6 +1879,109 @@ class AppViewModel @JvmOverloads constructor(
         }
 
         maybeRemember(updated, userText, visible, newState)
+        return true
+    }
+
+    /**
+     * 双人模式的一轮：每个角色一段，各带自己的状态块。
+     *
+     * 和单聊最大的不同是状态隔离 —— 两个人各读各的 [SaveSlot.memberStates]，
+     * 各写各的，谁也碰不到对方的数值和心里话。名字对不上成员的那一段直接丢弃：
+     * 模型写错名字的内容落到谁头上都会串台，宁可少一段也不能错一段。
+     */
+    private fun commitDuo(
+        chat: ChatSession,
+        save: SaveSlot?,
+        members: List<Character>,
+        userText: String,
+        raw: String,
+        partial: Boolean
+    ): Boolean {
+        val matched = Prompt.splitTurns(raw).mapNotNull { t ->
+            val m = members.firstOrNull { it.name == t.name } ?: return@mapNotNull null
+            m to t
+        }
+        if (matched.isEmpty()) return false
+
+        val now = System.currentTimeMillis()
+        val baseStates = members.associate { it.id to (save?.stateOf(it.id) ?: it.state) }
+        val newStates = baseStates.toMutableMap()
+        val newMessages = mutableListOf<ChatMessage>()
+        // 时间只跟剧情走一轮，两个人的钟点必须一致，所以统一取第一个开口的人给的值
+        var firstDelta: StateDelta? = null
+
+        matched.forEachIndexed { idx, (m, turn) ->
+            val (body, delta) = Prompt.splitState(turn.raw)
+            if (body.isBlank()) return@forEachIndexed
+            val before = baseStates[m.id] ?: CharState()
+            val d = delta ?: Prompt.fallbackDelta(userText, before)
+            if (idx == 0) firstDelta = d
+            val after = Prompt.apply(before, d, m.stats)
+            newStates[m.id] = after
+            newMessages += ChatMessage(
+                id = newId("m_"), role = "ai", text = body,
+                speakerId = m.id, speakerName = m.name,
+                card = StateCard(
+                    m = after.m, d = after.d, de = after.de, shame = after.shame,
+                    dm = d.m, dd = d.d, dde = d.de, dshame = d.shame,
+                    reason = d.reason.ifBlank { Prompt.FALLBACK_REASON },
+                    scene = after.scene, thought = after.thought,
+                    frame = d.frame.orEmpty(), vars = after.vars
+                ),
+                ts = now + idx, partial = partial
+            )
+        }
+        if (newMessages.isEmpty()) return false
+
+        val delta = firstDelta ?: Prompt.fallbackDelta(userText, baseStates.values.first())
+        val visible = newMessages.joinToString("\n") { it.text }
+        val dayBefore = save?.day ?: 1
+        val minuteBefore = StoryClock.minute(save?.minuteOfDay ?: StoryClock.UNKNOWN)
+        val rounds = chat.messages.count { it.role == "user" }
+        val last = daySettledAt[chat.id]
+        val already = last != null && rounds <= last
+        val byUser = DaySkip.hit(userText)
+        val crossedByText =
+            !already && (byUser || (DaySkip.hit(visible) && DaySkip.shouldSettle(rounds, last)))
+        val statedMinute = StoryClock.parseClockMinute(delta.at.orEmpty())
+            ?: StoryClock.parseClockMinute(userText)
+            ?: StoryClock.parseClockMinute(visible)
+        val advance = delta.t.takeIf { it > 0 }
+            ?: StoryClock.parseDuration(userText)
+            ?: StoryClock.parseDuration(visible)
+
+        var day = dayBefore
+        var minuteOfDay = minuteBefore
+        if (crossedByText) {
+            day = dayBefore + 1
+            minuteOfDay = statedMinute ?: StoryClock.DEFAULT_MINUTE
+        } else {
+            if (statedMinute != null) minuteOfDay = statedMinute
+            if (advance != null) {
+                val (d, m) = StoryClock.plus(day, minuteOfDay, advance)
+                day = d
+                minuteOfDay = m
+            }
+        }
+        // 跨日结算：两个人的羞耻度各自减半，不能只给一个人算
+        if (day > dayBefore && !already) {
+            members.forEach { m ->
+                newStates[m.id]?.let { s -> newStates[m.id] = DaySkip.settle(s).first }
+            }
+            daySettledAt[chat.id] = rounds
+        }
+
+        val primary = newStates[members.first().id] ?: CharState()
+        if (save != null) {
+            store.updateSaveProgress(save.id, primary, day, save.plans, minuteOfDay, newStates)
+        }
+        val updated = chat.copy(messages = chat.messages + newMessages, updatedAt = now)
+        store.upsertChat(updated)
+
+        if (!partial && chat.id == activeChatId && store.ttsConfig.value.auto) {
+            newMessages.lastOrNull { it.text.isNotBlank() }?.let { speakMessage(it) }
+        }
+        maybeRemember(updated, userText, visible, primary)
         return true
     }
 

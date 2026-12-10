@@ -1,6 +1,7 @@
 package com.airoleplay.app
 
 import com.airoleplay.app.data.CharState
+import com.airoleplay.app.data.Fact
 import com.airoleplay.app.domain.DuoMember
 import com.airoleplay.app.domain.Prompt
 import org.junit.Assert.assertEquals
@@ -125,10 +126,66 @@ class DuoTest {
         worlds = emptyList(), memories = emptyList(), isGroup = true,
         memberNames = names,
         duo = listOf(
-            DuoMember("林晚桐", CharState(m = 71, d = 33, de = 12, shame = 40, thought = "他怎么还不说话")),
-            DuoMember("沈知意", CharState(m = 22, d = 51, de = 30, shame = 15, thought = "又是她先开口"))
+            DuoMember(
+                "林晚桐", CharState(m = 71, d = 33, de = 12, shame = 40, thought = "他怎么还不说话"),
+                desc = "住你对门的邻居人妻，丈夫出差两周。",
+                persona = "表面端庄，私下完全是另一副样子；被拆穿会笑着转移话题。",
+                scenario = "她的公寓客厅，傍晚。",
+                greeting = "「进来吧，站门口像什么样子。」",
+                example = "你：今天怎么样？\n她：还行。",
+                supplement = "她不许提她丈夫的工作。",
+                facts = listOf(Fact("称呼", "阿澈"))
+            ),
+            DuoMember(
+                "沈知意", CharState(m = 22, d = 51, de = 30, shame = 15, thought = "又是她先开口"),
+                desc = "林晚桐的表妹，魔都大学大一。",
+                persona = "嘴上不饶人，最爱拆表姐的台。",
+                scenario = "同一个客厅。",
+                greeting = "「哟，表姐又在装贤惠。」",
+                supplement = "她说话带点上海口音。",
+                facts = listOf(Fact("称呼", "表哥"))
+            )
         )
     )
+
+    /**
+     * 两个人的人设必须各写一份。
+     *
+     * 3.30.0 的真 bug：群聊的 ownerId 是群 id，取不到角色，desc/persona/scenario/
+     * greeting/example/supplement/facts 全是空串 —— 提示词里只剩「你同时扮演 A、B」。
+     * 玩家在角色卡里写的性格、口吻、禁忌全部失效，所以怎么聊都「怪怪的」。
+     */
+    @Test
+    fun promptCarriesBothPersonas() {
+        val s = buildDuo()
+        // 各自的人设都在，且挂着名字
+        assertTrue("林晚桐的性格要进提示词", s.contains("《林晚桐》"))
+        assertTrue(s.contains("表面端庄，私下完全是另一副样子"))
+        assertTrue(s.contains("《沈知意》"))
+        assertTrue(s.contains("嘴上不饶人，最爱拆表姐的台"))
+        // 场景、开场白、对话示例也要在
+        assertTrue(s.contains("她的公寓客厅，傍晚。"))
+        assertTrue(s.contains("「进来吧，站门口像什么样子。」"))
+        assertTrue(s.contains("「哟，表姐又在装贤惠。」"))
+        // 要写明两份设定互不通用
+        assertTrue(s.contains("上面两份设定互不通用"))
+        assertTrue(s.contains("不要把两个人的性格揉成一个"))
+    }
+
+    /** 补充设定与事实卡必须挂名字，否则「她不许提丈夫」会被当成两个人的共同约束。 */
+    @Test
+    fun supplementsAndFactsArePerPerson() {
+        val s = buildDuo()
+        assertTrue("补充设定要按人分开", s.contains("只约束本人，不要套到另一个人身上"))
+        assertTrue(s.contains("《林晚桐》她不许提她丈夫的工作。"))
+        assertTrue(s.contains("《沈知意》她说话带点上海口音。"))
+        // 事实卡也要挂名字
+        assertTrue(s.contains("每个人各自已经确立的事实"))
+        assertTrue(s.contains("称呼：阿澈"))
+        assertTrue(s.contains("称呼：表哥"))
+        // 群聊简介不该再被当成「角色描述」塞进去
+        assertFalse("双人时不该出现单人版的【角色描述】", s.contains("【角色描述】"))
+    }
 
     @Test
     fun promptCarriesBothStatesSeparately() {

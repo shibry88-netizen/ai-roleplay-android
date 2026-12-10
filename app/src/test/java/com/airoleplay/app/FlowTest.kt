@@ -202,20 +202,20 @@ class FlowTest {
         vm.sendMessage("第二天早上，我醒来")
         assertTrue(pumpUntil { !vm.generating })
         val req2 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
-        assertTrue("提前一天应轻提", req2.contains("【明天】") && req2.contains("去露营"))
+        assertTrue("提前一天应轻提", req2.contains("【明日约定】") && req2.contains("去露营"))
         assertEquals(2, vm.store.save(saveId)!!.day)
 
         vm.sendMessage("次日清晨，我收拾背包")
         assertTrue(pumpUntil { !vm.generating })
         val req3 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
-        assertTrue("当天应置顶", req3.contains("【今天】") && req3.contains("去露营"))
+        assertTrue("当天应置顶", req3.contains("【今日约定】") && req3.contains("去露营"))
         assertTrue("当天首轮应强提", req3.contains("必须主动提起"))
         assertEquals(3, vm.store.save(saveId)!!.day)
 
         vm.sendMessage("你还记得今天要做什么吗")
         assertTrue(pumpUntil { !vm.generating })
         val req4 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
-        assertTrue("当天之后仍要知道", req4.contains("【今天】"))
+        assertTrue("当天之后仍要知道", req4.contains("【今日约定】"))
         assertFalse("同一天不该反复强提", req4.contains("必须主动提起"))
     }
 

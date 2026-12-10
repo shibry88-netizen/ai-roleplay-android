@@ -105,6 +105,7 @@ import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.data.SkillItem
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.SkillZip
+import com.airoleplay.app.domain.StoryClock
 import com.airoleplay.app.domain.TextRepair
 import com.airoleplay.app.ui.theme.Ink
 import android.provider.OpenableColumns
@@ -203,6 +204,10 @@ fun ChatScreen(
                 character = character,
                 group = group,
                 ownerName = character?.name ?: group?.name ?: chat.ownerName,
+                timeLine = StoryClock.label(
+                    save?.day ?: 1,
+                    save?.minuteOfDay ?: StoryClock.UNKNOWN
+                ),
                 stateLine = vm.stateSummary(
                     save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState(),
                     character?.stats.orEmpty()
@@ -702,6 +707,7 @@ private fun ChatHeader(
     character: Character?,
     group: GroupChat?,
     ownerName: String,
+    timeLine: String,
     stateLine: String,
     noteActive: Boolean,
     report: com.airoleplay.app.domain.ContextReport?,
@@ -763,12 +769,29 @@ private fun ChatHeader(
                         // 没有 ellipsis 时超长会直接被裁成一个字，看起来像 bug
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        stateLine,
-                        style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint, letterSpacing = 0.3.sp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    // 时间在前、数值在后：时间决定她怎么说话（清晨还是深夜），
+                    // 数值只是顺带看一眼。窄屏优先保住时间，数值可以省略。
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            timeLine,
+                            style = TextStyle(
+                                fontFamily = Body, fontSize = 9.5.sp,
+                                color = Ink.Gold.copy(alpha = 0.9f), letterSpacing = 0.3.sp
+                            ),
+                            maxLines = 1
+                        )
+                        Text(
+                            " · ",
+                            style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
+                        )
+                        Text(
+                            stateLine,
+                            style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint, letterSpacing = 0.3.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
                 }
                 HeaderChip(
                     text = "注",

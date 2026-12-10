@@ -542,10 +542,16 @@ class Store(context: Context) {
     }
 
     /** 状态值、游戏内天数、计划一次写回：拆成三次会多存三次盘，也可能写到一半被杀。 */
-    fun updateSaveProgress(saveId: String, state: CharState, day: Int, plans: List<Plan>) = update { d ->
+    fun updateSaveProgress(
+        saveId: String,
+        state: CharState,
+        day: Int,
+        plans: List<Plan>,
+        minuteOfDay: Int
+    ) = update { d ->
         d.copy(saves = d.saves.map {
             if (it.id == saveId) it.copy(
-                state = state, day = day, plans = plans,
+                state = state, day = day, plans = plans, minuteOfDay = minuteOfDay,
                 updatedAt = System.currentTimeMillis()
             ) else it
         })

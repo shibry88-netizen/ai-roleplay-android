@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.27.0'
+      VERSION_NAME: '3.28.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,6 +34,13 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
+
+      - name: Run targeted unit tests
+        run: |
+          gradle :app:testDebugUnitTest --no-daemon \
+            --tests "com.airoleplay.app.CloudClientTest" \
+            --tests "com.airoleplay.app.FlowTest" \
+            --tests "com.airoleplay.app.PromptTest"
 
       - name: Decode signing keystore
         env:
@@ -77,12 +84,13 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.27.0：剧情时间。聊天顶栏显示「第 3 天 21:40」，时间只跟着剧情走——「15 分钟过去」「一小时后」「第二天」都会自动累加，退出 App 后冻结，不会凭空跳。跨日自动结算，约定按新的一天生效。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.28.0：修掉「老是掉登录」。以前多个请求同时过期会各自去刷新，晚一步的那个被服务端判成失效，客户端顺手清空登录态，于是一起被踢下线；弱网下刷新超时也会直接登出。现在并发只刷一次、刷新后重试带新 token、断网与 5xx 不再动登录态，退出登录也不会再把自动同步等设置清掉。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0
@@ -104,7 +112,7 @@ jobs:
       # 便于通过 Git Blob API 取回（api.github.com 可达即可）。
       # always：release 步骤挂了也要镜像，否则下载入口会停在上一版。
       - name: Mirror APK to apk branch
-        if: always()
+        if: always() && github.ref == 'refs/heads/main'
         run: |
           mkdir -p /tmp/mirror
           cp dist/*.apk /tmp/mirror/

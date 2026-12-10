@@ -101,6 +101,13 @@ class AppViewModel @JvmOverloads constructor(
 
     private var suggestJob: Job? = null
 
+    /**
+     * 正在准备一轮（等服务端掷骰 + 组 prompt）。
+     *
+     * 掷骰那几百毫秒里 [generating] 还是 false，只靠它防不住连点两次发送。
+     */
+    private var turnStarting = false
+
     fun ttsConfig(): TtsConfig = store.ttsConfig.value
 
     fun saveTtsConfig(cfg: TtsConfig) = store.saveTtsConfig(cfg)
@@ -753,7 +760,7 @@ class AppViewModel @JvmOverloads constructor(
             // startTurn 走的是 activeChatId，不是入参。回溯发生在后台会话上时
             // （比如从会话列表进来又切走），不切回去就会把别人的消息重发一遍。
             activeChatId = chatId
-            startTurn(target.text, appendUser = false)
+            launchTurn { startTurn(target.text, appendUser = false) }
         }
     }
 
@@ -854,7 +861,7 @@ class AppViewModel @JvmOverloads constructor(
         }
     }
 
-    fun sendMessage(rawText: String) = startTurn(rawText, appendUser = true)
+    fun sendMessage(rawText: String) = launchTurn { startTurn(rawText, appendUser = true) }
 
     fun retryLast() {
         val chat = store.chat(activeChatId) ?: return
@@ -862,7 +869,25 @@ class AppViewModel @JvmOverloads constructor(
         // 半截回复是上一轮中断留下的，重试就是「这一轮重来」，留着会和新的回答并排。
         val cleaned = chat.copy(messages = chat.messages.dropLastWhile { it.failed || it.partial })
         store.upsertChat(cleaned)
-        startTurn(lastUser.text, appendUser = false)
+        launchTurn { startTurn(lastUser.text, appendUser = false) }
+    }
+
+    /**
+     * 起一轮对话。
+     *
+     * startTurn 是 suspend 的（要等服务端掷概率事件的骰子），入口就得放进协程。
+     * turnStarting 在同步阶段置位，保证「点下去那一刻」就已经防住了重入。
+     */
+    private fun launchTurn(block: suspend () -> Unit) {
+        if (turnStarting || generating) return
+        turnStarting = true
+        viewModelScope.launch {
+            try {
+                block()
+            } finally {
+                turnStarting = false
+            }
+        }
     }
 
     /**
@@ -922,7 +947,9 @@ class AppViewModel @JvmOverloads constructor(
         promptDay: Int,
         promptMinute: Int,
         query: String,
-        ownerIsGroup: Boolean
+        ownerIsGroup: Boolean,
+        /** 本轮服务端掷中的概率事件；null 表示这轮没有。 */
+        event: String? = null
     ): SystemPack {
         val memberIds = group?.memberIds.orEmpty()
         val memberNames = memberIds.mapNotNull { save?.character(it)?.name ?: store.character(it)?.name }
@@ -982,12 +1009,13 @@ class AppViewModel @JvmOverloads constructor(
             // 所以回溯旧存档时，称呼、约定也会跟着回到当时的样子。
             facts = character?.facts.orEmpty(),
             clockDay = promptDay,
-            clockMinute = promptMinute
+            clockMinute = promptMinute,
+            event = event
         )
         return SystemPack(text, pickedMemories.size, pickedMemories.count { it.pinned }, coreText.length)
     }
 
-    private fun startTurn(rawText: String, appendUser: Boolean) {
+    private suspend fun startTurn(rawText: String, appendUser: Boolean) {
         val text = rawText.trim()
         if (text.isEmpty() || generating) return
         val chat = store.chat(activeChatId) ?: return
@@ -1031,7 +1059,11 @@ class AppViewModel @JvmOverloads constructor(
         val group = save?.group ?: store.group(chat.ownerId)
         val state = save?.state ?: character?.state ?: group?.state ?: CharState()
 
-        val pack = systemPack(chat, save, character, group, state, promptDay, promptMinute, text, ownerIsGroup)
+        // 概率事件：只有从云端模板取来的角色才掷骰，而且必须在拼 prompt 之前问完。
+        // 失败、超时、没登录都返回 null，这轮就当没有事件。
+        val eventText = cloud.rollEvent(character?.tplId ?: 0L, chat.id)?.text
+
+        val pack = systemPack(chat, save, character, group, state, promptDay, promptMinute, text, ownerIsGroup, eventText)
         val system = pack.text
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }

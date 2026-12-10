@@ -8,6 +8,7 @@ import com.airoleplay.app.data.SkillFile
 import com.airoleplay.app.data.SkillItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.Serializable
@@ -75,7 +76,40 @@ data class TemplateItem(
     val cover: String = "",
     val author: String = "",
     @SerialName("created_at") val createdAt: Long = 0,
-    val payload: String = ""
+    val payload: String = "",
+    /** 官方模板才会掷概率事件。只是个角标，概率本身不随模板下发。 */
+    val official: Boolean = false
+)
+
+/** 概率事件池里的一条。 */
+@Serializable
+data class EventItem(
+    val id: String = "",
+    val text: String = "",
+    val weight: Int = 1,
+    val once: Boolean = false
+)
+
+@Serializable
+private data class EventRollResp(val event: EventItem? = null)
+
+/** 管理员看到的完整事件配置。普通用户拿不到这个结构。 */
+@Serializable
+data class EventConfig(
+    val id: Long = 0,
+    val title: String = "",
+    val official: Boolean = false,
+    @SerialName("event_chance") val chance: Int = 0,
+    @SerialName("event_cooldown") val cooldown: Int = 0,
+    val events: List<EventItem> = emptyList()
+)
+
+@Serializable
+private data class EventConfigPut(
+    val official: Boolean,
+    @SerialName("event_chance") val chance: Int,
+    @SerialName("event_cooldown") val cooldown: Int,
+    val events: List<EventItem>
 )
 
 @Serializable
@@ -488,6 +522,49 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
         val body = "{}".toRequestBody("application/json".toMediaType())
         execAuth(build("POST", "/api/v1/templates/$id/take", body))
         Unit
+    }
+
+    /**
+     * 每轮对话前掷一次骰子，由服务端决定这轮是否发生特殊事件。
+     *
+     * 返回 null 有四种可能：不是模板角色、没登录、超时、服务端没掷中。
+     * 全部当作「这轮没有事件」，绝不挡着对话 —— 小概率事件晚一轮出现没人会察觉，
+     * 但为它卡住聊天是本末倒置。
+     */
+    suspend fun rollEvent(tplId: Long, chatId: String): EventItem? {
+        if (tplId <= 0L || !loggedIn) return null
+        return withTimeoutOrNull(3_000) {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val body = """{"chat":${json.encodeToString(String.serializer(), chatId)}}"""
+                        .toRequestBody("application/json".toMediaType())
+                    val text = execAuth(build("POST", "/api/v1/templates/$tplId/event", body))
+                    json.decodeFromString(EventRollResp.serializer(), text).event
+                }
+            }.getOrNull()
+        }
+    }
+
+    suspend fun templateEvents(id: Long): Result<EventConfig> = io {
+        json.decodeFromString(
+            EventConfig.serializer(),
+            execAuth(build("GET", "/api/v1/admin/templates/$id/events"))
+        )
+    }
+
+    suspend fun saveTemplateEvents(
+        id: Long,
+        official: Boolean,
+        chance: Int,
+        cooldown: Int,
+        events: List<EventItem>
+    ): Result<Int> = io {
+        val body = json.encodeToString(
+            EventConfigPut.serializer(),
+            EventConfigPut(official, chance, cooldown, events)
+        ).toRequestBody("application/json".toMediaType())
+        execAuth(build("PUT", "/api/v1/admin/templates/$id/events", body))
+        events.count { it.text.isNotBlank() }
     }
 
     suspend fun uploadTemplate(title: String, summary: String, tag: String, payload: String, cover: ByteArray?): Result<Long> = io {

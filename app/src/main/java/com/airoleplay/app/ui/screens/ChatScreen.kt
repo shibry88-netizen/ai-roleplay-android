@@ -204,7 +204,7 @@ fun ChatScreen(
                 character = character,
                 group = group,
                 ownerName = character?.name ?: group?.name ?: chat.ownerName,
-                timeLine = StoryClock.label(
+                timeLine = StoryClock.short(
                     save?.day ?: 1,
                     save?.minuteOfDay ?: StoryClock.UNKNOWN
                 ),

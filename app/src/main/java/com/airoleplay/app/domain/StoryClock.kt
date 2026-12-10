@@ -65,7 +65,16 @@ object StoryClock {
         else -> "深夜"
     }
 
-    /** 「第 3 天 · 21:40 · 夜」。界面和提示词同一份格式。 */
+    /**
+     * 顶栏用的短格式：「第 3 天 21:40」。
+     *
+     * 时段不带了：320dp 的机器上标题列只剩九十来 dp，多一个「· 夜」
+     * 就会把右边的数值整段挤掉，而时段从钟点本身也看得出来。
+     */
+    fun short(day: Int, minuteOfDay: Int): String =
+        "第 ${day.coerceAtLeast(1)} 天 ${hhmm(minuteOfDay)}"
+
+    /** 「第 3 天 · 21:40 · 夜」。提示词用这份，信息更全。 */
     fun label(day: Int, minuteOfDay: Int): String =
         "第 ${day.coerceAtLeast(1)} 天 · ${hhmm(minuteOfDay)} · ${phase(minuteOfDay)}"
 

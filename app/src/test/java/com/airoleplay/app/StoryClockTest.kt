@@ -52,6 +52,8 @@ class StoryClockTest {
     fun labelIsSharedByUiAndPrompt() {
         assertEquals("第 3 天 · 21:40 · 夜", StoryClock.label(3, 21 * 60 + 40))
         assertEquals("第 1 天 · 07:20 · 清晨", StoryClock.label(1, StoryClock.UNKNOWN))
+        // 顶栏用短格式：320dp 上标题列只剩九十来 dp，带时段会把数值挤没
+        assertEquals("第 3 天 21:40", StoryClock.short(3, 21 * 60 + 40))
     }
 
     @Test

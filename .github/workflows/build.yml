@@ -89,6 +89,19 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # 界面改版后光看代码看不出效果。这一步把 Robolectric 渲染的整页截图
+      # 一起传上来，发版前可以直接下载比对，不用装包逐页点。
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots-${{ env.VERSION_NAME }}-${{ github.run_number }}
+          path: |
+            build/shots/*.png
+            app/build/shots/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main'
         env:

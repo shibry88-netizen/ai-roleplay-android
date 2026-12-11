@@ -53,6 +53,7 @@ import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
 import com.airoleplay.app.ui.theme.JingSpace
+import androidx.compose.foundation.layout.navigationBarsPadding
 
 @Composable
 fun ChatsScreen(vm: AppViewModel, onOpenChat: (String) -> Unit, onOpenOwner: (String, Boolean) -> Unit) {
@@ -272,7 +273,7 @@ fun HistoryScreen(
     var pendingDelete by remember { mutableStateOf<ChatSession?>(null) }
 
     Backdrop {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             ScreenHeader(ownerName, "${chats.size} 段对话", onBack)
             LazyColumn(
                 Modifier.fillMaxSize(),

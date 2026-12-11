@@ -57,6 +57,12 @@ import com.airoleplay.app.ui.components.StateBars
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 
 @Composable
 fun GroupScreen(
@@ -89,7 +95,7 @@ fun GroupScreen(
 
     Backdrop {
         LazyColumn(
-            Modifier.fillMaxSize().statusBarsPadding(),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 40.dp)
         ) {
             item {
@@ -266,7 +272,7 @@ fun GroupEditScreen(vm: AppViewModel, id: String?, onBack: () -> Unit, onSaved: 
     var selected by remember(id) { mutableStateOf(existing?.memberIds?.toSet() ?: emptySet()) }
 
     Backdrop {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) {
             ScreenHeader(
                 title = if (isNew) "新建多人" else "编辑多人",
                 subtitle = "${selected.size} 位成员",

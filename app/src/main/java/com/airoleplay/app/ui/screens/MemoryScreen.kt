@@ -48,6 +48,7 @@ import com.airoleplay.app.ui.components.ScreenHeader
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
+import androidx.compose.foundation.layout.navigationBarsPadding
 
 @Composable
 fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: () -> Unit) {
@@ -80,7 +81,7 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
     val rounds = vm.store.config.value.memoryRounds
 
     Backdrop {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             ScreenHeader(
                 ownerName,
                 "核心记忆 ${if (core.isBlank()) 0 else 1} 条 · 事件簿 $eventCount 条 · 对话记忆 ${nodes.size} 条" +

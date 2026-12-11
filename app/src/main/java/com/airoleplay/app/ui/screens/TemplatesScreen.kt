@@ -67,6 +67,7 @@ import com.airoleplay.app.ui.theme.Ink
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import androidx.compose.foundation.layout.navigationBarsPadding
 
 private val tplJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -164,7 +165,7 @@ fun TemplatesScreen(
     }
 
     Backdrop {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text("模板", style = TextStyle(fontFamily = Display, fontSize = 28.sp, color = Ink.Text))

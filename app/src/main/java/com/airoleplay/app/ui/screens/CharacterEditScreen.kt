@@ -55,6 +55,11 @@ import com.airoleplay.app.ui.components.accentOf
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 
 @Composable
 fun CharacterEditScreen(
@@ -126,7 +131,7 @@ fun CharacterEditScreen(
     }
 
     Backdrop {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) {
             ScreenHeader(
                 title = if (isNew) "新建角色" else "编辑角色",
                 subtitle = if (isNew) "写下她的名字，其余可以慢慢补" else draft.name,

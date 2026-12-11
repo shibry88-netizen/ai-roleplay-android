@@ -3,6 +3,7 @@ package com.airoleplay.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -40,6 +41,8 @@ import com.airoleplay.app.domain.Summary
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.EmptyState
 import com.airoleplay.app.ui.components.JingField
+import com.airoleplay.app.ui.components.JingInfoBanner
+import com.airoleplay.app.ui.components.JingMetricTile
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.ScreenHeader
 import com.airoleplay.app.ui.theme.Body
@@ -101,12 +104,40 @@ fun MemoryScreen(vm: AppViewModel, ownerId: String, ownerName: String, onBack: (
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
             ) {
                 item {
-                    Text(
-                        "对话记忆是每 $rounds 轮生成的碎片，会被淘汰、按相关度召回；" +
-                            "攒够 ${cfg.everyMemories} 条就折叠成一条核心记忆，永不淘汰，每轮整段注入。\n" +
-                            "钉住的记忆每轮必带，不占召回名额，也不会被折叠 —— " +
-                            "摘要一定会丢细节，「她答应过什么」只能钉，不能交给摘要。最多 ${MemoryPick.MAX_PINNED} 条。",
-                        style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint, lineHeight = 19.sp)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        JingMetricTile(
+                            label = "核心记忆",
+                            value = if (core.isBlank()) "0" else "1",
+                            accent = Ink.Gold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        JingMetricTile(
+                            label = "事件簿",
+                            value = "$eventCount",
+                            accent = Ink.Text,
+                            modifier = Modifier.weight(1f)
+                        )
+                        JingMetricTile(
+                            label = "对话记忆",
+                            value = "${nodes.size}",
+                            accent = Ink.Text,
+                            modifier = Modifier.weight(1f)
+                        )
+                        JingMetricTile(
+                            label = "已钉住",
+                            value = "$pinnedCount/${MemoryPick.MAX_PINNED}",
+                            accent = if (pinnedCount > 0) Ink.Sage else Ink.TextDim,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    JingInfoBanner(
+                        title = "记忆运转机制",
+                        body = "每 $rounds 轮生成对话碎片，攒够 ${cfg.everyMemories} 条自动折叠为核心记忆；" +
+                            "钉住的记忆每轮必带且不会被折叠（最多 ${MemoryPick.MAX_PINNED} 条）。"
                     )
                     Spacer(Modifier.height(18.dp))
                 }

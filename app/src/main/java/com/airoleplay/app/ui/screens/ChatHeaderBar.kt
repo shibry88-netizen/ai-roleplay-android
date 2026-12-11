@@ -1,0 +1,208 @@
+package com.airoleplay.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.airoleplay.app.data.CharState
+import com.airoleplay.app.data.Character
+import com.airoleplay.app.data.GroupChat
+import com.airoleplay.app.data.StatDef
+import com.airoleplay.app.domain.ContextReport
+import com.airoleplay.app.ui.components.Avatar
+import com.airoleplay.app.ui.components.pressScale
+import com.airoleplay.app.ui.theme.Body
+import com.airoleplay.app.ui.theme.Display
+import com.airoleplay.app.ui.theme.Ink
+
+/**
+ * 逻辑双层聊天顶栏（从巨型 ChatScreen.kt 抽离）：
+ * - 第一层：返回、头像、角色名、高频工具胶囊（注 / 记忆 / 趋势 / 上下文%）
+ * - 第二层：剧情时钟 + 实时状态数值条（信息解耦，窄屏与大字号下都不再互相挤压）
+ */
+@Composable
+internal fun ChatHeader(
+    character: Character?,
+    group: GroupChat?,
+    ownerName: String,
+    timeLine: String,
+    stateLine: String,
+    noteActive: Boolean,
+    report: ContextReport?,
+    stats: List<StatDef>,
+    state: CharState,
+    onBack: () -> Unit,
+    onNote: () -> Unit,
+    onMemory: () -> Unit,
+    onContext: () -> Unit,
+    onStats: () -> Unit,
+    onTrend: () -> Unit
+) {
+    BoxWithConstraints {
+        val fs = LocalDensity.current.fontScale
+        val compact = maxWidth < 380.dp || fs > 1.1f
+        val tiny = maxWidth < 310.dp || fs > 1.55f
+        val pad = if (compact) 10.dp else 14.dp
+
+        Column(Modifier.fillMaxWidth().background(Ink.Bar)) {
+            // ── 第一层：身份与工具栏 ──
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = pad, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val backPress = remember { MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .size(if (compact) 34.dp else 36.dp)
+                        .pressScale(backPress, pressedScale = 0.92f)
+                        .clip(CircleShape)
+                        .background(Ink.Surface.copy(alpha = 0.85f))
+                        .border(1.dp, Ink.Line, CircleShape)
+                        .clickable(interactionSource = backPress, indication = null) { onBack() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("‹", style = TextStyle(fontSize = 22.sp, color = Ink.Text, fontFamily = Display))
+                }
+                Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
+                if (!tiny) {
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .border(1.dp, Ink.Gold.copy(alpha = 0.35f), CircleShape)
+                            .padding(1.5.dp)
+                    ) {
+                        Avatar(
+                            emoji = character?.emoji ?: "✦",
+                            avatar = character?.avatar,
+                            accent = character?.accent ?: 1,
+                            size = if (compact) 30 else 34
+                        )
+                    }
+                    Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
+                }
+                Text(
+                    ownerName,
+                    style = TextStyle(
+                        fontFamily = Display,
+                        fontSize = if (compact) 17.sp else 18.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Ink.Text
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(6.dp))
+                HeaderChip(text = "注", active = noteActive, dense = compact, onClick = onNote)
+                Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
+                HeaderChip(text = if (compact) "忆" else "记忆", active = false, dense = compact, onClick = onMemory)
+                Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
+                HeaderChip(text = if (compact) "势" else "趋势", active = false, dense = compact, onClick = onTrend)
+                Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
+                ContextChip(report, dense = compact) { onContext() }
+            }
+
+            // ── 第二层：剧情时钟与状态数值带 ──
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Ink.Surface.copy(alpha = 0.55f))
+                    .then(if (stats.isEmpty()) Modifier else Modifier.clickable { onStats() })
+                    .padding(horizontal = pad + 2.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(5.dp).clip(CircleShape).background(Ink.Gold))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    timeLine,
+                    style = TextStyle(
+                        fontFamily = Body,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Ink.Gold,
+                        letterSpacing = 0.3.sp
+                    ),
+                    maxLines = 1
+                )
+                Text(
+                    "  ·  ",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                )
+                Text(
+                    stateLine,
+                    style = TextStyle(
+                        fontFamily = Body,
+                        fontSize = 10.5.sp,
+                        color = Ink.TextDim,
+                        letterSpacing = 0.2.sp
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (stats.isNotEmpty()) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "调值 ›",
+                        style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold)
+                    )
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
+        }
+    }
+}
+
+@Composable
+private fun HeaderChip(text: String, active: Boolean, dense: Boolean, onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .pressScale(press, pressedScale = 0.93f)
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (active) Ink.Gold.copy(alpha = 0.14f) else Ink.Surface.copy(alpha = 0.78f))
+            .border(
+                1.dp,
+                if (active) Ink.Gold.copy(alpha = 0.55f) else Ink.Line,
+                RoundedCornerShape(999.dp)
+            )
+            .clickable(interactionSource = press, indication = null) { onClick() }
+            .padding(horizontal = if (dense) 8.dp else 10.dp, vertical = 5.5.dp)
+    ) {
+        Text(
+            text,
+            style = TextStyle(
+                fontFamily = Body,
+                fontSize = if (dense) 10.sp else 10.5.sp,
+                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                color = if (active) Ink.Gold else Ink.TextDim
+            )
+        )
+    }
+}

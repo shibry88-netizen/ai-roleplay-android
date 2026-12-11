@@ -79,6 +79,8 @@ import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.ExpandableSection
 import com.airoleplay.app.ui.components.GhostButton
 import com.airoleplay.app.ui.components.GlassCard
+import com.airoleplay.app.ui.components.HLine
+import com.airoleplay.app.ui.components.JingGroupCard
 import com.airoleplay.app.ui.components.JingDialog
 import com.airoleplay.app.ui.components.JingField
 import com.airoleplay.app.ui.components.Label
@@ -480,68 +482,74 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    SettingsEntry(
-                        "对话与生成",
-                        "API 地址与密钥 · 模型 · 温度、回复长度、记忆间隔",
-                        glyph = "✦",
-                        onClick = { go(2) }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    SettingsEntry(
-                        "我的形象",
-                        if (profile.isBlank) "她怎么叫你、你长什么样、什么性子"
-                        else "${profile.name.ifBlank { "已填写" }} · 每轮对话都会带上",
-                        glyph = "◎",
-                        onClick = { go(1) }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    SettingsEntry(
-                        "记忆与上下文",
-                        if (summaryCfg.enabled) "前置文档 · 核心记忆每 ${summaryCfg.everyMemories} 条折叠一次 · 状态引擎"
-                        else "前置文档 · 核心记忆（未启用）· 状态引擎",
-                        glyph = "◈",
-                        onClick = { go(5) }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    SettingsEntry(
-                        "出图与画面",
-                        if (imageCfg.backend == "local") "本地 LocalDream · ${imageCfg.localSize}px · ${imageCfg.localSteps} 步"
-                        else "云端接口 · ${imageCfg.model.ifBlank { "还没选模型" }} · 画面风格与提示词顺序",
-                        glyph = "◩",
-                        onClick = { go(6) }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    SettingsEntry(
-                        "外观",
-                        "当前：${com.airoleplay.app.ui.theme.Ink.current().style.label} · " +
-                            com.airoleplay.app.ui.theme.Ink.current().name + " · 五种风格可切换",
-                        glyph = "◐",
-                        onClick = { onOpenTheme() }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    SettingsEntry(
-                        "朗读",
-                        if (ttsCfg.auto) "自动朗读新回复 · 语速 ${ttsCfg.rate}×"
-                        else "用系统中文语音读她的回复 · 自动朗读已关",
-                        glyph = "♪",
-                        onClick = { go(7) }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    SettingsEntry(
-                        "备份与迁移",
-                        "把角色、存档、对话、记忆打成一个文件 · 换手机时导回来",
-                        glyph = "⇩",
-                        onClick = { go(4) }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    SettingsEntry(
-                        "云端",
-                        if (vm.cloud.loggedIn) "额度、同步与账号" else "登录后可用：跨设备同步角色与对话",
-                        glyph = "☁",
-                        onClick = { if (vm.cloud.loggedIn) go(3) else onOpenAuth() }
-                    )
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(18.dp))
+                    JingGroupCard("模型与角色", "对话内核、人设与长期记忆") {
+                        SettingsGroupRow(
+                            "对话与生成",
+                            "API 地址与密钥 · 模型 · 温度、回复长度、记忆间隔",
+                            glyph = "✦",
+                            onClick = { go(2) }
+                        )
+                        HLine(Modifier.padding(horizontal = 14.dp))
+                        SettingsGroupRow(
+                            "我的形象",
+                            if (profile.isBlank) "她怎么叫你、你长什么样、什么性子"
+                            else "${profile.name.ifBlank { "已填写" }} · 每轮对话都会带上",
+                            glyph = "◎",
+                            onClick = { go(1) }
+                        )
+                        HLine(Modifier.padding(horizontal = 14.dp))
+                        SettingsGroupRow(
+                            "记忆与上下文",
+                            if (summaryCfg.enabled) "前置文档 · 核心记忆每 ${summaryCfg.everyMemories} 条折叠一次 · 状态引擎"
+                            else "前置文档 · 核心记忆（未启用）· 状态引擎",
+                            glyph = "◈",
+                            onClick = { go(5) }
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    JingGroupCard("体验与画面", "生图、主题视觉与语音朗读") {
+                        SettingsGroupRow(
+                            "出图与画面",
+                            if (imageCfg.backend == "local") "本地 LocalDream · ${imageCfg.localSize}px · ${imageCfg.localSteps} 步"
+                            else "云端接口 · ${imageCfg.model.ifBlank { "还没选模型" }} · 画面风格与提示词顺序",
+                            glyph = "◩",
+                            onClick = { go(6) }
+                        )
+                        HLine(Modifier.padding(horizontal = 14.dp))
+                        SettingsGroupRow(
+                            "外观",
+                            "当前：${com.airoleplay.app.ui.theme.Ink.current().style.label} · " +
+                                com.airoleplay.app.ui.theme.Ink.current().name + " · 五种风格可切换",
+                            glyph = "◐",
+                            onClick = { onOpenTheme() }
+                        )
+                        HLine(Modifier.padding(horizontal = 14.dp))
+                        SettingsGroupRow(
+                            "朗读",
+                            if (ttsCfg.auto) "自动朗读新回复 · 语速 ${ttsCfg.rate}×"
+                            else "用系统中文语音读她的回复 · 自动朗读已关",
+                            glyph = "♪",
+                            onClick = { go(7) }
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    JingGroupCard("数据与同步", "本地备份与云端账号") {
+                        SettingsGroupRow(
+                            "备份与迁移",
+                            "把角色、存档、对话、记忆打成一个文件 · 换手机时导回来",
+                            glyph = "⇩",
+                            onClick = { go(4) }
+                        )
+                        HLine(Modifier.padding(horizontal = 14.dp))
+                        SettingsGroupRow(
+                            "云端",
+                            if (vm.cloud.loggedIn) "额度、同步与账号" else "登录后可用：跨设备同步角色与对话",
+                            glyph = "☁",
+                            onClick = { if (vm.cloud.loggedIn) go(3) else onOpenAuth() }
+                        )
+                    }
+                    Spacer(Modifier.height(22.dp))
                 } else {
                     BackHeader(
                         title = when (page) {
@@ -2188,6 +2196,54 @@ private val QUALITIES = listOf(
  * 和「外观」那一行同一套样式：标题 + 一句说明 + 右箭头。
  * 单独抽出来，是为了让「我的形象」「API 设置」和外观看起来是一类东西。
  */
+@Composable
+private fun SettingsGroupRow(title: String, desc: String, glyph: String = "◈", onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressScale(press, pressedScale = 0.985f)
+            .clickable(interactionSource = press, indication = null) { onClick() }
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Ink.SurfaceHi)
+                .border(1.dp, Ink.LineSoft, RoundedCornerShape(11.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(glyph, style = TextStyle(fontSize = 15.sp, color = Ink.Gold))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = Ink.Text)
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                desc,
+                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 15.sp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(Ink.SurfaceHi.copy(alpha = 0.7f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("›", style = TextStyle(fontFamily = Display, fontSize = 17.sp, color = Ink.TextDim))
+        }
+    }
+}
+
 @Composable
 private fun SettingsEntry(title: String, desc: String, glyph: String = "◈", onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }

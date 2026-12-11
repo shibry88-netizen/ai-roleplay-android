@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,11 +27,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,24 +44,36 @@ import com.airoleplay.app.ui.components.Avatar
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.EmptyState
 import com.airoleplay.app.ui.components.GlassCard
+import com.airoleplay.app.ui.components.JingSearchBar
+import com.airoleplay.app.ui.components.JingSegmentedControl
 import com.airoleplay.app.ui.components.PrimaryButton
 import com.airoleplay.app.ui.components.ScreenHeader
 import com.airoleplay.app.ui.components.StaggerIn
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
+import com.airoleplay.app.ui.theme.JingSpace
 
 @Composable
 fun ChatsScreen(vm: AppViewModel, onOpenChat: (String) -> Unit, onOpenOwner: (String, Boolean) -> Unit) {
     val data by vm.data.collectAsStateWithLifecycle()
     val allChats = remember(data.chats) { data.chats.sortedByDescending { it.updatedAt } }
     var query by remember { mutableStateOf("") }
+    // 0 全部 · 1 分支 · 2 多人
+    var filter by rememberSaveable { mutableStateOf(0) }
     var pendingDelete by remember { mutableStateOf<ChatSession?>(null) }
 
-    val chats = remember(allChats, query, data.characters, data.groups) {
+    val chats = remember(allChats, query, filter, data.characters, data.groups) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) allChats
-        else allChats.filter { chat ->
+        allChats.filter { chat ->
+            val isGroup = data.groups.any { it.id == chat.ownerId }
+            val matchFilter = when (filter) {
+                1 -> chat.parentId != null
+                2 -> isGroup
+                else -> true
+            }
+            if (!matchFilter) return@filter false
+            if (q.isEmpty()) return@filter true
             val character = data.characters.find { it.id == chat.ownerId }
             val group = data.groups.find { it.id == chat.ownerId }
             val name = (character?.name ?: group?.name ?: chat.ownerName).lowercase()
@@ -74,13 +85,13 @@ fun ChatsScreen(vm: AppViewModel, onOpenChat: (String) -> Unit, onOpenOwner: (St
     Backdrop {
         LazyColumn(
             Modifier.fillMaxSize().statusBarsPadding(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+            contentPadding = PaddingValues(horizontal = JingSpace.xl, vertical = JingSpace.md)
         ) {
             item {
                 Row(verticalAlignment = Alignment.Bottom) {
                     Column(Modifier.weight(1f)) {
-                        Text("对话", style = TextStyle(fontFamily = Display, fontSize = 36.sp, color = Ink.Text))
-                        Spacer(Modifier.height(4.dp))
+                        Text("对话", style = TextStyle(fontFamily = Display, fontSize = 34.sp, color = Ink.Text))
+                        Spacer(Modifier.height(3.dp))
                         Text(
                             "${allChats.size} 段对话 · 全部存在本地",
                             style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint)
@@ -101,50 +112,20 @@ fun ChatsScreen(vm: AppViewModel, onOpenChat: (String) -> Unit, onOpenOwner: (St
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(JingSpace.lg))
                 if (allChats.isNotEmpty()) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(Ink.radiusField.dp))
-                            .background(Ink.Surface)
-                            .border(1.dp, Ink.LineSoft, RoundedCornerShape(Ink.radiusField.dp))
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("⌕", style = TextStyle(fontSize = 15.sp, color = Ink.TextFaint))
-                        Spacer(Modifier.width(9.dp))
-                        Box(Modifier.weight(1f)) {
-                            if (query.isEmpty()) {
-                                Text(
-                                    "搜索角色、标题或消息内容…",
-                                    style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.TextFaint)
-                                )
-                            }
-                            BasicTextField(
-                                value = query,
-                                onValueChange = { query = it },
-                                singleLine = true,
-                                textStyle = TextStyle(fontFamily = Body, fontSize = 13.5.sp, color = Ink.Text),
-                                cursorBrush = SolidColor(Ink.Gold),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        if (query.isNotEmpty()) {
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(Ink.SurfaceMax)
-                                    .clickable { query = "" },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("×", style = TextStyle(fontSize = 12.sp, color = Ink.TextDim))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
+                    JingSearchBar(
+                        query = query,
+                        onQueryChange = { query = it },
+                        placeholder = "搜索角色、标题或消息内容…"
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    JingSegmentedControl(
+                        items = listOf("全部", "分支", "多人"),
+                        selectedIndex = filter,
+                        onSelect = { filter = it }
+                    )
+                    Spacer(Modifier.height(JingSpace.lg))
                 } else {
                     Spacer(Modifier.height(6.dp))
                 }
@@ -161,9 +142,12 @@ fun ChatsScreen(vm: AppViewModel, onOpenChat: (String) -> Unit, onOpenOwner: (St
                 item {
                     EmptyState(
                         "没有找到匹配的对话",
-                        "换个关键词试试，或清空搜索框。",
-                        "清空搜索"
-                    ) { query = "" }
+                        "换个筛选条件或关键词试试。",
+                        "重置筛选"
+                    ) {
+                        query = ""
+                        filter = 0
+                    }
                 }
             }
             itemsIndexed(chats, key = { _, it -> it.id }) { idx, chat ->
@@ -252,7 +236,7 @@ fun ChatsScreen(vm: AppViewModel, onOpenChat: (String) -> Unit, onOpenOwner: (St
                     }
                 }
             }
-            item { Spacer(Modifier.height(24.dp)) }
+            item { Spacer(Modifier.height(JingSpace.xxl)) }
         }
     }
 
@@ -292,11 +276,10 @@ fun HistoryScreen(
             ScreenHeader(ownerName, "${chats.size} 段对话", onBack)
             LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
+                contentPadding = PaddingValues(horizontal = JingSpace.xl, vertical = JingSpace.sm)
             ) {
                 item {
                     PrimaryButton("＋ 开始新对话") {
-                        // 沿用最近一份存档，另起一段对话；进度接着上一段
                         val sid = chats.firstOrNull()?.saveId
                         vm.newChatFor(ownerId, ownerName, sid)
                         vm.activeChatId?.let { onOpenChat(it) }

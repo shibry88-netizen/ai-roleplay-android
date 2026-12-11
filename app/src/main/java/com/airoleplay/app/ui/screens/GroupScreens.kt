@@ -3,6 +3,7 @@ package com.airoleplay.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,9 @@ import com.airoleplay.app.ui.components.Avatar
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.GhostButton
 import com.airoleplay.app.ui.components.GlassCard
+import com.airoleplay.app.ui.components.HLine
+import com.airoleplay.app.ui.components.JingGroupCard
+import com.airoleplay.app.ui.components.pressScale
 import com.airoleplay.app.ui.components.JingField
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.PrimaryButton
@@ -155,30 +159,40 @@ fun GroupScreen(
                             StateBars(group.state)
                         }
                     }
-                    Spacer(Modifier.height(24.dp))
-                    Label("成员")
-                    Spacer(Modifier.height(10.dp))
-                    members.forEach { m ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Avatar(m.emoji, m.avatar, m.accent, 40)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(m.name, style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, color = Ink.Text))
-                                Text(
-                                    m.tagline,
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                    Spacer(Modifier.height(22.dp))
+                    JingGroupCard("成员", "${members.size} 位角色") {
+                        members.forEachIndexed { idx, m ->
+                            if (idx > 0) HLine(Modifier.padding(horizontal = 14.dp))
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Avatar(m.emoji, m.avatar, m.accent, 40)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        m.name,
+                                        style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = Ink.Text)
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        m.tagline,
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Ink.SurfaceHi)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text("m ${m.state.m}", style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextDim))
+                                }
                             }
-                            Text("m ${m.state.m}", style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint))
                         }
                     }
                     Spacer(Modifier.height(30.dp))
@@ -224,11 +238,18 @@ fun GroupScreen(
 
 @Composable
 private fun SmallChip(text: String, danger: Boolean = false, onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
     Box(
         Modifier
+            .pressScale(press, pressedScale = 0.94f)
             .clip(RoundedCornerShape(999.dp))
-            .border(1.dp, Ink.LineSoft, RoundedCornerShape(999.dp))
-            .clickable { onClick() }
+            .background(if (danger) Ink.Rose.copy(alpha = 0.12f) else Ink.Surface)
+            .border(
+                1.dp,
+                if (danger) Ink.Rose.copy(alpha = 0.35f) else Ink.LineSoft,
+                RoundedCornerShape(999.dp)
+            )
+            .clickable(interactionSource = press, indication = null) { onClick() }
             .padding(horizontal = 13.dp, vertical = 7.dp)
     ) {
         Text(text, style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = if (danger) Ink.Rose else Ink.TextDim))

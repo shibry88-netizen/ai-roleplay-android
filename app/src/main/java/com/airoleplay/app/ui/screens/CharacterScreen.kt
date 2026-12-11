@@ -3,6 +3,7 @@ package com.airoleplay.app.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +48,7 @@ import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.Portrait
 import com.airoleplay.app.ui.components.PrimaryButton
 import com.airoleplay.app.ui.components.StateBars
-import com.airoleplay.app.ui.components.accentOf
+import com.airoleplay.app.ui.components.pressScale
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
@@ -86,14 +87,14 @@ fun CharacterScreen(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
-            contentPadding = PaddingValues(bottom = 40.dp)
+            contentPadding = PaddingValues(bottom = 44.dp)
         ) {
             item { Hero(character, onBack) }
             item {
                 Column(Modifier.padding(horizontal = 20.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PrimaryButton(
-                            if (saves.isEmpty()) "开始对话" else "开始对话",
+                            "开始对话",
                             Modifier.weight(1f)
                         ) {
                             if (saves.isEmpty()) {
@@ -107,7 +108,7 @@ fun CharacterScreen(
                             GhostButton("编辑") { onEdit() }
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SmallAction("记忆 ${memories.size}") { onMemory() }
                         SmallAction("对话 ${chats.size}") { onHistory() }
@@ -123,7 +124,7 @@ fun CharacterScreen(
                     GlassCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Label("模板初始状态")
+                                Label("模板初始状态", Ink.Gold)
                                 Spacer(Modifier.weight(1f))
                                 Text(
                                     "新开存档时从这里开始",
@@ -137,56 +138,65 @@ fun CharacterScreen(
                     Spacer(Modifier.height(24.dp))
 
                     if (saves.isNotEmpty()) {
-                        Label("存档 ${saves.size}")
+                        Label("存档 ${saves.size}", Ink.GoldDeep)
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "你和她的进度存在这里。改模板不会动它们，除非保存时选「一起改」。",
                             style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
                         )
                         Spacer(Modifier.height(10.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             saves.forEach { sv ->
                                 val n = data.chats.count { it.saveId == sv.id }
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Ink.Surface)
-                                        .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            val chatId = vm.startChat(character.id, character.name, sv.id)
-                                            if (chatId.isNotBlank()) onChat(chatId)
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                GlassCard(
+                                    Modifier.fillMaxWidth(),
+                                    corner = Ink.radiusField,
+                                    borderColor = Ink.LineSoft,
+                                    onClick = {
+                                        val chatId = vm.startChat(character.id, character.name, sv.id)
+                                        if (chatId.isNotBlank()) onChat(chatId)
+                                    }
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(sv.title, style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
-                                        Spacer(Modifier.height(3.dp))
-                                        Text(
-                                            "m ${sv.state.m} · d ${sv.state.d} · de ${sv.state.de} · shame ${sv.state.shame} · $n 段对话",
-                                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (sv.state.scene.isNotBlank()) {
-                                            Spacer(Modifier.height(2.dp))
+                                    Row(
+                                        Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
                                             Text(
-                                                sv.state.scene,
-                                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
+                                                sv.title,
+                                                style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = Ink.Text)
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                "m ${sv.state.m} · d ${sv.state.d} · de ${sv.state.de} · shame ${sv.state.shame} · $n 段对话",
+                                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            if (sv.state.scene.isNotBlank()) {
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    sv.state.scene,
+                                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Ink.Rose.copy(alpha = 0.10f))
+                                                .clickable { vm.deleteSave(sv.id) }
+                                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                "删除",
+                                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.Rose, fontWeight = FontWeight.Medium)
+                                            )
                                         }
                                     }
-                                    Text(
-                                        "删除",
-                                        style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .clickable { vm.deleteSave(sv.id) }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
                                 }
                             }
                         }
@@ -226,13 +236,13 @@ fun CharacterScreen(
                                 Box(
                                     Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(Ink.SurfaceHi)
+                                        .background(Ink.Surface)
                                         .border(1.dp, Ink.Line, RoundedCornerShape(999.dp))
                                         .padding(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
                                     Text(
                                         "${w.emoji} ${w.name}",
-                                        style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim)
+                                        style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim, fontWeight = FontWeight.Medium)
                                     )
                                 }
                             }
@@ -249,24 +259,26 @@ fun CharacterScreen(
                         Spacer(Modifier.height(10.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             character.quickReplies.forEach { q ->
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Ink.Surface)
-                                        .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            val chatId = vm.startChat(character.id, character.name, saves.firstOrNull()?.id)
-                                            if (chatId.isNotBlank()) {
-                                                vm.queueInput(q)
-                                                onChat(chatId)
-                                            }
+                                GlassCard(
+                                    Modifier.fillMaxWidth(),
+                                    corner = Ink.radiusField,
+                                    borderColor = Ink.LineSoft,
+                                    onClick = {
+                                        val chatId = vm.startChat(character.id, character.name, saves.firstOrNull()?.id)
+                                        if (chatId.isNotBlank()) {
+                                            vm.queueInput(q)
+                                            onChat(chatId)
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    }
                                 ) {
-                                    Text(q, style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim), modifier = Modifier.weight(1f))
-                                    Text("→", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint))
+                                    Row(
+                                        Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(q, style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextDim), modifier = Modifier.weight(1f))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("→", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold))
+                                    }
                                 }
                             }
                         }
@@ -283,36 +295,44 @@ fun CharacterScreen(
                             Spacer(Modifier.weight(1f))
                             Text(
                                 "全部 →",
-                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim),
+                                style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Gold, fontWeight = FontWeight.Medium),
                                 modifier = Modifier.clickable { onHistory() }
                             )
                         }
                         Spacer(Modifier.height(10.dp))
-                        chats.take(3).forEach { c ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onChat(c.id) }
-                                    .padding(vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        c.title,
-                                        style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text)
-                                    )
-                                    Text(
-                                        c.messages.lastOrNull()?.text?.replace("\n", " ") ?: "空白",
-                                        style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                        GlassCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                                chats.take(3).forEachIndexed { idx, c ->
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onChat(c.id) }
+                                            .padding(vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                c.title,
+                                                style = TextStyle(fontFamily = Body, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Ink.Text)
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                c.messages.lastOrNull()?.text?.replace("\n", " ") ?: "空白",
+                                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            vm.timeLabel(c.updatedAt),
+                                            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                        )
+                                    }
+                                    if (idx < chats.take(3).lastIndex) {
+                                        Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
+                                    }
                                 }
-                                Text(
-                                    vm.timeLabel(c.updatedAt),
-                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
-                                )
                             }
                         }
                     }
@@ -363,7 +383,7 @@ private fun Hero(c: Character, onBack: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(380.dp)
+            .height(386.dp)
     ) {
         Portrait(c.emoji, c.avatar, c.accent, Modifier.fillMaxSize(), corner = 0, emojiSize = 92)
         Box(
@@ -371,22 +391,24 @@ private fun Hero(c: Character, onBack: () -> Unit) {
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color(0x55000000),
-                        0.45f to Color(0x33000000),
-                        0.78f to Color(0xE607070A),
+                        0f to Color(0x5C000000),
+                        0.42f to Color(0x2B000000),
+                        0.76f to Color(0xE807070A),
                         1f to Ink.Bg
                     )
                 )
         )
+        val backPress = remember { MutableInteractionSource() }
         Box(
             Modifier
                 .statusBarsPadding()
                 .padding(start = 16.dp, top = 8.dp)
-                .size(38.dp)
+                .size(40.dp)
+                .pressScale(backPress, pressedScale = 0.92f)
                 .clip(CircleShape)
                 .background(Color(0x66000000))
-                .border(1.dp, Ink.Glass, CircleShape)
-                .clickable { onBack() },
+                .border(1.dp, Color(0x40FFFFFF), CircleShape)
+                .clickable(interactionSource = backPress, indication = null) { onBack() },
             contentAlignment = Alignment.Center
         ) {
             Text("‹", style = TextStyle(fontSize = 24.sp, color = Color.White, fontFamily = Display))
@@ -399,21 +421,21 @@ private fun Hero(c: Character, onBack: () -> Unit) {
         ) {
             Text(
                 c.name,
-                style = TextStyle(fontFamily = Display, fontSize = 36.sp, color = Color.White, letterSpacing = 1.sp)
+                style = TextStyle(fontFamily = Display, fontSize = 36.sp, fontWeight = FontWeight.Medium, color = Color.White, letterSpacing = 1.sp)
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(5.dp))
             Text(
                 c.tagline,
-                style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Color(0xCCFFFFFF))
+                style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Color(0xD9FFFFFF))
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(13.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                StatChip("m", c.state.m)
-                StatChip("d", c.state.d)
-                StatChip("de", c.state.de)
-                StatChip("shame", c.state.shame)
+                StatChip("m", c.state.m, Ink.GoldBright)
+                StatChip("d", c.state.d, Color(0xFFD6AE87))
+                StatChip("de", c.state.de, Color(0xFFC9A8CF))
+                StatChip("shame", c.state.shame, Color(0xFFA9C2DF))
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(7.dp))
             Text(
                 "模板初始状态",
                 style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Color(0x99FFFFFF))
@@ -423,50 +445,93 @@ private fun Hero(c: Character, onBack: () -> Unit) {
 }
 
 @Composable
-private fun StatChip(code: String, value: Int) {
+private fun StatChip(code: String, value: Int, dot: Color) {
     Row(
         Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(Ink.Glass)
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .background(Color(0x45000000))
+            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+            .padding(horizontal = 9.dp, vertical = 4.5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(code, style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.GoldBright, letterSpacing = 0.5.sp))
+        Box(Modifier.size(4.5.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.width(5.dp))
+        Text(code, style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = dot, letterSpacing = 0.4.sp))
         Spacer(Modifier.width(4.dp))
-        Text(value.toString(), style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Medium))
+        Text(value.toString(), style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.SemiBold))
     }
 }
 
 @Composable
 private fun SmallAction(text: String, danger: Boolean = false, onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
     Box(
         Modifier
+            .pressScale(press, pressedScale = 0.94f)
             .clip(RoundedCornerShape(999.dp))
-            .border(1.dp, Ink.LineSoft, RoundedCornerShape(999.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 13.dp, vertical = 7.dp)
+            .background(if (danger) Ink.Rose.copy(alpha = 0.10f) else Ink.Surface)
+            .border(
+                1.dp,
+                if (danger) Ink.Rose.copy(alpha = 0.35f) else Ink.Line,
+                RoundedCornerShape(999.dp)
+            )
+            .clickable(interactionSource = press, indication = null) { onClick() }
+            .padding(horizontal = 14.dp, vertical = 7.5.dp)
     ) {
         Text(
             text,
-            style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = if (danger) Ink.Rose else Ink.TextDim)
+            style = TextStyle(
+                fontFamily = Body,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (danger) Ink.Rose else Ink.TextDim
+            )
         )
     }
 }
 
 @Composable
 private fun TextBlock(title: String, body: String, quote: Boolean = false) {
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
         Label(title)
         Spacer(Modifier.height(8.dp))
-        Text(
-            body,
-            style = TextStyle(
-                fontFamily = if (quote) Display else Body,
-                fontSize = if (quote) 14.sp else 13.sp,
-                lineHeight = if (quote) 24.sp else 22.sp,
-                color = if (quote) Ink.Text else Ink.TextDim
-            )
-        )
-        Spacer(Modifier.height(8.dp))
+        if (quote) {
+            GlassCard(Modifier.fillMaxWidth(), color = Ink.SurfaceHi, borderColor = Ink.Gold.copy(alpha = 0.28f)) {
+                Row(Modifier.padding(14.dp)) {
+                    Box(
+                        Modifier
+                            .width(3.dp)
+                            .height(42.dp)
+                            .clip(CircleShape)
+                            .background(Ink.Gold)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        body,
+                        style = TextStyle(
+                            fontFamily = Display,
+                            fontSize = 14.5.sp,
+                            lineHeight = 24.sp,
+                            color = Ink.Text
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        } else {
+            GlassCard(Modifier.fillMaxWidth(), color = Ink.Surface.copy(alpha = 0.78f), borderColor = Ink.LineSoft) {
+                Text(
+                    body,
+                    style = TextStyle(
+                        fontFamily = Body,
+                        fontSize = 13.sp,
+                        lineHeight = 22.sp,
+                        color = Ink.TextDim
+                    ),
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
     }
 }

@@ -1,10 +1,14 @@
 package com.airoleplay.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,18 +27,26 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,14 +55,15 @@ import com.airoleplay.app.data.CharState
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
+import com.airoleplay.app.ui.theme.UiStyle
 import java.io.File
 
 val Accents: List<List<Color>> = listOf(
-    listOf(Color(0xFF232A3A), Color(0xFF6F86A8)),
-    listOf(Color(0xFF2A2118), Color(0xFF8A6B3C)),
-    listOf(Color(0xFF1B2721), Color(0xFF63856F)),
-    listOf(Color(0xFF2A1F1B), Color(0xFF96685A)),
-    listOf(Color(0xFF261E2C), Color(0xFF876F94))
+    listOf(Color(0xFF1F283A), Color(0xFF6B85AD)),
+    listOf(Color(0xFF2C2217), Color(0xFF947240)),
+    listOf(Color(0xFF192821), Color(0xFF5D876D)),
+    listOf(Color(0xFF2D1E1B), Color(0xFF9E6859)),
+    listOf(Color(0xFF261C2E), Color(0xFF8C709B))
 )
 
 fun accentOf(index: Int): List<Color> = Accents[index.mod(Accents.size)]
@@ -63,45 +76,39 @@ fun Backdrop(content: @Composable () -> Unit) {
             .background(
                 Brush.verticalGradient(
                     0f to Ink.BgGlow,
-                    0.42f to Ink.Bg,
+                    0.38f to Ink.Bg,
                     1f to Ink.Bg
                 )
             )
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(Ink.Gold.copy(alpha = Ink.glow), Color(0x00000000)),
-                        center = Offset(0f, 0f),
-                        radius = 900f
-                    )
-                )
-        )
-        // 玻璃风格靠「底色里有东西」才透得出来。两团低饱和光斑压在底层，
-        // 半透明的卡片与气泡才会有厚度；其余风格不画，保持原来的纯净渐变。
-        if (Ink.style == com.airoleplay.app.ui.theme.UiStyle.Glass) {
-            Canvas(Modifier.fillMaxSize()) {
-                val r1 = size.width * 1.15f
-                val c1 = Offset(size.width * 0.12f, size.height * 0.08f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Ink.Gold.copy(alpha = 0.34f), Color(0x00000000)),
-                        center = c1, radius = r1
-                    ),
-                    radius = r1, center = c1
-                )
-                val r2 = size.width * 0.95f
-                val c2 = Offset(size.width * 0.96f, size.height * 0.82f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Ink.Rose.copy(alpha = 0.22f), Color(0x00000000)),
-                        center = c2, radius = r2
-                    ),
-                    radius = r2, center = c2
-                )
-            }
+        // 细腻双光源氛围层：左上主光晕 + 右下微弱回光，提升层次感而不喧宾夺主
+        Canvas(Modifier.fillMaxSize()) {
+            val topRadius = size.width * 1.15f
+            val topCenter = Offset(size.width * 0.08f, size.height * 0.04f)
+            val topAlpha = if (Ink.style == UiStyle.Glass) 0.34f else (Ink.glow * 1.15f).coerceAtMost(0.24f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Ink.Gold.copy(alpha = topAlpha), Color.Transparent),
+                    center = topCenter,
+                    radius = topRadius
+                ),
+                radius = topRadius,
+                center = topCenter
+            )
+
+            val bottomRadius = size.width * 0.92f
+            val bottomCenter = Offset(size.width * 0.96f, size.height * 0.86f)
+            val bottomAlpha = if (Ink.style == UiStyle.Glass) 0.22f else (Ink.glow * 0.45f).coerceAtMost(0.08f)
+            val bottomTint = if (Ink.style == UiStyle.Glass) Ink.Rose else Ink.Blue
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(bottomTint.copy(alpha = bottomAlpha), Color.Transparent),
+                    center = bottomCenter,
+                    radius = bottomRadius
+                ),
+                radius = bottomRadius,
+                center = bottomCenter
+            )
         }
         content()
     }
@@ -118,18 +125,31 @@ fun GlassCard(
     onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    // corner < 0 表示「跟主题走」：显式传值的调用点（首页大卡、角色头像位）保持原样
-    val shape = RoundedCornerShape((if (corner >= 0) corner else Ink.radiusCard).dp)
-    // 能点的卡片按下时缩一点。纯展示的卡片没有 clickable，press 永远是 false，不会动
-    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    // corner < 0 表示「跟主题走」：显式传值的调用点保持原样
+    val radius = if (corner >= 0) corner else Ink.radiusCard
+    val shape = RoundedCornerShape(radius.dp)
+    val press = remember { MutableInteractionSource() }
+    val showBorder = Ink.style != UiStyle.Miuix || borderColor != Ink.Line
+    val sheenAlpha = when {
+        Ink.style == UiStyle.Glass -> 0.16f
+        Ink.isDark -> 0.06f
+        else -> 0.35f
+    }
+
     val base = modifier
         .pressScale(press)
         .clip(shape)
         .background(color)
-        .border(1.dp, borderColor, shape)
+        .background(
+            Brush.verticalGradient(
+                0f to Ink.Glass.copy(alpha = sheenAlpha),
+                0.35f to Color.Transparent,
+                1f to Color.Transparent
+            )
+        )
+        .then(if (showBorder) Modifier.border(1.dp, borderColor, shape) else Modifier)
         .let {
             when {
-                // 有长按才用 combinedClickable：普通点击的 ripple 与语义不变，长按方只是多一个手势
                 onClick != null && onLongClick != null ->
                     it.combinedClickable(
                         interactionSource = press,
@@ -148,6 +168,44 @@ fun GlassCard(
     Box(base) { content() }
 }
 
+/** 真正的虚线圆角卡片，用于「新建角色 / 新建世界」等轻入口。 */
+@Composable
+fun DashedCard(
+    modifier: Modifier = Modifier,
+    corner: Int = -1,
+    borderColor: Color = Ink.Line,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val radius = (if (corner >= 0) corner else Ink.radiusCard).dp
+    val shape = RoundedCornerShape(radius)
+    val press = remember { MutableInteractionSource() }
+    Box(
+        modifier
+            .pressScale(press)
+            .clip(shape)
+            .background(Ink.Surface.copy(alpha = 0.45f))
+            .clickable(
+                interactionSource = press,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onClick
+            )
+    ) {
+        Canvas(Modifier.matchParentSize()) {
+            val r = radius.toPx()
+            drawRoundRect(
+                color = borderColor,
+                cornerRadius = CornerRadius(r, r),
+                style = Stroke(
+                    width = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f)
+                )
+            )
+        }
+        content()
+    }
+}
+
 @Composable
 fun Label(text: String, color: Color = Ink.TextFaint, modifier: Modifier = Modifier) {
     Text(
@@ -156,8 +214,8 @@ fun Label(text: String, color: Color = Ink.TextFaint, modifier: Modifier = Modif
         style = TextStyle(
             fontFamily = Body,
             fontSize = 10.sp,
-            letterSpacing = 2.sp,
-            fontWeight = FontWeight.Medium,
+            letterSpacing = 1.8.sp,
+            fontWeight = FontWeight.SemiBold,
             color = color
         ),
         maxLines = 1,
@@ -173,10 +231,31 @@ fun SectionTitle(title: String, caption: String? = null, trailing: @Composable (
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = TextStyle(fontFamily = Display, fontSize = 19.sp, color = Ink.Text))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(width = 3.dp, height = 15.dp)
+                        .clip(CircleShape)
+                        .background(Ink.Gold.copy(alpha = 0.8f))
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    title,
+                    style = TextStyle(
+                        fontFamily = Display,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Ink.Text
+                    )
+                )
+            }
             if (caption != null) {
-                Spacer(Modifier.height(2.dp))
-                Text(caption, style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint))
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    caption,
+                    style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint),
+                    modifier = Modifier.padding(start = 11.dp)
+                )
             }
         }
         trailing?.invoke()
@@ -196,7 +275,8 @@ fun Avatar(
         modifier
             .size(size.dp)
             .clip(CircleShape)
-            .background(Brush.linearGradient(colors)),
+            .background(Brush.linearGradient(colors))
+            .border(1.dp, Ink.Glass.copy(alpha = if (Ink.isDark) 0.24f else 0.14f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         if (!avatar.isNullOrBlank() && File(avatar).exists()) {
@@ -222,10 +302,15 @@ fun Portrait(
     emojiSize: Int = 44
 ) {
     val colors = accentOf(accent)
+    val shape = RoundedCornerShape(corner.dp)
     Box(
         modifier
-            .clip(RoundedCornerShape(corner.dp))
-            .background(Brush.linearGradient(colors)),
+            .clip(shape)
+            .background(Brush.linearGradient(colors))
+            .then(
+                if (corner > 0) Modifier.border(1.dp, Ink.Glass.copy(alpha = 0.22f), shape)
+                else Modifier
+            ),
         contentAlignment = Alignment.Center
     ) {
         if (!avatar.isNullOrBlank() && File(avatar).exists()) {
@@ -239,22 +324,22 @@ fun Portrait(
             if (emojiSize >= 72) {
                 Box(
                     Modifier
-                        .size((emojiSize * 1.9f).dp)
+                        .size((emojiSize * 2.0f).dp)
                         .background(
                             Brush.radialGradient(
-                                listOf(Color(0x33D7B57C), Color(0x00D7B57C))
+                                listOf(Ink.Gold.copy(alpha = 0.26f), Color.Transparent)
                             )
                         )
                 )
                 Box(
                     Modifier
-                        .size((emojiSize * 1.6f).dp)
-                        .border(1.dp, Color(0x1FFFFFFF), CircleShape)
+                        .size((emojiSize * 1.65f).dp)
+                        .border(1.dp, Color(0x24FFFFFF), CircleShape)
                 )
                 Box(
                     Modifier
-                        .size((emojiSize * 1.15f).dp)
-                        .border(1.dp, Color(0x14FFFFFF), CircleShape)
+                        .size((emojiSize * 1.18f).dp)
+                        .border(1.dp, Color(0x18FFFFFF), CircleShape)
                 )
             }
             Text(emoji, fontSize = emojiSize.sp)
@@ -269,21 +354,42 @@ fun Pill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val press = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = if (selected) Ink.Gold else Ink.Surface.copy(alpha = 0.65f),
+        animationSpec = tween(Motion.FAST, easing = Motion.Enter),
+        label = "pill-bg"
+    )
+    val border by animateColorAsState(
+        targetValue = if (selected) Ink.Gold else Ink.Line,
+        animationSpec = tween(Motion.FAST, easing = Motion.Enter),
+        label = "pill-border"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) Ink.OnGold else Ink.TextDim,
+        animationSpec = tween(Motion.FAST, easing = Motion.Enter),
+        label = "pill-fg"
+    )
     Box(
         modifier
+            .pressScale(press, pressedScale = 0.95f)
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) Ink.Gold else Color.Transparent)
-            .border(1.dp, if (selected) Ink.Gold else Ink.Line, RoundedCornerShape(999.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(999.dp))
+            .clickable(
+                interactionSource = press,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onClick
+            )
+            .padding(horizontal = 15.dp, vertical = 7.5.dp)
     ) {
         Text(
             text,
             style = TextStyle(
                 fontFamily = Body,
                 fontSize = 12.5.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) Ink.OnGold else Ink.TextDim
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = fg
             )
         )
     }
@@ -296,14 +402,31 @@ fun PrimaryButton(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
+    val press = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(Ink.radiusButton.dp)
     Box(
         modifier
             .heightIn(min = 50.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(Ink.radiusButton.dp))
+            .pressScale(press, pressedScale = 0.97f)
+            .clip(shape)
             .background(if (enabled) Ink.Gold else Ink.SurfaceMax)
-            .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .then(
+                if (enabled) Modifier.background(
+                    Brush.verticalGradient(
+                        0f to Ink.GoldBright.copy(alpha = 0.28f),
+                        0.55f to Color.Transparent,
+                        1f to Ink.GoldDeep.copy(alpha = 0.16f)
+                    )
+                ) else Modifier
+            )
+            .clickable(
+                enabled = enabled,
+                interactionSource = press,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -313,7 +436,7 @@ fun PrimaryButton(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (enabled) Ink.OnGold else Ink.TextFaint,
-                letterSpacing = 1.sp
+                letterSpacing = 0.8.sp
             )
         )
     }
@@ -325,19 +448,33 @@ fun GhostButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val press = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(Ink.radiusButton.dp)
     Box(
         modifier
             .heightIn(min = 50.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(Ink.radiusButton.dp))
-            .border(1.dp, Ink.Line, RoundedCornerShape(Ink.radiusButton.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .pressScale(press, pressedScale = 0.97f)
+            .clip(shape)
+            .background(Ink.Surface.copy(alpha = 0.72f))
+            .border(1.dp, Ink.Line, shape)
+            .clickable(
+                interactionSource = press,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text,
-            style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.Text, letterSpacing = 1.sp)
+            style = TextStyle(
+                fontFamily = Body,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = Ink.Text,
+                letterSpacing = 0.8.sp
+            )
         )
     }
 }
@@ -354,9 +491,22 @@ fun JingField(
     keyboardType: KeyboardType = KeyboardType.Text,
     hint: String? = null
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) Ink.Gold.copy(alpha = 0.68f) else Ink.LineSoft,
+        animationSpec = tween(Motion.FAST),
+        label = "field-border"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (focused) Ink.SurfaceMax.copy(alpha = 0.65f) else Ink.SurfaceHi,
+        animationSpec = tween(Motion.FAST),
+        label = "field-bg"
+    )
+    val shape = RoundedCornerShape(Ink.radiusField.dp)
+
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Label(label)
+            Label(label, color = if (focused) Ink.Gold else Ink.TextFaint)
             if (hint != null) {
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -372,9 +522,9 @@ fun JingField(
         Box(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(Ink.radiusField.dp))
-                .background(Ink.SurfaceHi)
-                .border(1.dp, Ink.LineSoft, RoundedCornerShape(Ink.radiusField.dp))
+                .clip(shape)
+                .background(bgColor)
+                .border(1.dp, borderColor, shape)
                 .padding(horizontal = 14.dp, vertical = 13.dp)
         ) {
             if (value.isEmpty() && placeholder.isNotEmpty()) {
@@ -388,7 +538,9 @@ fun JingField(
                 singleLine = singleLine,
                 minLines = if (singleLine) 1 else (minHeight / 22).coerceAtLeast(1),
                 keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { focused = it.isFocused }
             )
         }
     }
@@ -398,24 +550,38 @@ fun JingField(
 fun StateBars(state: CharState, modifier: Modifier = Modifier, showScene: Boolean = true) {
     Column(modifier) {
         StatRow("心情", "m", state.m, Ink.Gold)
-        Spacer(Modifier.height(10.dp))
-        StatRow("依赖度", "d", state.d, Color(0xFFB08B6A))
-        Spacer(Modifier.height(10.dp))
-        StatRow("开发度", "de", state.de, Color(0xFF9A7E9E))
-        Spacer(Modifier.height(10.dp))
-        StatRow("羞耻度", "shame", state.shame, Color(0xFF8C9EB5))
+        Spacer(Modifier.height(11.dp))
+        StatRow("依赖度", "d", state.d, Color(0xFFB58C68))
+        Spacer(Modifier.height(11.dp))
+        StatRow("开发度", "de", state.de, Color(0xFFA282A8))
+        Spacer(Modifier.height(11.dp))
+        StatRow("羞耻度", "shame", state.shame, Color(0xFF88A0BD))
         if (showScene && state.scene.isNotBlank()) {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "◈ ${state.scene}",
-                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
-            )
+            Spacer(Modifier.height(13.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Ink.SurfaceHi.copy(alpha = 0.7f))
+                    .border(1.dp, Ink.LineSoft, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    "◈ ${state.scene}",
+                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim)
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun StatRow(name: String, code: String, value: Int, tint: Color) {
+    val fraction by animateFloatAsState(
+        targetValue = (value / 100f).coerceIn(0f, 1f),
+        animationSpec = tween(Motion.SLOW, easing = Motion.Enter),
+        label = "stat-$code"
+    )
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             code,
@@ -424,29 +590,34 @@ private fun StatRow(name: String, code: String, value: Int, tint: Color) {
         )
         Text(
             name,
-            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim),
+            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim, fontWeight = FontWeight.Medium),
             modifier = Modifier.width(52.dp)
         )
         Box(
             Modifier
                 .weight(1f)
-                .height(3.dp)
+                .height(5.dp)
                 .clip(RoundedCornerShape(99.dp))
                 .background(Ink.SurfaceMax)
         ) {
             Box(
                 Modifier
-                    .fillMaxWidth(value / 100f)
-                    .height(3.dp)
+                    .fillMaxWidth(fraction)
+                    .height(5.dp)
                     .clip(RoundedCornerShape(99.dp))
-                    .background(tint)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(tint.copy(alpha = 0.72f), tint)
+                        )
+                    )
             )
         }
+        Spacer(Modifier.width(8.dp))
         Text(
             value.toString(),
-            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Text, fontWeight = FontWeight.Medium),
-            modifier = Modifier.width(30.dp),
-            textAlign = androidx.compose.ui.text.style.TextAlign.End
+            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Text, fontWeight = FontWeight.SemiBold),
+            modifier = Modifier.width(28.dp),
+            textAlign = TextAlign.End
         )
     }
 }
@@ -459,7 +630,24 @@ fun DeltaText(value: Int, suffix: String = "") {
         else -> Ink.TextFaint
     }
     val sign = if (value > 0) "+$value" else value.toString()
-    Text(sign + suffix, style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = color, fontWeight = FontWeight.Medium))
+    if (value == 0) {
+        Text(
+            sign + suffix,
+            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = color, fontWeight = FontWeight.Medium)
+        )
+    } else {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(color.copy(alpha = 0.14f))
+                .padding(horizontal = 5.dp, vertical = 1.dp)
+        ) {
+            Text(
+                sign + suffix,
+                style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = color, fontWeight = FontWeight.SemiBold)
+            )
+        }
+    }
 }
 
 /**
@@ -478,24 +666,49 @@ fun bubbleShape(isUser: Boolean): RoundedCornerShape {
 @Composable
 fun EmptyState(title: String, desc: String, action: String? = null, onAction: (() -> Unit)? = null) {
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 56.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 52.dp, horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("◌", style = TextStyle(fontSize = 30.sp, color = Ink.TextFaint))
-        Spacer(Modifier.height(14.dp))
-        Text(title, style = TextStyle(fontFamily = Display, fontSize = 17.sp, color = Ink.TextDim))
+        Box(
+            Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(Ink.Surface)
+                .border(1.dp, Ink.Line, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("◌", style = TextStyle(fontSize = 28.sp, color = Ink.Gold.copy(alpha = 0.8f)))
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(title, style = TextStyle(fontFamily = Display, fontSize = 18.sp, color = Ink.Text))
         Spacer(Modifier.height(6.dp))
-        Text(desc, style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint))
+        Text(
+            desc,
+            style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.TextFaint, lineHeight = 19.sp),
+            textAlign = TextAlign.Center
+        )
         if (action != null && onAction != null) {
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(20.dp))
+            val press = remember { MutableInteractionSource() }
             Box(
                 Modifier
+                    .pressScale(press, pressedScale = 0.95f)
                     .clip(RoundedCornerShape(999.dp))
-                    .border(1.dp, Ink.Line, RoundedCornerShape(999.dp))
-                    .clickable { onAction() }
-                    .padding(horizontal = 18.dp, vertical = 9.dp)
+                    .background(Ink.Gold.copy(alpha = 0.12f))
+                    .border(1.dp, Ink.Gold.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                    .clickable(
+                        interactionSource = press,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = onAction
+                    )
+                    .padding(horizontal = 20.dp, vertical = 9.dp)
             ) {
-                Text(action, style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Gold))
+                Text(
+                    action,
+                    style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Gold, fontWeight = FontWeight.Medium)
+                )
             }
         }
     }
@@ -515,26 +728,39 @@ fun ScreenHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onBack != null) {
+            val press = remember { MutableInteractionSource() }
             Box(
                 Modifier
                     .size(38.dp)
+                    .pressScale(press, pressedScale = 0.92f)
                     .clip(CircleShape)
+                    .background(Ink.Surface.copy(alpha = 0.85f))
                     .border(1.dp, Ink.Line, CircleShape)
-                    .clickable { onBack() },
+                    .clickable(
+                        interactionSource = press,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = onBack
+                    ),
                 contentAlignment = Alignment.Center
             ) {
-                Text("‹", style = TextStyle(fontSize = 24.sp, color = Ink.Text, fontFamily = Display))
+                Text("‹", style = TextStyle(fontSize = 23.sp, color = Ink.Text, fontFamily = Display))
             }
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
                 title,
-                style = TextStyle(fontFamily = Display, fontSize = 22.sp, color = Ink.Text),
+                style = TextStyle(
+                    fontFamily = Display,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Ink.Text
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (subtitle != null) {
+                Spacer(Modifier.height(1.dp))
                 Text(
                     subtitle,
                     style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint),

@@ -20,8 +20,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
+import com.airoleplay.app.ui.theme.Body
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -183,7 +196,26 @@ fun JingApp(vm: AppViewModel = viewModel()) {
     Scaffold(
         containerColor = Ink.Bg,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = {
+            SnackbarHost(snackbar) { data ->
+                Row(
+                    Modifier
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Ink.SurfaceHi)
+                        .border(1.dp, Ink.Gold.copy(alpha = 0.42f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(Ink.Gold))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        data.visuals.message,
+                        style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text)
+                    )
+                }
+            }
+        },
         bottomBar = {
             AnimatedVisibility(
                 visible = isRoot,

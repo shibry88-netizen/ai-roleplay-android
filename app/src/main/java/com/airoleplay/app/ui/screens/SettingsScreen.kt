@@ -407,49 +407,84 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(20.dp))
                     // 账号放在最上面：登录入口不该藏起来
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Ink.Surface)
-                            .border(
-                                1.dp,
-                                if (vm.cloud.loggedIn) Ink.Gold.copy(alpha = 0.38f) else Ink.Line,
-                                RoundedCornerShape(14.dp)
-                            )
-                            .clickable {
-                                if (vm.cloud.loggedIn) go(3) else onOpenAuth()
-                            }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (vm.cloud.loggedIn) (vm.cloud.me?.email ?: "已登录") else "登录 / 注册",
-                                style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                if (vm.cloud.loggedIn) "云端已连接 · 点这里看额度和同步" else "登录后角色与对话换设备不丢",
-                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
-                            )
+                    GlassCard(
+                        Modifier.fillMaxWidth(),
+                        color = if (vm.cloud.loggedIn) Ink.SurfaceHi else Ink.Surface,
+                        corner = Ink.radiusCard.coerceAtMost(20),
+                        borderColor = if (vm.cloud.loggedIn) Ink.Gold.copy(alpha = 0.48f) else Ink.Line,
+                        onClick = {
+                            if (vm.cloud.loggedIn) go(3) else onOpenAuth()
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            if (vm.cloud.loggedIn) "›" else "去登录 ›",
-                            style = TextStyle(
-                                fontFamily = Body,
-                                fontSize = 11.5.sp,
-                                color = if (vm.cloud.loggedIn) Ink.TextFaint else Ink.Gold
-                            ),
-                            maxLines = 1
-                        )
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 15.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (vm.cloud.loggedIn) Ink.Gold.copy(alpha = 0.16f) else Ink.SurfaceHi
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (vm.cloud.loggedIn) Ink.Gold.copy(alpha = 0.45f) else Ink.Line,
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    if (vm.cloud.loggedIn) "☁" else "◎",
+                                    style = TextStyle(fontSize = 16.sp, color = if (vm.cloud.loggedIn) Ink.Gold else Ink.TextDim)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        if (vm.cloud.loggedIn) (vm.cloud.me?.email ?: "已登录") else "登录 / 注册",
+                                        style = TextStyle(fontFamily = Body, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Ink.Text),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (vm.cloud.loggedIn) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Box(Modifier.size(6.dp).clip(CircleShape).background(Ink.Sage))
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    if (vm.cloud.loggedIn) "云端已连接 · 点这里看额度和同步" else "登录后角色与对话换设备不丢",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (vm.cloud.loggedIn) Ink.SurfaceMax else Ink.Gold.copy(alpha = 0.14f))
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    if (vm.cloud.loggedIn) "›" else "去登录 ›",
+                                    style = TextStyle(
+                                        fontFamily = Body,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (vm.cloud.loggedIn) Ink.TextDim else Ink.Gold
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(14.dp))
                     SettingsEntry(
                         "对话与生成",
                         "API 地址与密钥 · 模型 · 温度、回复长度、记忆间隔",
+                        glyph = "✦",
                         onClick = { go(2) }
                     )
                     Spacer(Modifier.height(10.dp))
@@ -457,6 +492,7 @@ fun SettingsScreen(
                         "我的形象",
                         if (profile.isBlank) "她怎么叫你、你长什么样、什么性子"
                         else "${profile.name.ifBlank { "已填写" }} · 每轮对话都会带上",
+                        glyph = "◎",
                         onClick = { go(1) }
                     )
                     Spacer(Modifier.height(10.dp))
@@ -464,6 +500,7 @@ fun SettingsScreen(
                         "记忆与上下文",
                         if (summaryCfg.enabled) "前置文档 · 核心记忆每 ${summaryCfg.everyMemories} 条折叠一次 · 状态引擎"
                         else "前置文档 · 核心记忆（未启用）· 状态引擎",
+                        glyph = "◈",
                         onClick = { go(5) }
                     )
                     Spacer(Modifier.height(10.dp))
@@ -471,6 +508,7 @@ fun SettingsScreen(
                         "出图与画面",
                         if (imageCfg.backend == "local") "本地 LocalDream · ${imageCfg.localSize}px · ${imageCfg.localSteps} 步"
                         else "云端接口 · ${imageCfg.model.ifBlank { "还没选模型" }} · 画面风格与提示词顺序",
+                        glyph = "◩",
                         onClick = { go(6) }
                     )
                     Spacer(Modifier.height(10.dp))
@@ -478,6 +516,7 @@ fun SettingsScreen(
                         "外观",
                         "当前：${com.airoleplay.app.ui.theme.Ink.current().style.label} · " +
                             com.airoleplay.app.ui.theme.Ink.current().name + " · 五种风格可切换",
+                        glyph = "◐",
                         onClick = { onOpenTheme() }
                     )
                     Spacer(Modifier.height(10.dp))
@@ -485,18 +524,21 @@ fun SettingsScreen(
                         "朗读",
                         if (ttsCfg.auto) "自动朗读新回复 · 语速 ${ttsCfg.rate}×"
                         else "用系统中文语音读她的回复 · 自动朗读已关",
+                        glyph = "♪",
                         onClick = { go(7) }
                     )
                     Spacer(Modifier.height(10.dp))
                     SettingsEntry(
                         "备份与迁移",
                         "把角色、存档、对话、记忆打成一个文件 · 换手机时导回来",
+                        glyph = "⇩",
                         onClick = { go(4) }
                     )
                     Spacer(Modifier.height(10.dp))
                     SettingsEntry(
                         "云端",
                         if (vm.cloud.loggedIn) "额度、同步与账号" else "登录后可用：跨设备同步角色与对话",
+                        glyph = "☁",
                         onClick = { if (vm.cloud.loggedIn) go(3) else onOpenAuth() }
                     )
                     Spacer(Modifier.height(20.dp))
@@ -2147,55 +2189,82 @@ private val QUALITIES = listOf(
  * 单独抽出来，是为了让「我的形象」「API 设置」和外观看起来是一类东西。
  */
 @Composable
-private fun SettingsEntry(title: String, desc: String, onClick: () -> Unit) {
-    // 按下去缩一点再弹回来：整页只有三个入口，点错很烦，物理反馈比水波纹更明确
+private fun SettingsEntry(title: String, desc: String, glyph: String = "◈", onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(Ink.radiusCard.coerceAtMost(18).dp)
     Row(
         Modifier
             .fillMaxWidth()
             .pressScale(press)
-            .clip(RoundedCornerShape(Ink.radiusField.dp))
+            .clip(shape)
             .background(Ink.Surface)
-            .border(1.dp, Ink.Line, RoundedCornerShape(Ink.radiusField.dp))
+            .border(1.dp, Ink.Line, shape)
             .clickable(interactionSource = press, indication = null) { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Ink.SurfaceHi)
+                .border(1.dp, Ink.LineSoft, RoundedCornerShape(11.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(glyph, style = TextStyle(fontSize = 15.sp, color = Ink.Gold))
+        }
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = TextStyle(fontFamily = Body, fontSize = 13.sp, color = Ink.Text))
+            Text(
+                title,
+                style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = Ink.Text)
+            )
+            Spacer(Modifier.height(2.dp))
             Text(
                 desc,
-                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
+                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 15.sp),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
         Spacer(Modifier.width(10.dp))
-        Text("›", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.TextFaint))
+        Box(
+            Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .background(Ink.SurfaceHi.copy(alpha = 0.7f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("›", style = TextStyle(fontFamily = Display, fontSize = 17.sp, color = Ink.TextDim))
+        }
     }
 }
 
 /** 子页的返回头：左上角回主页，下面是这一页的标题与一句说明。 */
 @Composable
 private fun BackHeader(title: String, desc: String, onBack: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .clickable { onBack() }
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .pressScale(press, pressedScale = 0.94f)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Ink.Surface)
+                .border(1.dp, Ink.Line, RoundedCornerShape(999.dp))
+                .clickable(interactionSource = press, indication = null) { onBack() }
+                .padding(horizontal = 12.dp, vertical = 6.5.dp)
         ) {
             Text(
                 "‹ 返回",
-                style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Gold)
+                style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Ink.Gold)
             )
         }
         Spacer(Modifier.weight(1f))
     }
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(12.dp))
     Text(title, style = TextStyle(fontFamily = Display, fontSize = 30.sp, color = Ink.Text))
-    Spacer(Modifier.height(3.dp))
-    Text(desc, style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint))
+    Spacer(Modifier.height(4.dp))
+    Text(desc, style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint))
 }
 
 @Composable

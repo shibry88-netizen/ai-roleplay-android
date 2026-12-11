@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.34.0'
+      VERSION_NAME: '3.35.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -89,6 +89,19 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # 界面改版后光看代码看不出效果。这一步把 Robolectric 渲染的整页截图
+      # 一起传上来，发版前可以直接下载比对，不用装包逐页点。
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots-${{ env.VERSION_NAME }}-${{ github.run_number }}
+          path: |
+            build/shots/*.png
+            app/build/shots/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main'
         env:
@@ -96,7 +109,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.34.0：修掉双人模板「角色不听话、聊着怪怪的」。之前两个人的人设一个字都没进提示词——你在角色卡里写的性格、口吻、禁忌全部失效，模型只能凭名字瞎编。现在两个人各自的简介、性格、场景、开场白、对话示例、补充设定、事实卡都完整注入，并且明确写着「互不通用、不许揉成一个」。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.35.0：界面整体重做。卡片换成更大的圆角和细金线描边，按钮按下有回弹反馈，提示条改成胶囊形，状态卡标题前加了金点，底栏与列表间距重新排过；聊天、角色、世界书、设置、主题各页都跟着调整。功能一个没少——时间不乱跳、状态卡自定义数值、双人人设注入都还在。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

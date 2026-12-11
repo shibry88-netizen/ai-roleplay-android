@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.ui.components.Backdrop
+import com.airoleplay.app.ui.components.JingSegmentedControl
 import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.HLine
 import com.airoleplay.app.ui.components.Label
@@ -329,39 +330,13 @@ fun AuthScreen(
 
 @Composable
 private fun AuthTabs(current: Int, onChange: (Int) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(15.dp))
-            .background(Ink.SurfaceHi)
-            .border(1.dp, Ink.LineSoft, RoundedCornerShape(15.dp))
-            .padding(4.dp)
-    ) {
-        listOf("登录", "注册").forEachIndexed { i, name ->
-            val on = i == current
-            Box(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (on) Ink.Gold.copy(alpha = 0.15f) else Color.Transparent)
-                    .clickable { onChange(i) }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    name,
-                    style = TextStyle(
-                        fontFamily = Body,
-                        fontSize = 13.5.sp,
-                        color = if (on) Ink.Gold else Ink.TextDim,
-                        fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
-                        letterSpacing = 1.sp
-                    ),
-                    maxLines = 1
-                )
-            }
-        }
-    }
+    JingSegmentedControl(
+        items = listOf("登录", "注册"),
+        selectedIndex = current,
+        onSelect = onChange,
+        modifier = Modifier.fillMaxWidth(),
+        fillWidth = true
+    )
 }
 
 @Composable

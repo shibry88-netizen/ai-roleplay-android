@@ -58,10 +58,9 @@ import com.airoleplay.app.ui.components.Avatar
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.DashedCard
 import com.airoleplay.app.ui.components.GlassCard
-import com.airoleplay.app.ui.components.Label
+import com.airoleplay.app.ui.components.JingSegmentedControl
 import com.airoleplay.app.ui.components.NavGlyph
 import com.airoleplay.app.ui.components.NavKind
-import com.airoleplay.app.ui.components.Pill
 import com.airoleplay.app.ui.components.Portrait
 import com.airoleplay.app.ui.components.SectionTitle
 import com.airoleplay.app.ui.components.StaggerIn
@@ -70,6 +69,8 @@ import com.airoleplay.app.ui.components.pressScale
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
+import com.airoleplay.app.ui.theme.JingSize
+import com.airoleplay.app.ui.theme.JingSpace
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -107,32 +108,39 @@ fun HomeScreen(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+            contentPadding = PaddingValues(horizontal = JingSpace.xl, vertical = JingSpace.md)
         ) {
+            // ── 1. 紧凑顶栏：品牌标识 + 问候日期合并在一屏上方，把首屏留给继续对话与角色 ──
             item {
-                Row(verticalAlignment = Alignment.Top) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.Bottom) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "境",
                                 style = TextStyle(
                                     fontFamily = Display,
-                                    fontSize = 44.sp,
+                                    fontSize = 34.sp,
+                                    fontWeight = FontWeight.Medium,
                                     color = Ink.Text,
-                                    letterSpacing = 4.sp
+                                    letterSpacing = 2.sp
                                 )
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Box(
-                                Modifier
-                                    .padding(bottom = 11.dp)
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(Ink.Gold)
+                            Spacer(Modifier.width(8.dp))
+                            Box(Modifier.size(5.dp).clip(CircleShape).background(Ink.Gold))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                greeting,
+                                style = TextStyle(fontFamily = Display, fontSize = 16.sp, color = Ink.TextDim)
                             )
                         }
                         Spacer(Modifier.height(2.dp))
-                        Label("JING · 角色扮演")
+                        Text(
+                            dateText,
+                            style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
+                        )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val loggedIn = vm.cloud.loggedIn
@@ -141,7 +149,7 @@ fun HomeScreen(
                             Modifier
                                 .pressScale(cloudPress, pressedScale = 0.94f)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (loggedIn) Ink.Gold.copy(alpha = 0.12f) else Ink.Surface.copy(alpha = 0.8f))
+                                .background(if (loggedIn) Ink.Gold.copy(alpha = 0.12f) else Ink.Surface.copy(alpha = 0.85f))
                                 .border(
                                     1.dp,
                                     if (loggedIn) Ink.Gold.copy(alpha = 0.45f) else Ink.Line,
@@ -168,11 +176,11 @@ fun HomeScreen(
                                 Box(Modifier.size(5.dp).clip(CircleShape).background(Ink.Sage))
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(JingSpace.sm))
                         val settingsPress = remember { MutableInteractionSource() }
                         Box(
                             Modifier
-                                .size(40.dp)
+                                .size(JingSize.iconBtn)
                                 .pressScale(settingsPress, pressedScale = 0.92f)
                                 .clip(CircleShape)
                                 .background(Ink.Surface.copy(alpha = 0.85f))
@@ -184,37 +192,29 @@ fun HomeScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(22.dp))
-                Text(
-                    "$greeting，",
-                    style = TextStyle(fontFamily = Display, fontSize = 27.sp, color = Ink.Text, lineHeight = 34.sp)
-                )
-                Text(
-                    "今晚想和谁待一会儿？",
-                    style = TextStyle(fontFamily = Display, fontSize = 27.sp, color = Ink.TextDim, lineHeight = 34.sp)
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(4.dp).clip(CircleShape).background(Ink.Gold.copy(alpha = 0.7f)))
-                    Spacer(Modifier.width(7.dp))
-                    Text(dateText, style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint))
-                }
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(JingSpace.lg))
             }
 
+            // ── 2. 置顶继续对话卡片 ──
             if (latestChat != null) {
                 item {
                     ContinueCard(vm, latestChat, onClick = { onOpenChat(latestChat.id) })
-                    Spacer(Modifier.height(26.dp))
+                    Spacer(Modifier.height(JingSpace.xxl))
                 }
             }
 
+            // ── 3. 角色 / 多人分段控制器 + 新建操作 ──
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                        Pill("人物 ${data.characters.size}", tab == "characters", { tab = "characters" })
-                        Pill("多人 ${data.groups.size}", tab == "groups", { tab = "groups" })
-                    }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    JingSegmentedControl(
+                        items = listOf("人物 ${data.characters.size}", "多人 ${data.groups.size}"),
+                        selectedIndex = if (tab == "characters") 0 else 1,
+                        onSelect = { tab = if (it == 0) "characters" else "groups" }
+                    )
+                    Spacer(Modifier.weight(1f))
                     val addPress = remember { MutableInteractionSource() }
                     Box(
                         Modifier
@@ -225,7 +225,7 @@ fun HomeScreen(
                             .clickable(interactionSource = addPress, indication = null) {
                                 if (tab == "characters") onNewCharacter() else onNewGroup()
                             }
-                            .padding(horizontal = 14.dp, vertical = 7.5.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Text(
                             "＋ 新建",
@@ -238,9 +238,10 @@ fun HomeScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(JingSpace.md))
             }
 
+            // ── 4. 角色列表 / 多人房间列表 ──
             if (tab == "characters") {
                 itemsIndexed(data.characters, key = { _, c -> c.id }) { i, c ->
                     StaggerIn(i) {
@@ -254,8 +255,10 @@ fun HomeScreen(
                     DashedAdd("新建角色", "从模板开始，或者从一张白纸") { onNewCharacter() }
                 }
             } else {
-                items(data.groups, key = { it.id }) { g ->
-                    GroupRow(vm, g, onClick = { onOpenGroup(g.id) })
+                itemsIndexed(data.groups, key = { _, g -> g.id }) { i, g ->
+                    StaggerIn(i) {
+                        GroupRow(vm, g, onClick = { onOpenGroup(g.id) })
+                    }
                     Spacer(Modifier.height(10.dp))
                 }
                 item {
@@ -264,8 +267,9 @@ fun HomeScreen(
                 }
             }
 
+            // ── 5. 世界书横向画廊 ──
             item {
-                Spacer(Modifier.height(30.dp))
+                Spacer(Modifier.height(JingSpace.section))
                 SectionTitle(
                     "世界",
                     "他们生活的地方",
@@ -283,7 +287,7 @@ fun HomeScreen(
                         }
                     }
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(JingSpace.md))
             }
 
             item {
@@ -292,7 +296,7 @@ fun HomeScreen(
                         WorldCard(w) { onOpenWorlds() }
                     }
                 }
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(JingSpace.section))
             }
         }
     }
@@ -336,10 +340,10 @@ private fun ContinueCard(vm: AppViewModel, chat: ChatSession, onClick: () -> Uni
     Box(
         Modifier
             .fillMaxWidth()
-            .height(162.dp)
+            .height(156.dp)
             .pressScale(press)
             .clip(shape)
-            .border(1.dp, Ink.Glass.copy(alpha = 0.26f), shape)
+            .border(1.dp, Ink.Glass.copy(alpha = 0.28f), shape)
             .clickable(interactionSource = press, indication = null) { onClick() }
     ) {
         Box(
@@ -407,7 +411,7 @@ private fun ContinueCard(vm: AppViewModel, chat: ChatSession, onClick: () -> Uni
                 Column(Modifier.weight(1f)) {
                     Text(
                         name,
-                        style = TextStyle(fontFamily = Display, fontSize = 24.sp, color = Color.White),
+                        style = TextStyle(fontFamily = Display, fontSize = 23.sp, color = Color.White),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -423,8 +427,8 @@ private fun ContinueCard(vm: AppViewModel, chat: ChatSession, onClick: () -> Uni
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Ink.Gold.copy(alpha = 0.22f))
-                        .border(1.dp, Ink.GoldBright.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                        .background(Ink.Gold.copy(alpha = 0.24f))
+                        .border(1.dp, Ink.GoldBright.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
@@ -489,12 +493,12 @@ private fun CharacterRow(c: Character, played: CharState?, onClick: () -> Unit) 
             Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
-                    .size(28.dp)
+                    .size(JingSize.chevronBadge)
                     .clip(CircleShape)
                     .background(Ink.SurfaceHi.copy(alpha = 0.7f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text("›", style = TextStyle(fontSize = 18.sp, color = Ink.TextDim, fontFamily = Display))
+                Text("›", style = TextStyle(fontSize = 17.sp, color = Ink.TextDim, fontFamily = Display))
             }
         }
     }
@@ -525,9 +529,7 @@ private fun GroupRow(vm: AppViewModel, g: GroupChat, onClick: () -> Unit) {
         Row(Modifier.padding(horizontal = 13.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(60.dp)) {
                 members.take(3).forEachIndexed { i, m ->
-                    Box(
-                        Modifier.offset(x = (i * 13).dp, y = (i * 6).dp)
-                    ) {
+                    Box(Modifier.offset(x = (i * 13).dp, y = (i * 6).dp)) {
                         Avatar(m.emoji, m.avatar, m.accent, 40)
                     }
                 }
@@ -558,12 +560,12 @@ private fun GroupRow(vm: AppViewModel, g: GroupChat, onClick: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
-                    .size(28.dp)
+                    .size(JingSize.chevronBadge)
                     .clip(CircleShape)
                     .background(Ink.SurfaceHi.copy(alpha = 0.7f)),
                 contentAlignment = Alignment.Center
             ) {
-                Text("›", style = TextStyle(fontSize = 18.sp, color = Ink.TextDim, fontFamily = Display))
+                Text("›", style = TextStyle(fontSize = 17.sp, color = Ink.TextDim, fontFamily = Display))
             }
         }
     }

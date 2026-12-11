@@ -2,7 +2,11 @@ package com.airoleplay.app.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.focus.onFocusChanged
+import com.airoleplay.app.ui.components.pressScale
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -728,31 +732,41 @@ private fun ChatHeader(
         val compact = maxWidth < 380.dp || fs > 1.1f
         val tiny = maxWidth < 310.dp || fs > 1.55f
         val pad = if (compact) 10.dp else 14.dp
-        Column {
+        Column(Modifier.fillMaxWidth().background(Ink.Bar)) {
             Row(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = pad, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val backPress = remember { MutableInteractionSource() }
                 Box(
                     Modifier
                         .size(if (compact) 34.dp else 36.dp)
+                        .pressScale(backPress, pressedScale = 0.92f)
                         .clip(CircleShape)
+                        .background(Ink.Surface.copy(alpha = 0.85f))
                         .border(1.dp, Ink.Line, CircleShape)
-                        .clickable { onBack() },
+                        .clickable(interactionSource = backPress, indication = null) { onBack() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("‹", style = TextStyle(fontSize = 23.sp, color = Ink.Text, fontFamily = Display))
+                    Text("‹", style = TextStyle(fontSize = 22.sp, color = Ink.Text, fontFamily = Display))
                 }
-                Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
+                Spacer(Modifier.width(if (compact) 8.dp else 11.dp))
                 if (!tiny) {
-                    Avatar(
-                        emoji = character?.emoji ?: "✦",
-                        avatar = character?.avatar,
-                        accent = character?.accent ?: 1,
-                        size = if (compact) 32 else 36
-                    )
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .border(1.dp, Ink.Gold.copy(alpha = 0.35f), CircleShape)
+                            .padding(1.5.dp)
+                    ) {
+                        Avatar(
+                            emoji = character?.emoji ?: "✦",
+                            avatar = character?.avatar,
+                            accent = character?.accent ?: 1,
+                            size = if (compact) 32 else 36
+                        )
+                    }
                     Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
                 }
                 Column(
@@ -829,21 +843,26 @@ private fun ChatHeader(
  */
 @Composable
 private fun HeaderChip(text: String, active: Boolean, dense: Boolean, onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
     Box(
         Modifier
+            .pressScale(press, pressedScale = 0.93f)
             .clip(RoundedCornerShape(999.dp))
+            .background(if (active) Ink.Gold.copy(alpha = 0.14f) else Ink.Surface.copy(alpha = 0.75f))
             .border(
                 1.dp,
-                if (active) Ink.GoldDeep.copy(alpha = 0.75f) else Ink.Line,
+                if (active) Ink.Gold.copy(alpha = 0.55f) else Ink.Line,
                 RoundedCornerShape(999.dp)
             )
-            .clickable { onClick() }
+            .clickable(interactionSource = press, indication = null) { onClick() }
             .padding(horizontal = if (dense) 8.dp else 10.dp, vertical = 6.dp)
     ) {
         Text(
             text,
             style = TextStyle(
-                fontFamily = Body, fontSize = if (dense) 10.sp else 10.5.sp,
+                fontFamily = Body,
+                fontSize = if (dense) 10.sp else 10.5.sp,
+                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                 color = if (active) Ink.Gold else Ink.TextDim
             )
         )
@@ -1139,34 +1158,34 @@ internal fun DevelopingRow(
 
 @Composable
 private fun StateCardView(card: StateCard, stats: List<StatDef> = emptyList()) {
-    GlassCard(Modifier.fillMaxWidth(), color = Ink.Card, corner = 16) {
+    GlassCard(Modifier.fillMaxWidth(), color = Ink.Card, corner = 18, borderColor = Ink.LineSoft) {
         Column(Modifier.padding(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Label("状态变化", Ink.GoldDeep)
+                Box(Modifier.size(5.dp).clip(CircleShape).background(Ink.Gold))
+                Spacer(Modifier.width(6.dp))
+                Label("状态变化", Ink.Gold)
                 Spacer(Modifier.weight(1f))
                 if (card.reason.isNotBlank()) {
                     Text(
                         card.reason,
-                        style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint),
+                        style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.width(170.dp)
+                        modifier = Modifier.widthIn(max = 170.dp)
                     )
                 }
             }
-            Spacer(Modifier.height(11.dp))
-            Row(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CardStat("m", "心情", card.m, card.dm, Modifier.weight(1f))
                 CardStat("d", "依赖", card.d, card.dd, Modifier.weight(1f))
                 CardStat("de", "开发", card.de, card.dde, Modifier.weight(1f))
                 CardStat("shame", "羞耻", card.shame, card.dshame, Modifier.weight(1f))
             }
-            // 自定义数值另起一行：内置四项是固定的四个，多出来的塞进同一行会把数字挤到换行。
-            // 只画角色卡里定义过的 key —— 模型编造的键在 apply 时已经丢了，这里再过滤一次。
             val extras = stats.filter { card.vars.containsKey(it.key) || card.dvars.containsKey(it.key) }
             if (extras.isNotEmpty()) {
-                Spacer(Modifier.height(11.dp))
-                Row(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     extras.take(4).forEach { def ->
                         CardStat(
                             def.key,
@@ -1176,16 +1195,33 @@ private fun StateCardView(card: StateCard, stats: List<StatDef> = emptyList()) {
                             Modifier.weight(1f)
                         )
                     }
-                    // 不足四个时补空位，否则最后一项会被拉宽、和上面四项对不齐
                     repeat(4 - extras.take(4).size) { Spacer(Modifier.weight(1f)) }
                 }
             }
             if (card.thought.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
-                Text(
-                    "她没说出口：${card.thought}",
-                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
-                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Ink.SurfaceHi.copy(alpha = 0.6f))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(
+                        Modifier
+                            .padding(top = 3.dp)
+                            .width(2.dp)
+                            .height(14.dp)
+                            .clip(CircleShape)
+                            .background(Ink.Gold.copy(alpha = 0.7f))
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "她没说出口：${card.thought}",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim, lineHeight = 16.sp)
+                    )
+                }
             }
         }
     }
@@ -1193,17 +1229,24 @@ private fun StateCardView(card: StateCard, stats: List<StatDef> = emptyList()) {
 
 @Composable
 private fun CardStat(code: String, name: String, value: Int, delta: Int, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(code, style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint, letterSpacing = 0.4.sp))
-        Row(verticalAlignment = Alignment.Bottom) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(11.dp))
+            .background(Ink.SurfaceHi.copy(alpha = 0.55f))
+            .padding(horizontal = 7.dp, vertical = 7.dp)
+    ) {
+        Text(code, style = TextStyle(fontFamily = Body, fontSize = 8.5.sp, color = Ink.TextFaint, letterSpacing = 0.4.sp))
+        Spacer(Modifier.height(2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 value.toString(),
-                style = TextStyle(fontFamily = Display, fontSize = 17.sp, color = Ink.Text)
+                style = TextStyle(fontFamily = Display, fontSize = 16.5.sp, fontWeight = FontWeight.Medium, color = Ink.Text)
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(3.dp))
             DeltaText(delta)
         }
-        Text(name, style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint))
+        Spacer(Modifier.height(1.dp))
+        Text(name, style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.TextFaint), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1348,6 +1391,22 @@ private fun InputBar(
     onStop: () -> Unit,
     onImage: () -> Unit
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val fieldBorder by animateColorAsState(
+        targetValue = if (focused) Ink.Gold.copy(alpha = 0.62f) else Ink.Line,
+        animationSpec = tween(170),
+        label = "composer-border"
+    )
+    val sendBg by animateColorAsState(
+        targetValue = when {
+            generating -> Ink.SurfaceMax
+            value.isBlank() -> Ink.SurfaceHi
+            else -> Ink.Gold
+        },
+        animationSpec = tween(180),
+        label = "send-bg"
+    )
+
     Column(
         Modifier
             .fillMaxWidth()
@@ -1357,20 +1416,22 @@ private fun InputBar(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.Bottom
         ) {
+            val skillPress = remember { MutableInteractionSource() }
             Box(
                 Modifier
                     .size(40.dp)
+                    .pressScale(skillPress, pressedScale = 0.92f)
                     .clip(CircleShape)
-                    .background(if (enabledSkills > 0) Ink.SurfaceMax else Ink.SurfaceHi)
+                    .background(if (enabledSkills > 0) Ink.Gold.copy(alpha = 0.14f) else Ink.SurfaceHi)
                     .border(
                         1.dp,
-                        if (enabledSkills > 0) Ink.Gold.copy(alpha = 0.5f) else Ink.Line,
+                        if (enabledSkills > 0) Ink.Gold.copy(alpha = 0.55f) else Ink.Line,
                         CircleShape
                     )
-                    .clickable { onSkills() },
+                    .clickable(interactionSource = skillPress, indication = null) { onSkills() },
                 contentAlignment = Alignment.Center
             ) {
                 ToolGlyph(if (generating) Ink.TextFaint else if (enabledSkills > 0) Ink.Gold else Ink.TextDim)
@@ -1379,20 +1440,22 @@ private fun InputBar(
                         Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 3.dp, end = 3.dp)
-                            .size(5.dp)
+                            .size(5.5.dp)
                             .clip(CircleShape)
                             .background(Ink.Gold)
                     )
                 }
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(7.dp))
+            val camPress = remember { MutableInteractionSource() }
             Box(
                 Modifier
                     .size(40.dp)
+                    .pressScale(camPress, pressedScale = 0.92f)
                     .clip(CircleShape)
-                    .background(if (imaging) Ink.SurfaceMax else Ink.SurfaceHi)
-                    .border(1.dp, if (imaging) Ink.Gold.copy(alpha = 0.4f) else Ink.Line, CircleShape)
-                    .clickable(enabled = !imaging && !generating) { onImage() },
+                    .background(if (imaging) Ink.Gold.copy(alpha = 0.14f) else Ink.SurfaceHi)
+                    .border(1.dp, if (imaging) Ink.Gold.copy(alpha = 0.5f) else Ink.Line, CircleShape)
+                    .clickable(enabled = !imaging && !generating, interactionSource = camPress, indication = null) { onImage() },
                 contentAlignment = Alignment.Center
             ) {
                 if (imaging) {
@@ -1415,7 +1478,7 @@ private fun InputBar(
                     .heightIn(min = 44.dp, max = 132.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .background(Ink.SurfaceHi)
-                    .border(1.dp, Ink.Line, RoundedCornerShape(22.dp))
+                    .border(1.dp, fieldBorder, RoundedCornerShape(22.dp))
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 if (value.isEmpty()) {
@@ -1431,20 +1494,29 @@ private fun InputBar(
                     cursorBrush = SolidColor(Ink.Gold),
                     maxLines = 5,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focused = it.isFocused }
                 )
             }
-            Spacer(Modifier.width(9.dp))
+            Spacer(Modifier.width(8.dp))
+            val sendPress = remember { MutableInteractionSource() }
             Box(
                 Modifier
                     .size(44.dp)
+                    .pressScale(sendPress, pressedScale = 0.90f)
                     .clip(CircleShape)
-                    .background(if (generating) Ink.SurfaceMax else if (value.isBlank()) Ink.SurfaceHi else Ink.Gold)
-                    .clickable { if (generating) onStop() else onSend() },
+                    .background(sendBg)
+                    .border(
+                        1.dp,
+                        if (generating || value.isBlank()) Ink.Line else Ink.GoldBright.copy(alpha = 0.5f),
+                        CircleShape
+                    )
+                    .clickable(interactionSource = sendPress, indication = null) { if (generating) onStop() else onSend() },
                 contentAlignment = Alignment.Center
             ) {
                 if (generating) {
-                    Box(Modifier.size(11.dp).clip(RoundedCornerShape(2.dp)).background(Ink.Text))
+                    Box(Modifier.size(11.dp).clip(RoundedCornerShape(3.dp)).background(Ink.Text))
                 } else {
                     Text(
                         "↑",

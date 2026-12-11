@@ -66,6 +66,7 @@ import com.airoleplay.app.ui.screens.WorldsScreen
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Ink
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.imePadding
 
 sealed interface Route {
     data object Home : Route
@@ -122,7 +123,7 @@ fun JingApp(vm: AppViewModel = viewModel()) {
             containerColor = Ink.Bg,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = {
-                SnackbarHost(snackbar) { data ->
+                SnackbarHost(snackbar, modifier = Modifier.navigationBarsPadding().imePadding()) { data ->
                     Row(
                         Modifier
                             .padding(horizontal = 20.dp, vertical = 12.dp)

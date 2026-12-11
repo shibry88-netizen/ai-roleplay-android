@@ -1,5 +1,3 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-
 package com.airoleplay.app.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -152,6 +150,7 @@ internal fun SkillSheet(
                 Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(0.72f)
+                    .navigationBarsPadding()
                     .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                     .background(Ink.Bar)
                     .clickable { }

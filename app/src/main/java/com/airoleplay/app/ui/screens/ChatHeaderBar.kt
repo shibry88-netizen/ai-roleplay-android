@@ -38,6 +38,10 @@ import com.airoleplay.app.ui.components.pressScale
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 
 /**
  * 逻辑双层聊天顶栏（从巨型 ChatScreen.kt 抽离）：
@@ -68,7 +72,13 @@ internal fun ChatHeader(
         val tiny = maxWidth < 310.dp || fs > 1.55f
         val pad = if (compact) 10.dp else 14.dp
 
-        Column(Modifier.fillMaxWidth().background(Ink.Bar)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Ink.Bar)
+                .statusBarsPadding()
+                .displayCutoutPadding()
+        ) {
             // ── 第一层：身份与工具栏 ──
             Row(
                 Modifier
@@ -154,18 +164,24 @@ internal fun ChatHeader(
                     "  ·  ",
                     style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
                 )
-                Text(
-                    stateLine,
-                    style = TextStyle(
-                        fontFamily = Body,
-                        fontSize = 10.5.sp,
-                        color = Ink.TextDim,
-                        letterSpacing = 0.2.sp
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        stateLine,
+                        style = TextStyle(
+                            fontFamily = Body,
+                            fontSize = 10.5.sp,
+                            color = Ink.TextDim,
+                            letterSpacing = 0.2.sp
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
                 if (stats.isNotEmpty()) {
                     Spacer(Modifier.width(6.dp))
                     Text(

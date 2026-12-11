@@ -52,6 +52,7 @@ import com.airoleplay.app.ui.components.pressScale
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
+import androidx.compose.foundation.layout.navigationBarsPadding
 
 @Composable
 fun CharacterScreen(
@@ -86,7 +87,7 @@ fun CharacterScreen(
         LazyColumn(
             Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
+                .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 44.dp)
         ) {
             item { Hero(character, onBack) }

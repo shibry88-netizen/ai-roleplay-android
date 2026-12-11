@@ -116,6 +116,11 @@ import com.airoleplay.app.domain.TextRepair
 import com.airoleplay.app.ui.theme.Ink
 import android.provider.OpenableColumns
 import java.io.File
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 
 @Composable
 fun ChatScreen(
@@ -205,7 +210,7 @@ fun ChatScreen(
         // navigationBarsPadding 不能少：这是全 App 唯一一个底部常驻可点控件的页面，
         // 三个键在 edge-to-edge 下会压在手势条上，看着像被系统切掉一截。
         // 它和 imePadding 会各自消费自己的 inset，键盘弹出时不会叠成两倍。
-        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize()) {
             ChatHeader(
                 character = character,
                 group = group,
@@ -1249,6 +1254,7 @@ private fun InputBar(
         Modifier
             .fillMaxWidth()
             .background(Ink.Bar)
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
     ) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.LineSoft))
         Row(

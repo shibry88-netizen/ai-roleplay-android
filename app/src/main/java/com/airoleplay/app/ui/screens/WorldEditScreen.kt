@@ -54,6 +54,11 @@ import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
 import com.airoleplay.app.ui.theme.JingSpace
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 
 @Composable
 fun WorldEditScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
@@ -86,7 +91,7 @@ fun WorldEditScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
     }
 
     Backdrop {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) {
             ScreenHeader(
                 title = if (isNew) "新建世界" else "编辑世界",
                 subtitle = if (isNew) "先给它一个名字和一条规则" else if (refs > 0) "被 $refs 个角色引用" else "尚未被引用",

@@ -57,6 +57,7 @@ import com.airoleplay.app.ui.theme.Palette
 import com.airoleplay.app.ui.theme.UiStyle
 import com.airoleplay.app.ui.theme.coverOf
 import com.airoleplay.app.ui.theme.palettesOf
+import androidx.compose.foundation.layout.navigationBarsPadding
 
 /**
  * 外观：先选风格，再选这套风格下的配色。
@@ -70,7 +71,7 @@ fun ThemeScreen(onBack: () -> Unit) {
     var open by remember { mutableStateOf<UiStyle?>(Ink.style) }
 
     Backdrop {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             ScreenHeader("外观", "选一种风格，再挑配色", onBack = onBack)
             LazyColumn(
                 Modifier.fillMaxSize(),

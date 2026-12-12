@@ -643,6 +643,27 @@ class AppViewModel @JvmOverloads constructor(
         saveNow()
     }
 
+    /**
+     * 校正剧情时钟。
+     *
+     * 这是全应用**唯一允许往回拨**的入口。自动推进有 `forwardOnly` 兜着，
+     * 但解析器再严也会有漏网的说法（「整整一天」就是一例），一旦推错，
+     * 没有出口就只能重开一局。这里是玩家的明确指令，所以不套那层限制。
+     *
+     * 只动存档上的天数与钟点，不碰消息、不碰状态值。
+     */
+    fun setClock(chatId: String, day: Int, minuteOfDay: Int) {
+        val chat = store.chat(chatId) ?: return
+        val save = store.save(chat.saveId) ?: return
+        val d = day.coerceIn(1, 9999)
+        val m = minuteOfDay.coerceIn(0, 1439)
+        if (save.day == d && save.minuteOfDay == m) return
+        store.upsertSave(save.copy(day = d, minuteOfDay = m, updatedAt = System.currentTimeMillis()))
+        // 跨日结算按轮次节流。玩家可能先把时间拨回去、再重新过一遍，
+        // 不重置的话那一轮羞耻不会减半。
+        daySettledAt.remove(chatId)
+    }
+
     /** 作者注释是否还在生效（只下一次的，过了那一轮就不再生效）。 */
     fun authorNoteActive(chat: ChatSession): Boolean {
         if (chat.authorNote.isBlank()) return false

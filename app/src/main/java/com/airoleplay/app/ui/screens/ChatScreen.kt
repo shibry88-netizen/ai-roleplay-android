@@ -152,6 +152,8 @@ fun ChatScreen(
     var contextOpen by remember(chatId) { mutableStateOf(false) }
     // 顶栏那一行状态点开：自定义数值的手动加减
     var statsOpen by remember(chatId) { mutableStateOf(false) }
+    // 长按顶栏时间：校正剧情时钟。解析器推错时这里是唯一出口。
+    var clockOpen by remember(chatId) { mutableStateOf(false) }
     // 顶栏「趋势」：每条回复后的状态曲线
     var trendOpen by remember(chatId) { mutableStateOf(false) }
     var noteDraft by remember(chatId) { mutableStateOf("") }
@@ -227,6 +229,7 @@ fun ChatScreen(
                 state = save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState(),
                 onStats = { statsOpen = true },
                 onTrend = { trendOpen = true },
+                onEditClock = { clockOpen = true },
                 noteActive = vm.authorNoteActive(chat),
                 onBack = onBack,
                 onNote = {
@@ -572,6 +575,19 @@ fun ChatScreen(
             messages = messages,
             stats = character?.stats.orEmpty(),
             onClose = { trendOpen = false }
+        )
+    }
+
+    // 长按顶栏时间打开。save 为空说明这局还没落存档，没有可改的对象。
+    if (clockOpen && save != null) {
+        ClockFixDialog(
+            day = save.day,
+            minuteOfDay = save.minuteOfDay,
+            onDismiss = { clockOpen = false },
+            onConfirm = { d, m ->
+                vm.setClock(chatId, d, m)
+                clockOpen = false
+            }
         )
     }
 

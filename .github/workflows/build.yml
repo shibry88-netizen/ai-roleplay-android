@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.38.0'
+      VERSION_NAME: '3.39.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,6 +38,7 @@ jobs:
       - name: Run targeted unit tests
         run: |
           gradle :app:testDebugUnitTest --no-daemon \
+            --tests "com.airoleplay.app.ClockFixTest" \
             --tests "com.airoleplay.app.CloudClientTest" \
             --tests "com.airoleplay.app.DuoTest" \
             --tests "com.airoleplay.app.EventPromptTest" \
@@ -109,7 +110,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.38.0：修掉「看场电影就过了一天」。模型说的「整整一天」是回顾今天怎么过的，不是又过了一天，之前被当成时间流逝，看完一场电影日期就跳一天。现在天数的推进必须写明「过了 / 之后」，光有「整整」「足足」不算；模型台词里的「三天后」也不再推动日期——日期推进权只在你手里。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.39.0：长按顶栏那行时间，可以手动校正天数与钟点。解析器再严也有漏网的说法，自动推进又是条单行道，推错了以前只能重开一局——现在能自己改回来。天数和钟点分开步进，钟点跨零点会自动进退一天。3.38.0 对「整整一天」的修复保留。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

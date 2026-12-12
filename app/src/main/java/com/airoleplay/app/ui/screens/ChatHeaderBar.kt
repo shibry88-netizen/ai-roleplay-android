@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,6 +39,7 @@ import com.airoleplay.app.ui.components.pressScale
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -64,7 +66,9 @@ internal fun ChatHeader(
     onMemory: () -> Unit,
     onContext: () -> Unit,
     onStats: () -> Unit,
-    onTrend: () -> Unit
+    onTrend: () -> Unit,
+    /** 长按时间行打开「校正时间」。解析器推错了，这是唯一的出口。 */
+    onEditClock: () -> Unit = {}
 ) {
     BoxWithConstraints {
         val fs = LocalDensity.current.fontScale
@@ -158,7 +162,11 @@ internal fun ChatHeader(
                         color = Ink.Gold,
                         letterSpacing = 0.3.sp
                     ),
-                    maxLines = 1
+                    maxLines = 1,
+                    // 长按改时间：这一行是钟点的唯一入口，也是玩家纠正解析错误的地方
+                    modifier = Modifier.pointerInput(Unit) {
+                        detectTapGestures(onLongPress = { onEditClock() })
+                    }
                 )
                 Text(
                     "  ·  ",

@@ -1761,9 +1761,16 @@ class AppViewModel @JvmOverloads constructor(
         // 时间就跳到了中午。玩家是这个世界里唯一有权威定时间的人。
         val statedMinute = StoryClock.parseClockMinute(userText)
             ?: StoryClock.parseClockMinute(delta.at.orEmpty())
+        // 玩家的话完整解析（他说「三天后」就是三天）；模型的台词只认分钟/小时，
+        // 且封顶 12 小时 —— 「整整一天」「三天后」这类是它在推进剧情，
+        // 不是时间真的过去了，日期推进权只属于玩家。
         val advance = delta.t.takeIf { it > 0 }?.coerceAtMost(StoryClock.MAX_MODEL_STEP_MINUTES)
             ?: StoryClock.parseDuration(userText)
-            ?: StoryClock.parseDuration(visible)
+            ?: StoryClock.parseDuration(
+                visible,
+                allowDays = false,
+                capMinutes = StoryClock.MAX_MODEL_STEP_MINUTES
+            )
 
         var day = dayBefore
         var minuteOfDay = minuteBefore
@@ -1974,9 +1981,16 @@ class AppViewModel @JvmOverloads constructor(
         // 口径与单人分支一致：玩家说的钟点最优先，模型给的 at 次之；钟点与流逝量不叠加。
         val statedMinute = StoryClock.parseClockMinute(userText)
             ?: StoryClock.parseClockMinute(delta.at.orEmpty())
+        // 玩家的话完整解析（他说「三天后」就是三天）；模型的台词只认分钟/小时，
+        // 且封顶 12 小时 —— 「整整一天」「三天后」这类是它在推进剧情，
+        // 不是时间真的过去了，日期推进权只属于玩家。
         val advance = delta.t.takeIf { it > 0 }?.coerceAtMost(StoryClock.MAX_MODEL_STEP_MINUTES)
             ?: StoryClock.parseDuration(userText)
-            ?: StoryClock.parseDuration(visible)
+            ?: StoryClock.parseDuration(
+                visible,
+                allowDays = false,
+                capMinutes = StoryClock.MAX_MODEL_STEP_MINUTES
+            )
 
         var day = dayBefore
         var minuteOfDay = minuteBefore

@@ -171,6 +171,40 @@ class StoryClockTest {
         assertEquals(20 * 60, StoryClock.parseClockMinute("20:00"))
     }
 
+    /**
+     * 3.37.0 的真 bug：「整整一天」被当成流逝量。
+     *
+     * 第 146 条消息里 AI 说「还陪我看了整整一天的电影」——这是回顾今天做了什么，
+     * 不是「又过了一天」。旧正则把「整整」当成独立前缀匹配，时间当场 +1440 分钟，
+     * 玩家看完一场电影就从第 2 天跳到第 3 天。
+     */
+    @Test
+    fun quantityWordsAreNotElapsed() {
+        assertNull("「整整一天」不是流逝", StoryClock.parseDuration("还陪我看了整整一天的电影。"))
+        assertNull(StoryClock.parseDuration("整整一天"))
+        assertNull(StoryClock.parseDuration("足足三天"))
+        // 但「过了整整一天」确实是流逝
+        assertEquals(1440, StoryClock.parseDuration("过了整整一天。"))
+        assertEquals(120, StoryClock.parseDuration("又过了整整两小时。"))
+    }
+
+    /**
+     * 模型台词里不认「天」：一句「三天后」能把存档甩出去三天，而玩家没这个意图。
+     * 日期推进权归玩家 —— 玩家自己说「三天后」走完整解析，不受这条限制。
+     */
+    @Test
+    fun modelLinesCannotAdvanceDays() {
+        // 模型台词：不认天
+        assertNull(StoryClock.parseDuration("三天后，他终于回来了。", allowDays = false))
+        assertNull(StoryClock.parseDuration("两天后就是她的生日。", allowDays = false))
+        // 模型台词：分钟/小时照常，但封顶 12 小时
+        assertEquals(180, StoryClock.parseDuration("三小时后。", allowDays = false, capMinutes = 720))
+        assertEquals(720, StoryClock.parseDuration("二十小时后。", allowDays = false, capMinutes = 720))
+        // 玩家的话：天照认
+        assertEquals(4320, StoryClock.parseDuration("三天后"))
+        assertEquals(4320, StoryClock.parseDuration("过了三天"))
+    }
+
     /** 模型给的 t 单轮封顶 12 小时：一句「一周后」不该把存档甩到第 8 天。 */
     @Test
     fun modelStepIsCapped() {

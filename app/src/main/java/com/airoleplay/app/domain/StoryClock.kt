@@ -128,10 +128,25 @@ object StoryClock {
     private const val NUM = "[0-9]{1,3}|[零〇一二两三四五六七八九十]{1,3}|半"
     private const val UNIT = "分钟|分|小时|钟头|刻钟|天"
 
-    /** 「又过了 15 分钟」「过了半个小时」「整整两小时」。 */
+    /**
+     * 「又过了 15 分钟」「过了半个小时」「过了整整两小时」。
+     *
+     * 「整整 / 足足」不能单独当前缀 —— 那是数量修饰，不是「时间在走」。
+     * 3.37.0 把它当独立前缀，于是「还陪我看了整整一天的电影」被算成又过了一天，
+     * 玩家看完一场电影从第 2 天跳到第 3 天。只有跟在「过了」后面才算。
+     */
     private val durationAfter = Regex(
-        "(?:又)?(?:过了|过去了|经过了|隔了|整整|足足)\\s*($NUM)\\s*(?:个)?\\s*($UNIT)"
+        "(?:又)?(?:过了|过去了|经过了|隔了)\\s*(?:整整|足足)?\\s*($NUM)\\s*(?:个)?\\s*($UNIT)"
     )
+
+    /**
+     * 「整整两个小时」「足足三刻钟」—— 只有数量词，没有「过了 / 之后」。
+     *
+     * 小时级这样说是时间真的过去了，照认；但「天」不行：
+     * 「还陪我看了整整一天的电影」是在说今天这一天怎么过的，不是「又过了一天」。
+     * 天数必须带明确标记（见 [parseDuration]），差一天和差两小时不是一个量级。
+     */
+    private val durationQuantity = Regex("(?:整整|足足)\\s*($NUM)\\s*(?:个)?\\s*($UNIT)")
 
     /** 「15 分钟过去了」「一小时后」「三天后」。 */
     private val durationBefore = Regex("($NUM)\\s*(?:个)?\\s*($UNIT)\\s*(?:过去|过去了|之后|以后|后)")
@@ -160,12 +175,24 @@ object StoryClock {
      * 只认明确说法；「还有 15 分钟」「他迟到了 15 分钟」「15 分钟的路」都不算。
      * 返回 null 表示看不出来，调用方保持原时间不动。
      */
-    fun parseDuration(text: String): Int? {
+    fun parseDuration(
+        text: String,
+        allowDays: Boolean = true,
+        capMinutes: Int = MAX_FALLBACK_MINUTES
+    ): Int? {
         if (text.isBlank()) return null
-        val hit = durationAfter.find(text) ?: durationBefore.find(text) ?: return null
+        val explicit = durationAfter.find(text) ?: durationBefore.find(text)
+        // 只有数量词、没有「过了 / 之后」的那种（「整整两个小时」）
+        val byQuantityOnly = explicit == null
+        val hit = explicit ?: durationQuantity.find(text) ?: return null
         if (blocked(text, hit.range.first)) return null
         val n = number(hit.groupValues[1]) ?: return null
         val unit = hit.groupValues[2]
+        // 模型的台词里不认「天」：一句「三天后」能把存档甩出去三天，
+        // 而玩家根本没这个意图。日期推进权归玩家，模型最多推进 12 小时。
+        if (unit == "天" && !allowDays) return null
+        // 天数必须带「过了 / 之后」，光有「整整」不算 —— 「看了整整一天电影」是回顾。
+        if (unit == "天" && byQuantityOnly) return null
         val minutes = when (unit) {
             "分钟", "分" -> if (hit.groupValues[1] == "半") null else n
             "刻钟" -> n * 15
@@ -174,7 +201,7 @@ object StoryClock {
             else -> null
         } ?: return null
         if (minutes <= 0) return null
-        return minutes.coerceAtMost(MAX_FALLBACK_MINUTES)
+        return minutes.coerceAtMost(capMinutes)
     }
 
     /**

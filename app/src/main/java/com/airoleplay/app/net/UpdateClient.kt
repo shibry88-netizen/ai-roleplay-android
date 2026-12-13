@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -63,6 +64,33 @@ private data class AnnounceResp(val items: List<Announcement> = emptyList())
  * 下载按「直连 → 镜像 → 服务端代理」的顺序试。镜像只是传输通道，内容可能被替换，
  * 所以**装之前必须验签**：解出 APK 的签名指纹，和本机已装的比对，不一致就丢弃。
  */
+/**
+ * 慢源熔断的判定窗口。
+ *
+ * 背景：下载按地址列表逐个试，第一个地址再慢也不会中途放弃，只有连续 120 秒
+ * 收不到任何字节才换下一个。2026-12-13 就踩过这个坑——更新信息里的首个地址是
+ * GitHub 直连，国内只有几 KB/s，8 MB 的包显示「还要 32 分钟」，而 1.6 MB/s 的
+ * 境内镜像排在列表后面根本没轮到。
+ *
+ * 所以连上后先观察一小段时间：下得实在太慢就主动放弃，让下一条通道有机会上岗。
+ * 只在前 [SLOW_PROBE_MS] 内、且已下字节还不多时判慢——中途抖动不该把一次
+ * 快完成的下载掐掉。
+ */
+internal const val SLOW_PROBE_MS = 4_000L
+
+/** 已经下到这么多字节就说明通道是通的，不再判慢。 */
+internal const val SLOW_PROBE_MAX_BYTES = 1_500_000L
+
+/** 低于这个速度视为「慢得没救」，换下一条。 */
+internal const val SLOW_MIN_BYTES_PER_SEC = 200L * 1024
+
+/** 这条通道是不是慢到不值得等。纯函数，方便单测。 */
+internal fun hopelesslySlow(done: Long, elapsedMs: Long): Boolean {
+    if (elapsedMs < SLOW_PROBE_MS) return false
+    if (done >= SLOW_PROBE_MAX_BYTES) return false
+    return done * 1000 / elapsedMs < SLOW_MIN_BYTES_PER_SEC
+}
+
 class UpdateClient(private val ctx: Context, private val base: String = CloudClient.BASE) {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
@@ -149,38 +177,42 @@ class UpdateClient(private val ctx: Context, private val base: String = CloudCli
     suspend fun download(info: UpdateInfo, onProgress: Progress): Result<DownloadResult> = withContext(Dispatchers.IO) {
         val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
         val target = File(dir, "jing-${info.version}.apk")
-        val tried = mutableListOf<String>()
+        val tried = linkedSetOf<String>()
 
         val candidates = info.urls + listOf("$base/api/v1/app/download")
-        for (url in candidates) {
-            tried += url
-            val tmp = File(dir, "part-${candidates.indexOf(url)}.apk")
-            val ok = runCatching { fetch(url, tmp, info.apkSize, onProgress) }.getOrDefault(false)
-            if (!ok) {
-                tmp.delete()
-                continue
+        // 两遍：第一遍带慢源熔断，遇到龟速立刻换下一条；全都没成再走第二遍，
+        // 这一遍不熔断——万一刚才只是网络抖动，宁可慢也要把包下完。
+        for (guarded in booleanArrayOf(true, false)) {
+            for ((index, url) in candidates.withIndex()) {
+                tried += url
+                val tmp = File(dir, "part-$index.apk")
+                val ok = runCatching { fetch(url, tmp, info.apkSize, guarded, onProgress) }.getOrDefault(false)
+                if (!ok) {
+                    tmp.delete()
+                    continue
+                }
+                // 先比摘要：主站给了 sha256 就说明这个包应当长什么样。
+                // 大小对但内容被换过的情况（镜像劫持）在这一步就能拦下，不必等到验签。
+                if (info.sha256.isNotBlank() && !sha256Matches(tmp, info.sha256)) {
+                    tmp.delete()
+                    continue
+                }
+                if (!verifySignature(tmp)) {
+                    tmp.delete()
+                    continue
+                }
+                target.delete()
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
+                return@withContext Result.success(DownloadResult(target, url))
             }
-            // 先比摘要：主站给了 sha256 就说明这个包应当长什么样。
-            // 大小对但内容被换过的情况（镜像劫持）在这一步就能拦下，不必等到验签。
-            if (info.sha256.isNotBlank() && !sha256Matches(tmp, info.sha256)) {
-                tmp.delete()
-                continue
-            }
-            if (!verifySignature(tmp)) {
-                tmp.delete()
-                continue
-            }
-            target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
-            return@withContext Result.success(DownloadResult(target, url))
         }
         Result.failure(CloudException("所有下载通道都失败了（已试 ${tried.size} 个），请稍后再试"))
     }
 
-    private fun fetch(url: String, dst: File, expectSize: Long, onProgress: Progress): Boolean {
+    private fun fetch(url: String, dst: File, expectSize: Long, guarded: Boolean, onProgress: Progress): Boolean {
         val req = Request.Builder().url(url).get()
             .header("User-Agent", "jing-android/$currentVersion")
             .build()
@@ -188,6 +220,9 @@ class UpdateClient(private val ctx: Context, private val base: String = CloudCli
             if (!resp.isSuccessful) return false
             val body = resp.body ?: return false
             val total = if (expectSize > 0) expectSize else body.contentLength().let { if (it > 0) it else 0L }
+            // 换了一条通道就从 0 重新报进度，否则进度条会停在上一跳的位置
+            onProgress.on(0L, total)
+            val started = SystemClock.elapsedRealtime()
             dst.outputStream().use { out ->
                 val buf = ByteArray(64 * 1024)
                 var done = 0L
@@ -198,6 +233,10 @@ class UpdateClient(private val ctx: Context, private val base: String = CloudCli
                         out.write(buf, 0, n)
                         done += n
                         onProgress.on(done, total)
+                        // 龟速通道早退，把机会让给下一条；第二遍不熔断
+                        if (guarded && hopelesslySlow(done, SystemClock.elapsedRealtime() - started)) {
+                            return false
+                        }
                     }
                 }
             }

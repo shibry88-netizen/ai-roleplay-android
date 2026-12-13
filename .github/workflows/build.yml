@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.39.1'
+      VERSION_NAME: '3.39.2'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -47,6 +47,7 @@ jobs:
             --tests "com.airoleplay.app.ScreenshotTest" \
             --tests "com.airoleplay.app.StoryClockTest" \
             --tests "com.airoleplay.app.TemplateTakeTest" \
+            --tests "com.airoleplay.app.UpdateSpeedTest" \
             --tests "com.airoleplay.app.UploadSheetShot"
 
       - name: Decode signing keystore
@@ -110,7 +111,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.39.1：修跨日后台词和顶栏时间对不上。以前模型在开场台词里说「八点十五分」，钟点却按默认的 07:20 走，两边错开；现在要求它把说成此刻的钟点写进状态块，顶栏跟着台词走。回忆、约定、模糊时段仍不采信，时间不会被台词带偏。3.39.0 的长按顶栏手动校正保留。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.39.2：更新下载不再死等慢源。以前按地址列表逐个试，第一个地址再慢也不放弃，遇到龟速通道 8 MB 能磨半小时；现在连上先看 4 秒，低于 200KB/s 就换下一条，全部不成再退回慢速重试。境内镜像仍排第一，两个已失效的 GitHub 代理从列表里移除。3.39.1 的时间对齐修复保留。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

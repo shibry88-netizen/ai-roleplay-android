@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.40.0'
+      VERSION_NAME: '3.41.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -48,6 +48,7 @@ jobs:
             --tests "com.airoleplay.app.StoryClockTest" \
             --tests "com.airoleplay.app.StoryCalendarTest" \
             --tests "com.airoleplay.app.StoryCalendarUiTest" \
+            --tests "com.airoleplay.app.TimelineDateTest" \
             --tests "com.airoleplay.app.TemplateTakeTest" \
             --tests "com.airoleplay.app.UpdateSpeedTest" \
             --tests "com.airoleplay.app.UploadSheetShot"
@@ -113,7 +114,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.40.0：剧情日历。每局可给第 1 天定一个公历日期（如 2024-12-21），之后剧情每过一天日期自动 +1，跨月、跨年、闰年、星期全部算准；顶栏显示年月日与星期，提示词同步注入；点顶栏日期打开月历，可看约定打点、翻月、跳到某天；未设置时保持原来的「第 N 天」。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.41.0：让模型真正看懂日期。每轮提示词新增【日历】昨天/明天与相隔天数、【接下来】约定倒计时；历史消息与事件簿按游戏日打上日期戳，模型能看出这段对话跨了几天、某件事发生在第几天。3.40.0 的剧情日历沿用，未启用日历的存档保持旧行为。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

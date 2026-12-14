@@ -472,7 +472,7 @@ class AppViewModel @JvmOverloads constructor(
         ).also { c ->
             val greeting = greetingOf(target)
             val withGreeting = if (greeting.isNotBlank()) {
-                c.copy(messages = listOf(ChatMessage(id = newId("m_"), role = "ai", text = greeting, speakerId = ownerId, ts = System.currentTimeMillis())))
+                c.copy(messages = listOf(ChatMessage(id = newId("m_"), role = "ai", text = greeting, speakerId = ownerId, ts = System.currentTimeMillis(), day = 1)))
             } else c
             store.upsertChat(withGreeting)
         }
@@ -510,7 +510,8 @@ class AppViewModel @JvmOverloads constructor(
             chat.copy(
                 messages = chat.messages + ChatMessage(
                     id = newId("m_"), role = "ai", text = text,
-                    ts = System.currentTimeMillis(), partial = true
+                    ts = System.currentTimeMillis(), partial = true,
+                    day = store.save(chat.saveId)?.day ?: 0
                 ),
                 updatedAt = System.currentTimeMillis()
             )
@@ -556,7 +557,7 @@ class AppViewModel @JvmOverloads constructor(
         )
         val greeting = greetingOf(save)
         val withGreeting = if (greeting.isNotBlank()) {
-            chat.copy(messages = listOf(ChatMessage(id = newId("m_"), role = "ai", text = greeting, speakerId = ownerId, ts = System.currentTimeMillis())))
+            chat.copy(messages = listOf(ChatMessage(id = newId("m_"), role = "ai", text = greeting, speakerId = ownerId, ts = System.currentTimeMillis(), day = 1)))
         } else chat
         store.upsertChat(withGreeting)
         activeChatId = withGreeting.id
@@ -874,7 +875,8 @@ class AppViewModel @JvmOverloads constructor(
         )
         val charName = character?.name ?: group?.name ?: "角色"
         val player = store.profile.value
-        val history = buildHistory(chat.messages) + ("system" to Impersonate.task(player.name))
+        val history = buildHistory(chat.messages, store.save(chat.saveId)?.calendarStart) +
+            ("system" to Impersonate.task(player.name))
 
         suggesting = true
         suggestJob?.cancel()
@@ -959,7 +961,7 @@ class AppViewModel @JvmOverloads constructor(
         val budget = coreBudgetChars(store.config.value.model, cfg)
         val eventRoom = if (budget == Int.MAX_VALUE) 800 else (budget * 0.25f).toInt().coerceIn(200, 800)
         val core = Summary.fit(save.summary, (budget - eventRoom).coerceAtLeast(200))
-        val events = Summary.eventsBlock(save.keyEvents, eventRoom)
+        val events = Summary.eventsBlock(save.keyEvents, eventRoom, save.calendarStart)
         return listOf(core, events).filter { it.isNotBlank() }.joinToString("\n\n")
     }
 
@@ -1072,6 +1074,7 @@ class AppViewModel @JvmOverloads constructor(
             clockDay = promptDay,
             clockMinute = promptMinute,
             calendarStart = save?.calendarStart,
+            plans = save?.plans.orEmpty(),
             event = event,
             duo = duo,
             duoRelation = group?.desc.orEmpty()
@@ -1089,21 +1092,14 @@ class AppViewModel @JvmOverloads constructor(
             return
         }
 
-        val base = if (appendUser) {
-            val userMsg = ChatMessage(id = newId("m_"), role = "user", text = text, ts = System.currentTimeMillis())
-            chat.copy(messages = chat.messages + userMsg, updatedAt = System.currentTimeMillis())
-        } else {
-            chat.copy(messages = chat.messages.filterNot { it.failed }, updatedAt = System.currentTimeMillis())
-        }
-        store.upsertChat(base)
-
         val save = store.save(chat.saveId)
         // 玩家自己把时间推到第二天时，这一轮的 prompt 就该按新的一天写。
         // 若等到 commit 里才 +1，「次日清晨」这一轮反而还在用昨天的日程。
         val promptClock = run {
             val today = save?.day ?: 1
             val baseMinute = StoryClock.minute(save?.minuteOfDay ?: StoryClock.UNKNOWN)
-            val rounds = base.messages.count { it.role == "user" }
+            // 和原来一样按「这轮发送后」的玩家轮数判断，先算时钟再建消息，消息才能带上正确的游戏日
+            val rounds = chat.messages.count { it.role == "user" } + if (appendUser) 1 else 0
             val settled = daySettledAt[chat.id]
             // 这一轮已经结算过（重试 / 中止后重发）就不再预判，否则会按明天写 prompt 却只加一天
             val already = settled != null && rounds <= settled
@@ -1117,6 +1113,17 @@ class AppViewModel @JvmOverloads constructor(
         }
         val promptDay = promptClock.first
         val promptMinute = promptClock.second
+        val base = if (appendUser) {
+            // 消息记下所属游戏日：下一轮它进了历史，模型能看见「这是第几天说的话」
+            val userMsg = ChatMessage(
+                id = newId("m_"), role = "user", text = text,
+                ts = System.currentTimeMillis(), day = promptDay
+            )
+            chat.copy(messages = chat.messages + userMsg, updatedAt = System.currentTimeMillis())
+        } else {
+            chat.copy(messages = chat.messages.filterNot { it.failed }, updatedAt = System.currentTimeMillis())
+        }
+        store.upsertChat(base)
         val ownerIsGroup = save?.isGroup == true || store.group(chat.ownerId) != null
         // 设定一律取存档快照；万一这条对话没有存档（极旧的脏数据），退回模板
         val character = save?.character(chat.ownerId) ?: store.character(chat.ownerId)
@@ -1135,7 +1142,7 @@ class AppViewModel @JvmOverloads constructor(
         val system = pack.text
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
-        val history = buildHistory(historyMessages)
+        val history = buildHistory(historyMessages, save?.calendarStart)
         // 作者注释插在历史末尾：越靠近生成位置，指令权重越高。
         // 它不写进 chat.messages —— 写进去下一轮就成了「说过的话」，会被当成剧情复述。
         val roundsNow = base.messages.count { it.role == "user" }
@@ -1648,7 +1655,8 @@ class AppViewModel @JvmOverloads constructor(
                     speakerId = who.id,
                     speakerName = who.name,
                     image = path,
-                    ts = now
+                    ts = now,
+                    day = store.save(chat.saveId)?.day ?: 0
                 )
                 store.chat(chat.id)?.let { c ->
                     store.upsertChat(c.copy(messages = c.messages + msg, updatedAt = now))
@@ -1880,7 +1888,7 @@ class AppViewModel @JvmOverloads constructor(
                         MemoryNode(
                             id = newId("mem_"), ownerId = chat.ownerId, chatId = chat.id, saveId = chat.saveId,
                             text = "你们一起把「${p.text}」这件事做完了。",
-                            ts = now
+                            day = day, ts = now
                         )
                     )
                 }
@@ -1894,7 +1902,7 @@ class AppViewModel @JvmOverloads constructor(
             store.addMemory(
                 MemoryNode(
                     id = newId("mem_"), ownerId = chat.ownerId, chatId = chat.id, saveId = chat.saveId,
-                    text = PlanBook.missedMemory(p), ts = System.currentTimeMillis()
+                    text = PlanBook.missedMemory(p), day = day, ts = System.currentTimeMillis()
                 )
             )
         }
@@ -1932,14 +1940,14 @@ class AppViewModel @JvmOverloads constructor(
                     id = newId("m_"), role = "ai", text = body,
                     speakerId = speaker?.id, speakerName = speaker?.name,
                     card = if (idx == segs.lastIndex) card else null,
-                    ts = now + idx, partial = partial
+                    ts = now + idx, partial = partial, day = day
                 )
             }
         } else {
             newMessages += ChatMessage(
                 id = newId("m_"), role = "ai", text = visible,
                 speakerId = character?.id, speakerName = character?.name,
-                card = card, ts = now, partial = partial
+                card = card, ts = now, partial = partial, day = day
             )
         }
 
@@ -2056,11 +2064,13 @@ class AppViewModel @JvmOverloads constructor(
         if (save != null) {
             store.updateSaveProgress(save.id, primary, day, save.plans, minuteOfDay, newStates)
         }
-        val updated = chat.copy(messages = chat.messages + newMessages, updatedAt = now)
+        // 时间在这一轮结算完才确定，把最终游戏日补到消息上（历史日期戳靠它）
+        val stampedMessages = newMessages.map { if (it.day == 0) it.copy(day = day) else it }
+        val updated = chat.copy(messages = chat.messages + stampedMessages, updatedAt = now)
         store.upsertChat(updated)
 
         if (!partial && chat.id == activeChatId && store.ttsConfig.value.auto) {
-            newMessages.lastOrNull { it.text.isNotBlank() }?.let { speakMessage(it) }
+            stampedMessages.lastOrNull { it.text.isNotBlank() }?.let { speakMessage(it) }
         }
         maybeRemember(updated, userText, visible, primary)
         return true
@@ -2093,7 +2103,8 @@ class AppViewModel @JvmOverloads constructor(
         store.addMemory(
             MemoryNode(
                 id = newId("mem_"), ownerId = chat.ownerId, chatId = chat.id, saveId = chat.saveId,
-                text = summary, ts = System.currentTimeMillis(),
+                text = summary, day = store.save(chat.saveId)?.day ?: 0,
+                ts = System.currentTimeMillis(),
                 sourceIds = listOfNotNull(lastUser?.id) + replyIds
             )
         )
@@ -2204,7 +2215,10 @@ class AppViewModel @JvmOverloads constructor(
         // 不拆的话，事件节会被核心记忆的 4 节预算当成「多余的文本」裁掉。
         val (body, freshEvents) = Summary.splitEvents(text)
         if (body.isBlank()) return false
-        val events = Summary.mergeEvents(oldEvents, freshEvents, System.currentTimeMillis())
+        val events = Summary.mergeEvents(
+            oldEvents, freshEvents, System.currentTimeMillis(),
+            day = store.save(saveId)?.day ?: oldSave?.day ?: 0
+        )
         // 压缩期间用户可能点了「清空记忆」：这条摘要已经过期，写回去等于清空失败
         val alive = store.data.value.memories.count { m -> pending.any { it.id == m.id } }
         if (alive == 0) return false
@@ -2254,27 +2268,38 @@ class AppViewModel @JvmOverloads constructor(
     }
 
     /** 拼历史。internal 是为了让测试能直接验「隐藏的消息不进 prompt」。 */
-    internal fun buildHistory(messages: List<ChatMessage>): List<Pair<String, String>> {
+    internal fun buildHistory(
+        messages: List<ChatMessage>,
+        calendarStart: Int? = null
+    ): List<Pair<String, String>> {
         // 先滤掉「对模型不存在」的消息，再取最近 24 条。
         // 顺序不能反：隐藏的消息如果也占窗口名额，用户藏掉几轮之后，
         // 真正在发生的剧情反而会被挤出上下文。
-        return messages
-            .filterNot { it.image != null || it.hidden }
-            .takeLast(24)
-            .mapNotNull { m ->
-                // 旧版本存下来的乱码要在这里洗一遍，否则模型会照着乱码往下写
-                var body = TextRepair.fixLines(m.text).trim()
-                // 老消息里可能还留着网关的 <<<AT_END>>> / 半截状态 JSON。喂回模型前必须先洗：
-                // 历史里带着这些标记，模型就会当成「自己的写法」继续照抄，越演越脏。
-                if (m.role != "user") body = Prompt.stripResidue(body).trim()
-                // 洗完还是拉丁乱码，说明这一轮丢字节太多、救不回来了。
-                // 这种文本喂回去，模型会把它当成「自己上一条写的话」接着往下抄，越滚越脏。
-                if (TextRepair.looksBroken(body)) body = "（这一轮回复当时编码损坏，内容已无法读取）"
-                if (body.isEmpty() || m.failed) null
-                // 历史里的旁白同样要打标：前面那轮她「不该知道」的事，不能到下一轮又想起来
-                else if (m.role == "user") "user" to Prompt.annotateUser(body)
-                else "assistant" to body
+        val out = mutableListOf<Pair<String, String>>()
+        var lastDay = -1
+        for (m in messages.filterNot { it.image != null || it.hidden }.takeLast(24)) {
+            // 旧版本存下来的乱码要在这里洗一遍，否则模型会照着乱码往下写
+            var body = TextRepair.fixLines(m.text).trim()
+            // 老消息里可能还留着网关的 <<<AT_END>>> / 半截状态 JSON。喂回模型前必须先洗：
+            // 历史里带着这些标记，模型就会当成「自己的写法」继续照抄，越演越脏。
+            if (m.role != "user") body = Prompt.stripResidue(body).trim()
+            // 洗完还是拉丁乱码，说明这一轮丢字节太多、救不回来了。
+            // 这种文本喂回去，模型会把它当成「自己上一条写的话」接着往下抄，越滚越脏。
+            if (TextRepair.looksBroken(body)) body = "（这一轮回复当时编码损坏，内容已无法读取）"
+            if (body.isEmpty() || m.failed) continue
+            // 历史里的旁白同样要打标：前面那轮她「不该知道」的事，不能到下一轮又想起来
+            val text = if (m.role == "user") Prompt.annotateUser(body) else body
+            // 跨日处插入日期戳：模型能看出这段对话跨了几天，而不是把 24 条当成同一天。
+            // 同一段连续日期只在第一条前标一次；旧消息没有 day（0）就不标，避免干扰老数据。
+            var stamped = text
+            if (m.day > 0 && m.day != lastDay) {
+                lastDay = m.day
+                val stamp = StoryCalendar.stamp(m.day, calendarStart)
+                if (stamp.isNotBlank()) stamped = "〔$stamp〕\n$text"
             }
+            out += (if (m.role == "user") "user" else "assistant") to stamped
+        }
+        return out
     }
 
     private fun visiblePart(raw: String): String {

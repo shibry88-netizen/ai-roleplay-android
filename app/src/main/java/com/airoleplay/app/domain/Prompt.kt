@@ -4,6 +4,7 @@ import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.Fact
 import com.airoleplay.app.data.MemoryNode
+import com.airoleplay.app.data.Plan
 import com.airoleplay.app.data.PlayerProfile
 import com.airoleplay.app.data.StateDelta
 import com.airoleplay.app.data.StatDef
@@ -189,6 +190,8 @@ object Prompt {
          * 日期与星期由 [StoryCalendar] 按天数现算，不单独存，也不会让模型自己编。
          */
         calendarStart: Int? = null,
+        /** 还没发生的约定：日历块会把后天以后的约定连同日期与相隔天数算好列出。 */
+        plans: List<Plan> = emptyList(),
         /**
          * 本轮触发的概率事件：一句话写「必须发生的事」，null 表示这轮没有。
          *
@@ -310,6 +313,13 @@ object Prompt {
         appendLine("回忆、假设、约定里的时间都是虚的，不要当成现在。台词里提到别的钟点不会改变现在几点，只有状态块的 t 和 at 会。")
         if (calendarDate != null) {
             appendLine("上面的年月日与星期是当前剧情的日历日期，星期由日期自动算出，不要自己推算或改写；日期会随剧情天数一天天往后走。")
+            // 昨天/明天与后续约定的日期、相隔天数全部在代码里算好，模型直接照用。
+            // 模型自己跨月减一天很容易错，把结果写出来比叮嘱它「仔细算」可靠得多。
+            val context = StoryCalendar.contextLines(clockDay, calendarStart, plans)
+            context.forEach { appendLine(it) }
+            if (context.isNotEmpty()) {
+                appendLine("上面这些日期、星期和相隔天数都已经算好，直接照用，不要自己再加减或改写；提到某天时按这里的日期说。")
+            }
         }
         appendLine()
 

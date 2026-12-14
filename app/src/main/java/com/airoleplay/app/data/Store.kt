@@ -590,6 +590,7 @@ class Store(context: Context) {
                 keyEvents = s.keyEvents + KeyEvent(
                     id = "ev_m_${System.currentTimeMillis()}",
                     text = t.take(80),
+                    day = s.day,
                     ts = System.currentTimeMillis(),
                     manual = true
                 ),

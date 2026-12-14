@@ -320,6 +320,8 @@ data class KeyEvent(
     val id: String,
     /** 一句话，写清谁做了什么、结果如何。不写心理活动。 */
     val text: String,
+    /** 游戏内第几天发生的事（0 = 旧事件，不知道日期）。注入时带上日期前缀。 */
+    val day: Int = 0,
     val ts: Long = 0L,
     /**
      * 用户手动加的。
@@ -421,6 +423,13 @@ data class ChatMessage(
     val speakerName: String? = null,
     val card: StateCard? = null,
     val ts: Long = 0L,
+    /**
+     * 这条消息发生在游戏内第几天（口径同 [SaveSlot.day]）。
+     *
+     * 只用于让模型在历史里看见「这一段是第几天」：0 = 旧版本消息，不知道是哪天，
+     * 不注入日期戳，老数据完全不受影响。
+     */
+    val day: Int = 0,
     val failed: Boolean = false,
     /** 本地图片路径。非空时这条消息按画面气泡渲染，不参与对话历史。 */
     val image: String? = null,
@@ -495,6 +504,8 @@ data class MemoryNode(
     val ownerId: String,
     val chatId: String,
     val text: String,
+    /** 这条记忆发生在游戏内第几天（0 = 旧记忆，不知道日期）。 */
+    val day: Int = 0,
     val ts: Long = 0L,
     /** 属于哪份存档。记忆是「这一局」的记忆，换存档不该看到上一局的。 */
     val saveId: String? = null,

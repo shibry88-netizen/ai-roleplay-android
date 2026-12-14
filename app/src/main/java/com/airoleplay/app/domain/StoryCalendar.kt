@@ -143,6 +143,81 @@ object StoryCalendar {
         return "${fullDateWithWeek(date)} · ${StoryClock.label(day, minuteOfDay)}"
     }
 
+    /**
+     * 给历史消息 / 事件簿用的日期戳：
+     *  启用日历 → 「2024-12-23 周一 · 第 3 天」
+     *  没启用   → 「第 3 天」
+     *  day <= 0（旧数据，不知道是哪天）返回空串，调用方不加前缀。
+     */
+    fun stamp(day: Int, anchorEpochDay: Int?): String {
+        if (day <= 0) return ""
+        val date = dateOf(day, anchorEpochDay)
+        return if (date != null) {
+            String.format(
+                Locale.US, "%d-%02d-%02d %s · 第 %d 天",
+                date.year, date.monthValue, date.dayOfMonth, weekdayShort(date), day
+            )
+        } else "第 $day 天"
+    }
+
+    /**
+     * 当前时间卡的补充行（每轮注入提示词）：
+     *
+     *  【日历】昨天 2024年12月22日 星期日（第 2 天）｜明天 2024年12月24日 星期二（第 4 天）
+     *  【接下来】12月25日 周三（2天后）去露营；12月31日 周二（8天后）跨年
+     *
+     * 把相对日期与相隔天数全部算好给模型，不让它自己跨月推算。
+     * 没启用日历（或日期越界）返回空列表，保持旧提示词不变。
+     */
+    fun contextLines(
+        day: Int,
+        anchorEpochDay: Int?,
+        plans: List<com.airoleplay.app.data.Plan> = emptyList()
+    ): List<String> {
+        if (dateOf(day, anchorEpochDay) == null) return emptyList()
+        val lines = mutableListOf<String>()
+        val yesterday = if (day > 1) dateOf(day - 1, anchorEpochDay) else null
+        val tomorrow = dateOf(day + 1, anchorEpochDay)
+        val parts = mutableListOf<String>()
+        if (yesterday != null) {
+            parts += "昨天 ${fullDate(yesterday)} ${weekdayFull(yesterday)}（第 ${day - 1} 天）"
+        } else if (day <= 1) {
+            parts += "今天是故事的第 1 天，没有昨天"
+        }
+        if (tomorrow != null) {
+            parts += "明天 ${fullDate(tomorrow)} ${weekdayFull(tomorrow)}（第 ${day + 1} 天）"
+        }
+        if (parts.isNotEmpty()) lines += "【日历】" + parts.joinToString("｜")
+        val upcoming = planHints(plans, day, anchorEpochDay)
+        if (upcoming.isNotEmpty()) lines += "【接下来】" + upcoming.joinToString("；")
+        return lines
+    }
+
+    /**
+     * 后天及以后的约定，按到期日排序，最多 [limit] 条，格式带上日期与相隔天数。
+     * 今天/明天的约定已有【今日约定】【明日约定】单独注入，这里不重复。
+     */
+    fun planHints(
+        plans: List<com.airoleplay.app.data.Plan>,
+        day: Int,
+        anchorEpochDay: Int?,
+        limit: Int = 3
+    ): List<String> {
+        if (anchorEpochDay == null) return emptyList()
+        val seen = LinkedHashSet<String>()
+        val out = mutableListOf<String>()
+        plans.asSequence()
+            .filter { it.status == "active" && it.dueDay > day + 1 }
+            .sortedBy { it.dueDay }
+            .forEach { p ->
+                if (out.size >= limit) return@forEach
+                val d = dateOf(p.dueDay, anchorEpochDay) ?: return@forEach
+                val line = "${d.monthValue}月${d.dayOfMonth}日 ${weekdayShort(d)}（${p.dueDay - day}天后）${p.text.trim()}"
+                if (seen.add(p.text.trim())) out += line
+            }
+        return out
+    }
+
     /** 约定到期日（游戏内第几天）对应的日期，给日历打点用。 */
     fun planDates(plans: List<com.airoleplay.app.data.Plan>, anchorEpochDay: Int?): Map<LocalDate, List<com.airoleplay.app.data.Plan>> {
         if (anchorEpochDay == null) return emptyMap()

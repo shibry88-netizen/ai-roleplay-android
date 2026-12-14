@@ -122,12 +122,19 @@ object Summary {
      *
      * 条数固定、每条完整，所以不用像正文那样按节裁剪，只在总预算不够时从后往前丢。
      */
-    fun eventsBlock(events: List<KeyEvent>, budgetChars: Int): String {
+    fun eventsBlock(
+        events: List<KeyEvent>,
+        budgetChars: Int,
+        calendarStart: Int? = null
+    ): String {
         if (events.isEmpty() || budgetChars <= 40) return ""
         val head = "## 关键事件\n"
         val sb = StringBuilder(head)
         for (e in events) {
-            val line = "- ${e.text.trim()}\n"
+            // 带日期的旧事件前加 [2024-12-23 周一 · 第 3 天]；旧数据 day=0 保持原样。
+            val stamp = StoryCalendar.stamp(e.day, calendarStart)
+            val prefix = if (stamp.isBlank()) "" else "[$stamp] "
+            val line = "- $prefix${e.text.trim()}\n"
             if (sb.length + line.length > budgetChars) break
             sb.append(line)
         }
@@ -140,13 +147,13 @@ object Summary {
      * 规则：手动加的永远在；自动生成的整批换新（摘要是全量重写，旧事件已经进正文了）；
      * 新的一批如果模型偷懒没给，就沿用上一批，不能因为一次失败把事件簿清空。
      */
-    fun mergeEvents(old: List<KeyEvent>, fresh: List<String>, now: Long): List<KeyEvent> {
+    fun mergeEvents(old: List<KeyEvent>, fresh: List<String>, now: Long, day: Int = 0): List<KeyEvent> {
         val manual = old.filter { it.manual }
         val manualTexts = manual.map { it.text }.toHashSet()
         val generated = fresh
             .filter { it.isNotBlank() && it !in manualTexts }
             .distinct()
-            .mapIndexed { i, t -> KeyEvent(id = "ev_${now}_$i", text = t, ts = now, manual = false) }
+            .mapIndexed { i, t -> KeyEvent(id = "ev_${now}_$i", text = t, day = day, ts = now, manual = false) }
         val auto = if (generated.isNotEmpty()) generated else old.filterNot { it.manual }
         // 手动的一直在，自动的按时间取最新的补位
         return (manual + auto).takeLast(EVENTS_MAX)

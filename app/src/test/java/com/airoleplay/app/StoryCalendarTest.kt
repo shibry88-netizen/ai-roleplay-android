@@ -27,7 +27,12 @@ class StoryCalendarTest {
     /** 题目里的例子：游戏设定在 2024-12-21，那第 1 天就是这天。 */
     private val anchor = StoryCalendar.epochDay(LocalDate.of(2024, 12, 21))
 
-    private fun build(clockDay: Int, clockMinute: Int, calendarStart: Int?): String = Prompt.build(
+    private fun build(
+        clockDay: Int,
+        clockMinute: Int,
+        calendarStart: Int?,
+        plans: List<Plan> = emptyList()
+    ): String = Prompt.build(
         name = "林晚桐",
         desc = "",
         persona = "",
@@ -40,7 +45,8 @@ class StoryCalendarTest {
         isGroup = false,
         clockDay = clockDay,
         clockMinute = clockMinute,
-        calendarStart = calendarStart
+        calendarStart = calendarStart,
+        plans = plans
     )
 
     @Test
@@ -180,5 +186,51 @@ class StoryCalendarTest {
         val text = Json { encodeDefaults = true }.encodeToString(SaveSlot.serializer(), now)
         val back = Json { ignoreUnknownKeys = true }.decodeFromString(SaveSlot.serializer(), text)
         assertEquals(anchor, back.calendarStart)
+    }
+
+    @Test
+    fun relativeDatesAndPlanCountdownAreComputedInCode() {
+        val plans = listOf(
+            Plan(id = "p0", text = "今天的事", dueDay = 3, createdDay = 1, status = "active"),
+            Plan(id = "p1", text = "去露营", dueDay = 5, createdDay = 1, status = "active"),
+            Plan(id = "p2", text = "跨年", dueDay = 12, createdDay = 1, status = "active"),
+            Plan(id = "p3", text = "已错过", dueDay = 6, createdDay = 1, status = "missed"),
+            Plan(id = "p4", text = "明天的", dueDay = 4, createdDay = 1, status = "active")
+        )
+        val lines = StoryCalendar.contextLines(3, anchor, plans)
+        // 第 3 天 = 2024-12-23，昨天 12-22 周日，明天 12-24 周二
+        assertEquals(
+            "【日历】昨天 2024年12月22日 星期日（第 2 天）｜明天 2024年12月24日 星期二（第 4 天）",
+            lines[0]
+        )
+        // 今天/明天的约定已有单独段落，这里只列后天以后；错过的不列
+        assertEquals(
+            "【接下来】12月25日 周三（2天后）去露营；1月1日 周三（9天后）跨年",
+            lines[1]
+        )
+        // 第 1 天没有昨天
+        val first = StoryCalendar.contextLines(1, anchor, emptyList())
+        assertEquals(
+            "【日历】今天是故事的第 1 天，没有昨天｜明天 2024年12月22日 星期日（第 2 天）",
+            first[0]
+        )
+        // 没启用日历就完全退回旧提示词
+        assertTrue(StoryCalendar.contextLines(3, null, plans).isEmpty())
+    }
+
+    @Test
+    fun promptInjectsCalendarBlockAndNextPlans() {
+        val plans = listOf(Plan(id = "p1", text = "去露营", dueDay = 5, createdDay = 1, status = "active"))
+        val text = build(3, 21 * 60 + 40, anchor, plans)
+        assertTrue(text.contains("【日历】昨天 2024年12月22日 星期日（第 2 天）｜明天 2024年12月24日 星期二（第 4 天）"))
+        assertTrue(text.contains("【接下来】12月25日 周三（2天后）去露营"))
+        assertTrue(text.contains("相隔天数都已经算好"))
+    }
+
+    @Test
+    fun stampFormatsForHistoryAndEvents() {
+        assertEquals("", StoryCalendar.stamp(0, anchor))
+        assertEquals("2024-12-23 周一 · 第 3 天", StoryCalendar.stamp(3, anchor))
+        assertEquals("第 3 天", StoryCalendar.stamp(3, null))
     }
 }

@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.airoleplay.app.domain.StoryClock
+import com.airoleplay.app.domain.StoryCalendar
 import com.airoleplay.app.ui.components.GhostButton
 import com.airoleplay.app.ui.components.PrimaryButton
 import com.airoleplay.app.ui.components.pressScale
@@ -78,11 +79,15 @@ internal fun ClockFixDialog(
     day: Int,
     minuteOfDay: Int,
     onDismiss: () -> Unit,
-    onConfirm: (Int, Int) -> Unit
+    onConfirm: (Int, Int) -> Unit,
+    calendarStart: Int? = null,
+    onEditCalendar: (() -> Unit)? = null
 ) {
     var draftDay by remember { mutableIntStateOf(day.coerceAtLeast(1)) }
     var draftMinute by remember { mutableIntStateOf(minuteOfDay.coerceIn(0, 1439)) }
     val dirty = draftDay != day || draftMinute != minuteOfDay
+    val anchorDate = StoryCalendar.validAnchor(calendarStart)?.let { StoryCalendar.dateOfEpochDay(it) }
+    val draftDate = StoryCalendar.dateOf(draftDay, calendarStart)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -168,6 +173,54 @@ internal fun ClockFixDialog(
                     hint = "每次 15 分钟",
                     tag = "clockMinute"
                 )
+
+                Spacer(Modifier.height(12.dp))
+
+                // 剧情日历：只存第 1 天是哪天，当前日期随天数自动往后跳
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "剧情日历",
+                            style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
+                        )
+                        Text(
+                            when {
+                                draftDate != null -> "第 1 天 = ${StoryCalendar.fullDate(anchorDate ?: draftDate)}"
+                                else -> "未设置 · 设定后日期随剧情一天天往后跳"
+                            },
+                            style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint)
+                        )
+                    }
+                    Text(
+                        draftDate?.let { "${StoryCalendar.fullDate(it)} ${StoryCalendar.weekdayShort(it)}" }
+                            ?: "未设置",
+                        style = TextStyle(
+                            fontFamily = Display,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (draftDate != null) Ink.Text else Ink.TextDim
+                        )
+                    )
+                    if (onEditCalendar != null) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "日历 ›",
+                            style = TextStyle(
+                                fontFamily = Body,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Ink.Gold
+                            ),
+                            modifier = Modifier
+                                .testTag("openCalendar")
+                                .clickable { onEditCalendar() }
+                                .padding(vertical = 6.dp, horizontal = 2.dp)
+                        )
+                    }
+                }
 
                 Spacer(Modifier.height(16.dp))
                 Text(

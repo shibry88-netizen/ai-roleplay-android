@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.39.2'
+      VERSION_NAME: '3.40.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -46,6 +46,8 @@ jobs:
             --tests "com.airoleplay.app.PromptTest" \
             --tests "com.airoleplay.app.ScreenshotTest" \
             --tests "com.airoleplay.app.StoryClockTest" \
+            --tests "com.airoleplay.app.StoryCalendarTest" \
+            --tests "com.airoleplay.app.StoryCalendarUiTest" \
             --tests "com.airoleplay.app.TemplateTakeTest" \
             --tests "com.airoleplay.app.UpdateSpeedTest" \
             --tests "com.airoleplay.app.UploadSheetShot"

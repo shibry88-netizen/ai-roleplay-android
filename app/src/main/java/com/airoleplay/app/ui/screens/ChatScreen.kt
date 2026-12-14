@@ -112,6 +112,7 @@ import com.airoleplay.app.data.SkillItem
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.SkillZip
 import com.airoleplay.app.domain.StoryClock
+import com.airoleplay.app.domain.StoryCalendar
 import com.airoleplay.app.domain.TextRepair
 import com.airoleplay.app.ui.theme.Ink
 import android.provider.OpenableColumns
@@ -154,6 +155,8 @@ fun ChatScreen(
     var statsOpen by remember(chatId) { mutableStateOf(false) }
     // 长按顶栏时间：校正剧情时钟。解析器推错时这里是唯一出口。
     var clockOpen by remember(chatId) { mutableStateOf(false) }
+    // 点顶栏日期：剧情日历（查看日期 / 设置第 1 天 / 跳到某天）
+    var calendarOpen by remember(chatId) { mutableStateOf(false) }
     // 顶栏「趋势」：每条回复后的状态曲线
     var trendOpen by remember(chatId) { mutableStateOf(false) }
     var noteDraft by remember(chatId) { mutableStateOf("") }
@@ -217,9 +220,10 @@ fun ChatScreen(
                 character = character,
                 group = group,
                 ownerName = character?.name ?: group?.name ?: chat.ownerName,
-                timeLine = StoryClock.short(
+                timeLine = StoryCalendar.short(
                     save?.day ?: 1,
-                    save?.minuteOfDay ?: StoryClock.UNKNOWN
+                    save?.minuteOfDay ?: StoryClock.UNKNOWN,
+                    save?.calendarStart
                 ),
                 stateLine = vm.stateSummary(
                     save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState(),
@@ -230,6 +234,7 @@ fun ChatScreen(
                 onStats = { statsOpen = true },
                 onTrend = { trendOpen = true },
                 onEditClock = { clockOpen = true },
+                onCalendar = { calendarOpen = true },
                 noteActive = vm.authorNoteActive(chat),
                 onBack = onBack,
                 onNote = {
@@ -583,10 +588,30 @@ fun ChatScreen(
         ClockFixDialog(
             day = save.day,
             minuteOfDay = save.minuteOfDay,
+            calendarStart = save.calendarStart,
+            onEditCalendar = {
+                clockOpen = false
+                calendarOpen = true
+            },
             onDismiss = { clockOpen = false },
             onConfirm = { d, m ->
                 vm.setClock(chatId, d, m)
                 clockOpen = false
+            }
+        )
+    }
+
+    if (calendarOpen && save != null) {
+        StoryCalendarDialog(
+            anchorEpochDay = save.calendarStart,
+            day = save.day,
+            minuteOfDay = save.minuteOfDay,
+            plans = save.plans,
+            onDismiss = { calendarOpen = false },
+            onSetStart = { epoch -> vm.setCalendarStart(chatId, epoch) },
+            onJumpDay = { d ->
+                vm.setClock(chatId, d, save.minuteOfDay)
+                calendarOpen = false
             }
         )
     }

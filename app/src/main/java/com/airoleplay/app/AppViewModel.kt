@@ -47,6 +47,7 @@ import com.airoleplay.app.domain.PlanBook
 import com.airoleplay.app.domain.DuoMember
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.StoryClock
+import com.airoleplay.app.domain.StoryCalendar
 import com.airoleplay.app.domain.StateText
 import com.airoleplay.app.domain.SkillText
 import com.airoleplay.app.domain.SkillZip
@@ -664,6 +665,22 @@ class AppViewModel @JvmOverloads constructor(
         daySettledAt.remove(chatId)
     }
 
+    /**
+     * 设置/修改剧情日历的起点（第 1 天对应的公历日期）。
+     *
+     * 只改存档上的 anchor，不动 day 与钟点：日期是「第 N 天」的投影，
+     * 改起点等于把整条时间线整体挪到另一段公历上，剧情天数本身不变。
+     * 传 null 表示关闭日历，界面与提示词退回「第 N 天」。
+     */
+    fun setCalendarStart(chatId: String, epochDay: Int?) {
+        val chat = store.chat(chatId) ?: return
+        val save = store.save(chat.saveId) ?: return
+        // null = 明确关闭日历；非 null 但越界视为脏输入，直接忽略，不能顺手清掉已有起点
+        val valid = if (epochDay == null) null else (StoryCalendar.validAnchor(epochDay) ?: return)
+        if (save.calendarStart == valid) return
+        store.upsertSave(save.copy(calendarStart = valid, updatedAt = System.currentTimeMillis()))
+    }
+
     /** 作者注释是否还在生效（只下一次的，过了那一轮就不再生效）。 */
     fun authorNoteActive(chat: ChatSession): Boolean {
         if (chat.authorNote.isBlank()) return false
@@ -1054,6 +1071,7 @@ class AppViewModel @JvmOverloads constructor(
             facts = character?.facts.orEmpty(),
             clockDay = promptDay,
             clockMinute = promptMinute,
+            calendarStart = save?.calendarStart,
             event = event,
             duo = duo,
             duoRelation = group?.desc.orEmpty()

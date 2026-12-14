@@ -368,6 +368,15 @@ data class SaveSlot(
      * （07:20）算，不写回存档，等第一次出现时间描述时再落盘。
      */
     val minuteOfDay: Int = -1,
+    /**
+     * 剧情日历的起点：第 1 天对应的公历日期（`LocalDate.toEpochDay()`）。
+     *
+     * null = 没启用日历，界面和提示词继续用「第 N 天」的旧口径，老存档读出来天然为 null。
+     * 这里只存起点，不存「今天几号」：第 N 天的日期永远由 `起点 + (N-1) 天` 现算
+     * （见 [com.airoleplay.app.domain.StoryCalendar]），天数和日期共用同一条时间线，
+     * 跨日、手动校正、分支回溯都不会让两者对不上。
+     */
+    val calendarStart: Int? = null,
     /** 还没发生的约定。独立于记忆池，不参与淘汰，也不进摘要。 */
     val plans: List<Plan> = emptyList(),
     /** 设定快照：单聊只有本人，群聊是全部成员。 */

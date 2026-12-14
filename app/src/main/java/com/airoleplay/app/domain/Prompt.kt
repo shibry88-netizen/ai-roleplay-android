@@ -185,6 +185,11 @@ object Prompt {
         clockDay: Int = 1,
         clockMinute: Int = StoryClock.UNKNOWN,
         /**
+         * 剧情日历起点（第 1 天的 epochDay）。null = 没启用日历，提示词只说「第 N 天」。
+         * 日期与星期由 [StoryCalendar] 按天数现算，不单独存，也不会让模型自己编。
+         */
+        calendarStart: Int? = null,
+        /**
          * 本轮触发的概率事件：一句话写「必须发生的事」，null 表示这轮没有。
          *
          * 由服务端掷骰决定（概率与事件池都不下发给客户端），这里只负责注入。
@@ -298,10 +303,14 @@ object Prompt {
 
         // 时间排在状态值之前：模型写台词和动作时要同时看「现在几点」与「此刻场景」。
         // 它不会自己数日子，不写这段就会把第 8 天当成刚认识的第一天。
-        appendLine("【时间】${StoryClock.label(clockDay, clockMinute)}")
+        val calendarDate = StoryCalendar.dateOf(clockDay, calendarStart)
+        appendLine("【时间】${StoryCalendar.label(clockDay, clockMinute, calendarStart)}")
         appendLine("现在是这一刻：不要把她当成第一天，不要问今天是几号，也不要在每句里复述时间；只有跨日、约定到期、光线变化时才自然带出。")
         appendLine("时间只能往前走。上面这个钟点之后的事还没发生，不要写「已经到了下午」这类把它推翻的描写；")
         appendLine("回忆、假设、约定里的时间都是虚的，不要当成现在。台词里提到别的钟点不会改变现在几点，只有状态块的 t 和 at 会。")
+        if (calendarDate != null) {
+            appendLine("上面的年月日与星期是当前剧情的日历日期，星期由日期自动算出，不要自己推算或改写；日期会随剧情天数一天天往后走。")
+        }
         appendLine()
 
         if (duo.size == 2) {

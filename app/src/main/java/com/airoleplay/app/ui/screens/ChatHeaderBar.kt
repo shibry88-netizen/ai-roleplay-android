@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -68,7 +69,9 @@ internal fun ChatHeader(
     onStats: () -> Unit,
     onTrend: () -> Unit,
     /** 长按时间行打开「校正时间」。解析器推错了，这是唯一的出口。 */
-    onEditClock: () -> Unit = {}
+    onEditClock: () -> Unit = {},
+    /** 点时间行打开「剧情日历」：看日期、约定与跳转。 */
+    onCalendar: () -> Unit = {}
 ) {
     BoxWithConstraints {
         val fs = LocalDensity.current.fontScale
@@ -163,10 +166,16 @@ internal fun ChatHeader(
                         letterSpacing = 0.3.sp
                     ),
                     maxLines = 1,
-                    // 长按改时间：这一行是钟点的唯一入口，也是玩家纠正解析错误的地方
-                    modifier = Modifier.pointerInput(Unit) {
-                        detectTapGestures(onLongPress = { onEditClock() })
-                    }
+                    // 点：打开剧情日历；长按：校正时间。
+                    // 这一行是钟点的入口，也是玩家纠正解析错误的地方。
+                    modifier = Modifier
+                        .testTag("chatTimeLine")
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onTap = { onCalendar() },
+                                onLongPress = { onEditClock() }
+                            )
+                        }
                 )
                 Text(
                     "  ·  ",

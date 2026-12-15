@@ -64,7 +64,7 @@ object MemoryPick {
         val room = max - keepRecent.size
         if (room <= 0) return (pinned + keepRecent).sortedBy { it.ts }
 
-        val q = bigrams(query)
+        val q = queryBigrams(query)
         if (q.isEmpty()) return (pinned + keepRecent).sortedBy { it.ts }
 
         // 很短的提问（比如只问「蛋糕呢」「医院」）本身只有一两个二元组，要求命中两个
@@ -86,6 +86,17 @@ object MemoryPick {
         if (queryBigrams.isEmpty()) return 0
         return bigrams(recallText(text)).count { it in queryBigrams }
     }
+
+    /**
+     * 查询里的语气词不算实义内容：「蛋糕呢」的有效词只有「蛋糕」，
+     * 不去掉的话「呢」会多切出一个「糕呢」，短查询就被误判成了长查询。
+     */
+    private val QUERY_TRAIL = setOf(
+        '呢', '吗', '吧', '啊', '呀', '哦', '嘛', '么', '？', '?', '。', '.', '！', '!', '，', ','
+    )
+
+    fun queryBigrams(s: String): Set<String> =
+        bigrams(s.trim().trimEnd { it in QUERY_TRAIL || it.isWhitespace() })
 
     /**
      * 记忆原文末尾带着「（[m]50 [d]20…）」这串数值，参与匹配只会制造噪音：

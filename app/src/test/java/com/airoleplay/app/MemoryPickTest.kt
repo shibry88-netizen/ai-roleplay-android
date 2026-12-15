@@ -15,8 +15,8 @@ import org.junit.Test
  */
 class MemoryPickTest {
 
-    private fun mem(i: Int, text: String) = MemoryNode(
-        id = "m$i", ownerId = "o", chatId = "c", text = text, ts = i.toLong()
+    private fun mem(i: Int, text: String, pinned: Boolean = false) = MemoryNode(
+        id = "m$i", ownerId = "o", chatId = "c", text = text, ts = i.toLong(), pinned = pinned
     )
 
     private fun filler(i: Int) = mem(i, "第 ${i * 6} 轮：你说「今天天气不错」；她回应「嗯，适合出门」。")

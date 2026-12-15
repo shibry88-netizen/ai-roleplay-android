@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.41.0'
+      VERSION_NAME: '3.42.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -51,6 +51,15 @@ jobs:
             --tests "com.airoleplay.app.TimelineDateTest" \
             --tests "com.airoleplay.app.TemplateTakeTest" \
             --tests "com.airoleplay.app.UpdateSpeedTest" \
+            --tests "com.airoleplay.app.MemoryPickTest" \
+            --tests "com.airoleplay.app.MemoryPinTest" \
+            --tests "com.airoleplay.app.SummaryTest" \
+            --tests "com.airoleplay.app.KeyEventsTest" \
+            --tests "com.airoleplay.app.FactTest" \
+            --tests "com.airoleplay.app.FactFlowTest" \
+            --tests "com.airoleplay.app.HideTraceTest" \
+            --tests "com.airoleplay.app.BackupTest" \
+            --tests "com.airoleplay.app.StoreMigrationTest" \
             --tests "com.airoleplay.app.UploadSheetShot"
 
       - name: Decode signing keystore
@@ -114,7 +123,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.41.0：让模型真正看懂日期。每轮提示词新增【日历】昨天/明天与相隔天数、【接下来】约定倒计时；历史消息与事件簿按游戏日打上日期戳，模型能看出这段对话跨了几天、某件事发生在第几天。3.40.0 的剧情日历沿用，未启用日历的存档保持旧行为。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.42.0：修记忆模块的几处丢记和错记。摘要进度改为逐条打标，钉住/取消钉住、删除记忆不再错位漏压；事件簿重写时保住旧事件日期，不再整批刷成今天；隐藏/回溯清掉摘要时一并清自动事件；短关键词也能召回旧记忆，数值尾巴不再干扰匹配；群聊（三人及以上）成员的事实卡按人注入。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

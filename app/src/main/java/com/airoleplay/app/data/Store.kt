@@ -69,11 +69,46 @@ class Store(context: Context) {
         // 但反过来先洗乱码会让迁移把「洗过的旧数据」当成干净数据，顺序不能换。
         val migrated = Migration.toV2(data)
         val fixed = repairLegacy(migrated)
-        if (fixed != data) {
+        // 老存档只有「压到第几条」的下标，没有逐条标记：按旧下标把对应的记忆补上标记
+        val flagged = migrateSummaryFlags(fixed)
+        if (flagged != data) {
             // 旧版本存下来的乱码，启动时一次性洗掉，避免每轮都带着脏文本喂给模型
-            runCatching { file.writeText(json.encodeToString(AppData.serializer(), fixed)) }
+            runCatching { file.writeText(json.encodeToString(AppData.serializer(), flagged)) }
         }
-        return fixed
+        return flagged
+    }
+
+    /**
+     * 3.42.0 迁移：旧存档用 [SaveSlot.summarizedCount] 下标记录摘要进度，
+     * 新版本改为逐条 [MemoryNode.summarized]。按旧下标把最老的若干条未钉住记忆补上标记。
+     *
+     * 只在「已标记的条数 < 旧下标」时补，迁移过一次后两者相等，重复启动不会多标。
+     */
+    private fun migrateSummaryFlags(d: AppData): AppData {
+        if (d.saves.none { it.summarizedCount > 0 }) return d
+        val mems = d.memories.toMutableList()
+        var changed = false
+        for (s in d.saves) {
+            if (s.summarizedCount <= 0) continue
+            val already = mems.count { it.saveId == s.id && !it.pinned && it.summarized }
+            var need = s.summarizedCount - already
+            if (need <= 0) continue
+            val order = mems.indices
+                .filter { mems[it].saveId == s.id && !mems[it].pinned && !mems[it].summarized }
+                .sortedBy { mems[it].ts }
+            for (i in order) {
+                if (need <= 0) break
+                mems[i] = mems[i].copy(summarized = true)
+                need--
+                changed = true
+            }
+        }
+        // 旧数据的下标可能和实际条数对不上（旧版钉住/删除造成的漂移），顺手按标记修正
+        val fixedSaves = d.saves.map { s ->
+            val c = mems.count { it.saveId == s.id && !it.pinned && it.summarized }
+            if (c != s.summarizedCount) s.copy(summarizedCount = c) else s
+        }
+        return if (changed || fixedSaves != d.saves) d.copy(memories = mems, saves = fixedSaves) else d
     }
 
     private fun repairLegacy(d: AppData): AppData {
@@ -398,7 +433,12 @@ class Store(context: Context) {
     }
 
     fun deleteChat(id: String) = update { d ->
-        d.copy(chats = d.chats.filterNot { it.id == id }, memories = d.memories.filterNot { it.chatId == id })
+        val mems = d.memories.filterNot { it.chatId == id }
+        val saves = d.saves.map { s ->
+            val c = mems.count { it.saveId == s.id && !it.pinned && it.summarized }
+            if (c != s.summarizedCount) s.copy(summarizedCount = c) else s
+        }
+        d.copy(chats = d.chats.filterNot { it.id == id }, memories = mems, saves = saves)
     }
 
     fun addMemory(node: MemoryNode) = update { d -> d.copy(memories = d.memories + node) }
@@ -406,27 +446,15 @@ class Store(context: Context) {
     /**
      * 删一条对话记忆。
      *
-     * 如果它已经并进核心记忆（下标小于 summarizedCount），计数要跟着减一。
-     * 不减的话「已压条数」会比实际总数还大，之后要攒很久才会再触发重写，
-     * 表现就是核心记忆长期停在旧版本。
-     *
-     * 钉住的记忆从不参与摘要，所以排序时要把它摘出去 —— 否则下标对不上，
-     * 删一条没压过的普通记忆会把计数减掉，等于核心记忆少压了一条。
+     * 计数（[SaveSlot.summarizedCount]）只是派生值：删完按剩下的已标记记忆重算一遍，
+     * 不管删的是已压过的、没压过的还是钉住的，都不会让进度和实际对不上。
      */
     fun deleteMemory(id: String) = update { d ->
-        val node = d.memories.find { it.id == id }
         val rest = d.memories.filterNot { it.id == id }
-        val saves = if (node?.saveId != null) {
-            val all = d.memories
-                .filter { it.saveId == node.saveId && !it.pinned }
-                .sortedBy { it.ts }
-            val idx = all.indexOfFirst { it.id == id }
-            d.saves.map { s ->
-                if (s.id == node.saveId && idx >= 0 && idx < s.summarizedCount) {
-                    s.copy(summarizedCount = (s.summarizedCount - 1).coerceAtLeast(0))
-                } else s
-            }
-        } else d.saves
+        val saves = d.saves.map { s ->
+            val c = rest.count { it.saveId == s.id && !it.pinned && it.summarized }
+            if (c != s.summarizedCount) s.copy(summarizedCount = c) else s
+        }
         d.copy(memories = rest, saves = saves)
     }
 
@@ -463,17 +491,27 @@ class Store(context: Context) {
         if (drop.isEmpty()) return 0
 
         update { d ->
-            val kept = d.memories.filterNot { it.id in drop }
+            val hitCoreSaves = HashSet<String>()
+            d.memories
+                .filter { it.id in drop && it.saveId != null && !it.pinned && it.summarized }
+                .mapNotNullTo(hitCoreSaves) { it.saveId }
+            val kept = d.memories.filterNot { it.id in drop }.map { n ->
+                // 摘要作废后，留下来的记忆要重新排队，否则被重置的计数会把它们当成已经压过
+                if (n.saveId in hitCoreSaves && !n.pinned && n.summarized) n.copy(summarized = false) else n
+            }
             val saves = d.saves.map { s ->
-                val ordered = d.memories.filter { it.saveId == s.id && !it.pinned }.sortedBy { it.ts }
-                // 这一局已压进摘要的记忆里，有没有被删掉的
-                val hitCore = ordered.take(s.summarizedCount).any { it.id in drop }
-                when {
-                    hitCore -> s.copy(summary = "", summarizedCount = 0, coreAt = 0L)
-                    else -> {
-                        val left = kept.count { it.saveId == s.id && !it.pinned }
-                        if (s.summarizedCount > left) s.copy(summarizedCount = left) else s
-                    }
+                if (s.id in hitCoreSaves) {
+                    // 摘要重写会重新整理事件，但旧事件是派生内容，可能写着被藏起来的那一轮：
+                    // 手动加的保留，自动生成的全部清掉重建
+                    s.copy(
+                        summary = "",
+                        summarizedCount = 0,
+                        coreAt = 0L,
+                        keyEvents = s.keyEvents.filter { it.manual }
+                    )
+                } else {
+                    val c = kept.count { it.saveId == s.id && !it.pinned && it.summarized }
+                    if (c != s.summarizedCount) s.copy(summarizedCount = c) else s
                 }
             }
             d.copy(memories = kept, saves = saves)
@@ -498,7 +536,13 @@ class Store(context: Context) {
 
     /** 钉住 / 取消钉住一条记忆。钉住的每轮必带，不占召回名额，也不进摘要。 */
     fun setMemoryPinned(id: String, pinned: Boolean) = update { d ->
-        d.copy(memories = d.memories.map { if (it.id == id) it.copy(pinned = pinned) else it })
+        val mems = d.memories.map { if (it.id == id) it.copy(pinned = pinned) else it }
+        // 钉住期间不参与摘要：计数按「未钉住且已压」重算，取消钉住后它带着原标记回来
+        val saves = d.saves.map { s ->
+            val c = mems.count { it.saveId == s.id && !it.pinned && it.summarized }
+            if (c != s.summarizedCount) s.copy(summarizedCount = c) else s
+        }
+        d.copy(memories = mems, saves = saves)
     }
 
     /** 这一局（存档）钉住了几条。设置页和记忆页用它显示上限。 */
@@ -508,11 +552,13 @@ class Store(context: Context) {
     fun clearMemories(ownerId: String) = update { d ->
         d.copy(
             // 钉住的是「她不能忘的事」，一键清空不该把它一起带走
-            memories = d.memories.filterNot { it.ownerId == ownerId && !it.pinned },
+            memories = d.memories
+                .filterNot { it.ownerId == ownerId && !it.pinned }
+                .map { if (it.ownerId == ownerId) it.copy(summarized = false) else it },
             // 摘要也是记忆。只清条目不清摘要，用户点完「清空」她还会记得，
             // 而且 summarizedCount 不归零会让下一轮少压几条。
             saves = d.saves.map {
-                if (it.ownerId == ownerId && (it.summary.isNotEmpty() || it.keyEvents.isNotEmpty())) {
+                if (it.ownerId == ownerId && (it.summary.isNotEmpty() || it.keyEvents.isNotEmpty() || it.summarizedCount > 0)) {
                     it.copy(summary = "", summarizedCount = 0, coreAt = 0L, keyEvents = emptyList())
                 } else it
             }
@@ -522,9 +568,11 @@ class Store(context: Context) {
     /** 按存档清记忆。记忆属于某一局，不是属于模板。 */
     fun clearSaveMemories(saveId: String) = update { d ->
         d.copy(
-            memories = d.memories.filterNot { it.saveId == saveId && !it.pinned },
+            memories = d.memories
+                .filterNot { it.saveId == saveId && !it.pinned }
+                .map { if (it.saveId == saveId) it.copy(summarized = false) else it },
             saves = d.saves.map {
-                if (it.id == saveId && (it.summary.isNotEmpty() || it.keyEvents.isNotEmpty())) {
+                if (it.id == saveId && (it.summary.isNotEmpty() || it.keyEvents.isNotEmpty() || it.summarizedCount > 0)) {
                     it.copy(summary = "", summarizedCount = 0, keyEvents = emptyList())
                 } else it
             }
@@ -559,24 +607,50 @@ class Store(context: Context) {
         })
     }
 
-    /** 写核心记忆。[summarizedCount] 记录压到第几条记忆，下次只压新增部分。 */
+    /**
+     * 写核心记忆。
+     *
+     * 新调用方传 [summarizedIds]（本次实际压进摘要的记忆 id），逐条打标；
+     * 不传时兼容旧调用：把最老的 [summarizedCount] 条未钉住记忆标为已压。
+     * [SaveSlot.summarizedCount] 始终按标记重算，只作为兼容字段与展示用。
+     */
     fun updateSaveSummary(
         saveId: String,
         summary: String,
         summarizedCount: Int,
-        keyEvents: List<KeyEvent>? = null
+        keyEvents: List<KeyEvent>? = null,
+        summarizedIds: List<String>? = null
     ) = update { d ->
-        d.copy(saves = d.saves.map {
-            if (it.id == saveId) {
-                it.copy(
-                    summary = summary,
-                    summarizedCount = summarizedCount,
-                    // null = 这次只改正文（比如手动编辑），事件簿原样不动
-                    keyEvents = keyEvents ?: it.keyEvents,
-                    coreAt = System.currentTimeMillis()
-                )
-            } else it
-        })
+        val mems: List<MemoryNode>
+        if (summarizedIds != null) {
+            val ids = summarizedIds.toHashSet()
+            mems = d.memories.map {
+                if (it.id in ids && it.saveId == saveId && !it.pinned) it.copy(summarized = true) else it
+            }
+        } else {
+            val order = d.memories.indices
+                .filter { d.memories[it].saveId == saveId && !d.memories[it].pinned }
+                .sortedBy { d.memories[it].ts }
+            val mark = order.take(summarizedCount.coerceAtLeast(0)).toHashSet()
+            mems = d.memories.mapIndexed { i, n ->
+                if (n.saveId == saveId && !n.pinned) n.copy(summarized = i in mark) else n
+            }
+        }
+        val nextCount = mems.count { it.saveId == saveId && !it.pinned && it.summarized }
+        d.copy(
+            memories = mems,
+            saves = d.saves.map {
+                if (it.id == saveId) {
+                    it.copy(
+                        summary = summary,
+                        summarizedCount = nextCount,
+                        // null = 这次只改正文（比如手动编辑），事件簿原样不动
+                        keyEvents = keyEvents ?: it.keyEvents,
+                        coreAt = System.currentTimeMillis()
+                    )
+                } else it
+            }
+        )
     }
 
     /** 手动往事件簿加一条。manual = true，摘要重写不会把它冲掉。 */
@@ -615,7 +689,9 @@ class Store(context: Context) {
     /** 清空核心记忆与全部对话记忆，让下一轮从头重建。钉住的那几条留着。 */
     fun clearMemoryFor(saveId: String) = update { d ->
         d.copy(
-            memories = d.memories.filterNot { it.saveId == saveId && !it.pinned },
+            memories = d.memories
+                .filterNot { it.saveId == saveId && !it.pinned }
+                .map { if (it.saveId == saveId) it.copy(summarized = false) else it },
             saves = d.saves.map {
                 if (it.id == saveId) {
                     it.copy(summary = "", summarizedCount = 0, coreAt = 0L, keyEvents = emptyList())
@@ -672,7 +748,7 @@ class Store(context: Context) {
      */
     fun importBackup(text: String, keepSecrets: Boolean): Result<BackupReport> = runCatching {
         val b = Backup.parse(text) ?: throw IllegalArgumentException("这不是「境」的备份文件")
-        val data = repairLegacy(Migration.toV2(b.data))
+        val data = migrateSummaryFlags(repairLegacy(Migration.toV2(b.data)))
         // 头像先落盘，再把新路径写回角色；老路径在别的设备上不存在
         val paths = b.avatars.mapNotNull { (id, b64) ->
             val bytes = Backup.fromBase64(b64) ?: return@mapNotNull null

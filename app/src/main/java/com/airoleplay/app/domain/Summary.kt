@@ -146,18 +146,37 @@ object Summary {
      *
      * 规则：手动加的永远在；自动生成的整批换新（摘要是全量重写，旧事件已经进正文了）；
      * 新的一批如果模型偷懒没给，就沿用上一批，不能因为一次失败把事件簿清空。
+     *
+     * 日期不能整批刷成「今天」：模型重写摘要时会把大部分旧事件原样抄回来，
+     * 每条都改成当前游戏日的话，昨天的约定第二天就变成今天发生的事了。
+     * 文字没变的沿用旧事件原来的 day，只有真正新出现的条目才记当前 [day]。
      */
     fun mergeEvents(old: List<KeyEvent>, fresh: List<String>, now: Long, day: Int = 0): List<KeyEvent> {
         val manual = old.filter { it.manual }
-        val manualTexts = manual.map { it.text }.toHashSet()
+        val manualTexts = manual.map { eventKey(it.text) }.toHashSet()
+        val oldAuto = old.filterNot { it.manual }.associateBy { eventKey(it.text) }
+        val seen = HashSet<String>()
         val generated = fresh
-            .filter { it.isNotBlank() && it !in manualTexts }
-            .distinct()
-            .mapIndexed { i, t -> KeyEvent(id = "ev_${now}_$i", text = t, day = day, ts = now, manual = false) }
+            .filter { it.isNotBlank() }
+            .filter { seen.add(eventKey(it)) && eventKey(it) !in manualTexts }
+            .mapIndexed { i, t ->
+                val prev = oldAuto[eventKey(t)]
+                KeyEvent(
+                    id = "ev_${now}_$i",
+                    text = t,
+                    day = prev?.day ?: day,
+                    ts = now,
+                    manual = false
+                )
+            }
         val auto = if (generated.isNotEmpty()) generated else old.filterNot { it.manual }
         // 手动的一直在，自动的按时间取最新的补位
         return (manual + auto).takeLast(EVENTS_MAX)
     }
+
+    /** 事件文本比对键：忽略首尾空白与句末标点，模型多加一个句号不算改过。 */
+    private fun eventKey(s: String): String =
+        s.trim().trimEnd('。', '.', '；', ';', '！', '!', '？', '?').replace(Regex("\\s+"), " ")
 
     /** 该不该重写一次。 */
     fun needsSummary(totalMemories: Int, summarizedCount: Int, every: Int): Boolean {

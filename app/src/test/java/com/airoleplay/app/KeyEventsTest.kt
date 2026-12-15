@@ -201,4 +201,27 @@ class KeyEventsTest {
             vm.coreInjectedChars("c_livia") > before
         )
     }
+
+    @Test
+    fun mergeKeepsDayOfEventsThatSurviveRewrite() {
+        val old = listOf(
+            KeyEvent(id = "a", text = "她答应过陪我看海", ts = 1, day = 2),
+            KeyEvent(id = "b", text = "你们去了医院", ts = 2, day = 5)
+        )
+
+        val merged = Summary.mergeEvents(old, listOf("她答应过陪我看海。", "新的一条事件"), now = 10, day = 9)
+
+        assertEquals("文字没变的旧事件要保留原来的日期", 2, merged.first { it.text.startsWith("她答应过") }.day)
+        assertEquals("真正新出现的事件才记当前游戏日", 9, merged.first { it.text == "新的一条事件" }.day)
+        assertFalse("模型改写过的事件不能冒充旧条目", merged.any { it.text == "你们去了医院" })
+    }
+
+    @Test
+    fun mergeFallbackKeepsOriginalDays() {
+        val old = listOf(KeyEvent(id = "b", text = "旧的一条", ts = 2, day = 3))
+
+        val merged = Summary.mergeEvents(old, emptyList(), now = 10, day = 9)
+
+        assertEquals(3, merged[0].day)
+    }
 }

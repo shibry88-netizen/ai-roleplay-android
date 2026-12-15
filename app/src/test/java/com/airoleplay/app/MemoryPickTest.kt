@@ -105,4 +105,51 @@ class MemoryPickTest {
         assertTrue("票买" in g)
         assertFalse(g.any { it.contains("，") })
     }
+
+    @Test
+    fun shortQueryWithOneKeywordStillRecalls() {
+        // 「蛋糕呢」只切得出一个有效二元组「蛋糕」，要求命中两个等于永远召不回
+        val all = (1..30).map { i ->
+            if (i == 2) mem(i, "第 12 轮：你说「我想吃草莓蛋糕」；她回应「记住了」。") else filler(i)
+        }
+
+        val picked = MemoryPick.pick(all, "蛋糕呢")
+
+        assertTrue("短查询只命中一个关键词也应召回", picked.any { it.id == "m2" })
+    }
+
+    @Test
+    fun stateNumbersInMemoryDoNotPolluteRecall() {
+        val withState = "你说「我想吃蛋糕」（[m]90 [d]20 [de]10 [shame]40）"
+        val cleaned = MemoryPick.recallText(withState)
+
+        assertFalse("数值尾巴不该参与匹配", cleaned.contains("90"))
+        assertTrue(cleaned.contains("蛋糕"))
+    }
+
+    @Test
+    fun englishRecallIgnoresCase() {
+        val all = (1..30).map { i ->
+            if (i == 5) mem(i, "You promised to buy a Coffee tomorrow.") else filler(i)
+        }
+
+        val picked = MemoryPick.pick(all, "coffee")
+
+        assertTrue(picked.any { it.id == "m5" })
+    }
+
+    @Test
+    fun pinnedBeyondTheCapCannotReenterAsNormalMemory() {
+        // 25 条钉住（超出 20 上限）里最早的一条被查询命中：它应该因为超限被舍弃，
+        // 不能借「相关度补位」重新混进提示词
+        val pinnedOld = (1..5).map { mem(it, "她答应过陪我去看海 $it", pinned = true) }
+        val pinnedKept = (6..25).map { mem(it, "钉住的事 $it", pinned = true) }
+        val normal = (30..35).map { filler(it) }
+        val all = pinnedOld + pinnedKept + normal
+
+        val picked = MemoryPick.pick(all, "陪我去看海", max = 4, recent = 1)
+
+        assertTrue(picked.none { it.id == "m1" })
+        assertTrue(picked.size <= MemoryPick.MAX_PINNED + 4)
+    }
 }

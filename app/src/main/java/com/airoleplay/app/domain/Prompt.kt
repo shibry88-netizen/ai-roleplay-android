@@ -178,6 +178,13 @@ object Prompt {
          */
         facts: List<Fact> = emptyList(),
         /**
+         * 群聊（三人及以上）各成员的事实卡，按成员名分组。
+         *
+         * 双人模式已经由 [duo] 里各自的 facts 承载；单聊用 [facts]；
+         * 群聊以前没有传，成员写的事实卡整段不生效。
+         */
+        memberFacts: Map<String, List<Fact>> = emptyMap(),
+        /**
          * 剧情时钟：第几天、当天第几分钟。
          *
          * 和现实时间无关（见 [StoryClock]）。放在状态值之前，是因为它和「此刻场景」
@@ -425,11 +432,27 @@ object Prompt {
                 appendLine()
             }
         } else {
-            val factList = Fact.cleanAll(facts)
-            if (factList.isNotEmpty()) {
-                appendLine("【事实】（你们之间已经确立的事实，不得改写、不得遗忘、不得否认；与上面的记忆冲突时以此为准）")
-                factList.forEach { appendLine(it.line()) }
+            // 群聊（三人及以上）：每个成员的事实卡各自成块并挂名字，不能混成一套
+            val groupFacts = if (isGroup) {
+                memberFacts.mapNotNull { (who, list) ->
+                    val cleaned = Fact.cleanAll(list)
+                    if (cleaned.isEmpty()) null else who to cleaned
+                }
+            } else emptyList()
+            if (groupFacts.isNotEmpty()) {
+                appendLine("【事实】（每个人各自已经确立的事实，不得改写、不得遗忘、不得否认；与上面的记忆冲突时以此为准）")
+                groupFacts.forEach { (who, list) ->
+                    appendLine("《$who》")
+                    list.forEach { appendLine(it.line()) }
+                }
                 appendLine()
+            } else {
+                val factList = Fact.cleanAll(facts)
+                if (factList.isNotEmpty()) {
+                    appendLine("【事实】（你们之间已经确立的事实，不得改写、不得遗忘、不得否认；与上面的记忆冲突时以此为准）")
+                    factList.forEach { appendLine(it.line()) }
+                    appendLine()
+                }
             }
         }
 

@@ -167,4 +167,23 @@ class FactTest {
         val once = Fact.cleanAll(raw)
         assertEquals(once, Fact.cleanAll(once))
     }
+
+    @Test
+    fun groupPromptRendersEachMembersFacts() {
+        val s = Prompt.build(
+            name = "群聊", desc = "", persona = "", scenario = "", greeting = "", example = "",
+            state = CharState(), worlds = emptyList(), memories = emptyList(), isGroup = true,
+            memberNames = listOf("莉薇娅", "阿澈", "凯尔"),
+            memberFacts = mapOf(
+                "莉薇娅" to listOf(com.airoleplay.app.data.Fact("称呼", "船长")),
+                "凯尔" to listOf(com.airoleplay.app.data.Fact("禁忌", "不要提海"))
+            )
+        )
+        assertTrue(s.contains("【事实】"))
+        assertTrue(s.contains("《莉薇娅》"))
+        assertTrue(s.contains("称呼：船长"))
+        assertTrue(s.contains("《凯尔》"))
+        assertTrue(s.contains("禁忌：不要提海"))
+        assertFalse("没写事实的成员不该出现空块", s.contains("《阿澈》"))
+    }
 }

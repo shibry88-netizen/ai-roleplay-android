@@ -15,6 +15,7 @@ import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ChatMessage
 import com.airoleplay.app.data.ChatSession
 import com.airoleplay.app.data.CtxSource
+import com.airoleplay.app.data.Fact
 import com.airoleplay.app.data.GroupChat
 import com.airoleplay.app.data.ImageConfig
 import com.airoleplay.app.data.ImageStore
@@ -759,7 +760,9 @@ class AppViewModel @JvmOverloads constructor(
                             id = newId("mem_"),
                             chatId = branch.id,
                             saveId = newSave.id,
-                            ts = now
+                            ts = now,
+                            // 新存档摘要从零开始，带过来的钉住记忆也要重新排队
+                            summarized = false
                         )
                     )
                 }
@@ -1030,6 +1033,15 @@ class AppViewModel @JvmOverloads constructor(
             }
             .filter { it.second.isNotBlank() }
             .toMap()
+        // 群聊（三人及以上）的事实卡也要按人注入。以前只给双人模式传了 facts，
+        // 群聊里 character 为空，成员写的事实卡一条都进不了提示词。
+        val memberFacts = memberIds
+            .mapNotNull { id ->
+                val c = save?.character(id) ?: store.character(id)
+                val list = Fact.cleanAll(c?.facts.orEmpty())
+                if (c == null || list.isEmpty()) null else c.name to list
+            }
+            .toMap()
         val memoriesAll = store.data.value.memories.filter {
             if (save != null) it.saveId == save.id else it.ownerId == chat.ownerId
         }
@@ -1071,6 +1083,7 @@ class AppViewModel @JvmOverloads constructor(
             // 事实卡跟存档快照里的那份角色走（上面 character 已经是 save 优先），
             // 所以回溯旧存档时，称呼、约定也会跟着回到当时的样子。
             facts = character?.facts.orEmpty(),
+            memberFacts = memberFacts,
             clockDay = promptDay,
             clockMinute = promptMinute,
             calendarStart = save?.calendarStart,
@@ -2137,20 +2150,22 @@ class AppViewModel @JvmOverloads constructor(
         val all = store.data.value.memories
             .filter { it.saveId == saveId && !it.pinned }
             .sortedBy { it.ts }
-        if (!Summary.needsSummary(all.size, save.summarizedCount, cfg.everyMemories)) return
-        val from = save.summarizedCount.coerceIn(0, all.size)
+        // 进度逐条落在记忆上（summarized 标记），不再用「压到第几条」的下标：
+        // 钉住一条已压过的记忆后，下标会错位，把后面没压过的记忆永久跳掉。
+        val summarized = all.count { it.summarized }
+        if (!Summary.needsSummary(all.size, summarized, cfg.everyMemories)) return
         // 一次最多折 40 条：积压太多时先折最早的一批，剩下的下一轮补。
         // 全塞进去会把摘要模型的输入撑爆，结果是一条记忆都没记住。
-        val pending = all.drop(from).take(MAX_PENDING)
+        val pending = all.filterNot { it.summarized }.take(MAX_PENDING)
         if (pending.isEmpty()) return
 
         summaryJobs[saveId] = viewModelScope.launch {
-            runCatching { summarize(saveId, from, pending, cfg) }
+            runCatching { summarize(saveId, pending, cfg) }
             summaryJobs.remove(saveId)
         }
     }
 
-    private suspend fun summarize(saveId: String, from: Int, pending: List<MemoryNode>, cfg: SummaryConfig): Boolean {
+    private suspend fun summarize(saveId: String, pending: List<MemoryNode>, cfg: SummaryConfig): Boolean {
         val chat = store.config.value
         val targetModel = cfg.modelOr(chat.model)
         val ctx = ModelCatalog.lookup(targetModel).contextTokens ?: 8192
@@ -2222,8 +2237,9 @@ class AppViewModel @JvmOverloads constructor(
         // 压缩期间用户可能点了「清空记忆」：这条摘要已经过期，写回去等于清空失败
         val alive = store.data.value.memories.count { m -> pending.any { it.id == m.id } }
         if (alive == 0) return false
-        // 记「压到第几条」，不能用当前总数：压缩期间可能又新增了记忆，那部分还没压
-        store.updateSaveSummary(saveId, body, from + pending.size, events)
+        // 记「哪些记忆已经压过」也按 id 逐条标记，不再用「压到第几条」的下标：
+        // 压缩期间可能又新增了记忆，钉住/删除也会改变顺序，下标很容易指错。
+        store.updateSaveSummary(saveId, body, 0, events, summarizedIds = pending.map { it.id })
         return true
     }
 
@@ -2619,12 +2635,11 @@ class AppViewModel @JvmOverloads constructor(
         val all = store.data.value.memories
             .filter { it.saveId == save.id && !it.pinned }
             .sortedBy { it.ts }
-        val from = save.summarizedCount.coerceIn(0, all.size)
-        val pending = all.drop(from).take(MAX_PENDING)
+        val pending = all.filterNot { it.summarized }.take(MAX_PENDING)
         if (pending.isEmpty()) return onDone(false, "没有新的对话记忆")
 
         viewModelScope.launch {
-            val ok = runCatching { summarize(save.id, from, pending, cfg) }.getOrDefault(false)
+            val ok = runCatching { summarize(save.id, pending, cfg) }.getOrDefault(false)
             onDone(ok, if (ok) "核心记忆已更新" else "重写失败，检查摘要模型配置")
         }
     }

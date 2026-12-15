@@ -156,4 +156,55 @@ class MemoryPinTest {
 
         assertEquals("钉住的不参与摘要，删它不该动计数", 2, vm.store.save(saveId)!!.summarizedCount)
     }
+
+    @Test
+    fun pinningAndUnpinningDoesNotLoseSummaryProgress() {
+        val chatId = vm.startChat("c_livia", "莉薇娅")
+        val saveId = vm.store.chat(chatId)!!.saveId!!
+        (1..3).forEach { i ->
+            vm.store.addMemory(MemoryNode(id = "n$i", ownerId = "c_livia", chatId = chatId, saveId = saveId, text = "事 $i", ts = i.toLong()))
+        }
+        vm.store.updateSaveSummary(saveId, "主线", 2) // n1 n2 已压，n3 未压
+
+        // 钉住一条已压过的记忆：它退出摘要队列，计数减一，但 n3 不能因此被当成已压
+        vm.togglePin("n1")
+        val pinned = vm.store.save(saveId)!!
+        assertEquals(1, pinned.summarizedCount)
+        assertFalse(vm.store.data.value.memories.first { it.id == "n3" }.summarized)
+
+        // 取消钉住：带着原标记回来，计数恢复，n3 仍然待压
+        vm.togglePin("n1")
+        val back = vm.store.save(saveId)!!
+        assertEquals(2, back.summarizedCount)
+        assertTrue(vm.store.data.value.memories.first { it.id == "n1" }.summarized)
+        assertFalse(vm.store.data.value.memories.first { it.id == "n3" }.summarized)
+    }
+
+    @Test
+    fun hidingTurnThatHitCoreDropsAutoEventsButKeepsManual() {
+        val chatId = vm.startChat("c_livia", "莉薇娅")
+        val saveId = vm.store.chat(chatId)!!.saveId!!
+        val msg = com.airoleplay.app.data.ChatMessage(id = "u1", role = "user", text = "不对，是蓝色", ts = 1)
+        vm.store.addMemory(
+            MemoryNode(
+                id = "n1", ownerId = "c_livia", chatId = chatId, saveId = saveId,
+                text = "第 2 轮：你说「不对，是蓝色」；她回应「好吧」。", ts = 1, sourceIds = listOf("u1")
+            )
+        )
+        vm.store.updateSaveSummary(
+            saveId, "你们争论过她眼睛的颜色。", 1,
+            keyEvents = listOf(
+                com.airoleplay.app.data.KeyEvent(id = "ev_auto", text = "你们争论了她的眼睛颜色", ts = 1, manual = false),
+                com.airoleplay.app.data.KeyEvent(id = "ev_manual", text = "她答应周末去看海", ts = 2, manual = true)
+            )
+        )
+
+        vm.store.dropMemoriesOf(listOf(msg))
+
+        val save = vm.store.save(saveId)!!
+        assertEquals("摘要含被隐藏内容，必须整段作废", "", save.summary)
+        assertEquals(0, save.summarizedCount)
+        assertEquals("自动事件是派生内容，跟摘要一起清掉", listOf("ev_manual"), save.keyEvents.map { it.id })
+        assertTrue(vm.store.data.value.memories.isEmpty())
+    }
 }

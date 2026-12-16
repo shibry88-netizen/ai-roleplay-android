@@ -213,7 +213,7 @@ class DuoTest {
         assertTrue(s.indexOf("【本轮安排】") < s.indexOf("【表演要求】"))
     }
 
-    /** 非双人时不出现任何双人内容，避免普通群聊被误伤。 */
+    /** 非双人时不出现双人专属规则；三人以上自己用 <turn> 分段，但不能带上「本轮安排」。 */
     @Test
     fun noDuoContentWhenNotDuo() {
         val s = Prompt.build(
@@ -222,6 +222,7 @@ class DuoTest {
             memberNames = listOf("甲", "乙", "丙")
         )
         assertFalse(s.contains("【本轮安排】"))
-        assertFalse(s.contains("<turn"))
+        assertFalse(s.contains("本轮输出两段"))
+        assertFalse(s.contains("顺序固定：先"))
     }
 }

@@ -56,7 +56,7 @@ object GroupSplit {
     fun parse(raw: String, memberNames: List<String>, playerName: String = ""): GroupSplitResult {
         val names = memberNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val sorted = names.sortedByDescending { it.length }
-        var text = Prompt.stripResidue(trimPartialTail(raw.trim())).replace("```", "").trim()
+        var text = Prompt.stripResidue(trimPartialTurnTail(raw.trim())).replace("```", "").trim()
         if (text.isEmpty()) return GroupSplitResult(emptyList())
 
         // 1) 协议优先：<turn name="角色名">…</turn>，漏闭合标签也能吃。

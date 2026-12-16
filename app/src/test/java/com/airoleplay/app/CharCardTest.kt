@@ -74,7 +74,7 @@ class CharCardTest {
         val w = res.world!!
         assertEquals("雾港设定", w.name)
         assertEquals(2, w.entries.size)
-        assertEquals(listOf("c_test"), c.worldRefs)
+        assertEquals(listOf(w.id), c.worldRefs)
         val first = w.entries.first { it.keys.isNotEmpty() }
         assertEquals("莉薇娅 曾在灯塔下等过 阿澈。", first.content)
         assertEquals(listOf("灯塔", "旧码头"), first.keys)

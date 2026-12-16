@@ -117,14 +117,19 @@ object CharCard {
     }
 
     private fun buildSupplement(data: JsonObject, name: String, user: String): String {
-        val parts = mutableListOf<String>()
         val sys = macros(str(data, "system_prompt"), name, user)
             .replace("{{original}}", "", ignoreCase = true).trim()
         val post = macros(str(data, "post_history_instructions"), name, user)
             .replace("{{original}}", "", ignoreCase = true).trim()
-        if (sys.isNotBlank()) parts += "【角色卡指令】\n$sys"
-        if (post.isNotBlank()) parts += "【角色卡后置指令】\n$post"
-        return parts.joinToString("\n\n")
+        return when {
+            sys.isNotBlank() && post.isNotBlank() ->
+                "【角色卡指令】\n$sys\n\n【角色卡后置指令】\n$post"
+            // 只有一个字段时原样保留：导出会把 supplement 写回 post_history_instructions，
+            // 加标题会让同一张卡导入导出再导入多出一层标题。
+            sys.isNotBlank() -> sys
+            post.isNotBlank() -> post
+            else -> ""
+        }
     }
 
     private fun parseBook(book: JsonObject, charName: String, userName: String): World? {

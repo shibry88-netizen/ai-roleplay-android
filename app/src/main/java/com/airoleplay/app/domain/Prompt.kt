@@ -217,10 +217,21 @@ object Prompt {
         duo: List<DuoMember> = emptyList(),
         /** 两人之间的关系说明。没有它模型不知道这两人为什么同处一室，对话会很生硬。 */
         duoRelation: String = "",
+        /**
+         * 群聊（三人及以上）的成员完整设定。和 [duo] 一样带整张卡：
+         * 以前三人以上只传名字，成员的性格/简介/开场白没进提示词，
+         * 模型只能靠名字瞎编，容易混人设、写错说话人。
+         */
+        members: List<DuoMember> = emptyList(),
         /** 最近对话 + 本轮输入，用于世界书关键词命中。空 = 只有常驻条目会生效。 */
         loreScan: String = ""
     ): String = buildString {
         val duoNames = duo.map { it.name }
+        val speakerNames = if (isGroup) {
+            val fromCards = members.map { it.name.trim() }.filter { it.isNotEmpty() }
+            if (fromCards.isNotEmpty()) fromCards.distinct()
+            else memberNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        } else emptyList()
         if (skills.isNotEmpty()) {
             appendLine("【技能】")
             appendLine("以下技能必须优先遵守，它们压过后面的所有设定与默认写法。内容照做，不要复述、不要总结。")
@@ -241,7 +252,8 @@ object Prompt {
 
         appendLine("你正在参与一场沉浸式中文角色扮演。不得跳出角色，不得提及自己是 AI、模型或程序，不得解释设定。")
         if (isGroup) {
-            appendLine("你同时扮演：${memberNames.joinToString("、")}。每位角色有自己的性格、口吻与立场，彼此可以互动、分歧或沉默。")
+            val cast = if (memberNames.isNotEmpty()) memberNames else speakerNames
+            appendLine("你同时扮演：${cast.joinToString("、")}。每位角色有自己的性格、口吻与立场，彼此可以互动、分歧或沉默。")
         }
         appendLine()
 
@@ -267,6 +279,24 @@ object Prompt {
             }
             appendLine("上面两份设定互不通用：${duo[0].name} 的性格、口吻、经历只属于 ${duo[0].name}。")
             appendLine("不要把两个人的性格揉成一个，也不要让一个人替另一个人说话。")
+            appendLine()
+        } else if (isGroup && members.isNotEmpty()) {
+            // 三人以上群聊：每位成员的整张卡都要进提示词，否则模型只能凭名字瞎编。
+            appendLine("【各人设定】（${members.size} 个人各有一份，逐字遵守，不要互换、不要合并）")
+            members.forEach { who ->
+                appendLine("《${who.name}》")
+                if (who.desc.isNotBlank()) appendLine("简介：${who.desc.trim()}")
+                // 外貌已经有独立的【各人外貌】块时不重复占 token
+                if (who.appearance.isNotBlank() && looks[who.name].isNullOrBlank()) {
+                    appendLine("外貌：${who.appearance.trim()}")
+                }
+                if (who.persona.isNotBlank()) appendLine("性格：${who.persona.trim()}")
+                if (who.scenario.isNotBlank()) appendLine("场景：${who.scenario.trim()}")
+                if (who.example.isNotBlank()) appendLine("对话示例（照这个口吻写）：\n${who.example.trim()}")
+                if (who.greeting.isNotBlank()) appendLine("开场白：\n${who.greeting.trim()}")
+                appendLine()
+            }
+            appendLine("上面 ${members.size} 份设定互不通用：谁的名字、性格、口吻、经历只属于谁。不要把自己的设定套到别人身上，也不要让一个人替另一个人说话。")
             appendLine()
         } else {
             appendLine("【角色设定】")
@@ -534,7 +564,8 @@ object Prompt {
         }
         if (isGroup && duoNames.size != 2) {
             rule++
-            appendLine("$rule. 多人场景：只让本次应当回应的人说话（通常 1-2 人），每行以「角色名：」开头，例如「沈夜：……」。不要替玩家说话。")
+            val whoList = if (speakerNames.isNotEmpty()) speakerNames.joinToString("、") else memberNames.joinToString("、")
+            appendLine("$rule. 多人场景：只让本次应当回应的人说话（通常 1-2 人），其他人保持沉默；每段以 <turn name=\"角色名\"> 开头、以 </turn> 结束，角色名只能从这些成员里选：$whoList。被玩家 @ 的人必须回应，不要替玩家说话，不要写名单外的角色。")
         }
         if (!player.isBlank) {
             rule++
@@ -546,6 +577,7 @@ object Prompt {
         // 有自定义数值时把 v 写进示例：只写在说明里，模型经常整轮都不带这个键。
         val vDemo = if (stats.isEmpty()) "" else ",\"v\":{\"${stats.first().key}\":0}"
         val stateExample = "<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"t\":0,\"at\":null,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null$vDemo}</state>"
+        val outputTail: String
         if (duoNames.size == 2) {
             // 双人：两个人各占一段，各带一个状态块。示例里直接写真实名字，
             // 模型照抄示例的倾向比理解抽象规则强得多。
@@ -558,12 +590,31 @@ object Prompt {
                 appendLine("*动作*「$who 的台词」")
                 appendLine("</turn>")
             }
+            outputTail = "状态块之后换行，再输出角色台词。"
+        } else if (isGroup && speakerNames.isNotEmpty()) {
+            // 三人以上群聊：同样用 <turn> 协议，但整轮只写一个共享状态块；
+            // 直接拿真实成员名做示例，模型照抄格式比理解抽象规则可靠得多。
+            appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
+            appendLine(stateExample)
+            appendLine("一轮只输出一个状态块，且在整轮最开头；不要在 <turn> 段里重复写状态块，也不要输出 <<<AT_BEG>>>、<<<AT_END>>> 之类的分段标记——境不认这种格式。")
+            appendLine("状态块之后按成员分段：每段以 <turn name=\"角色名\"> 开头、以 </turn> 结束，段内只写这个角色自己的动作与台词。")
+            appendLine("本轮可使用的 name 只有：${speakerNames.joinToString("、")}，必须原样照写，不得写错字、不得写名单外的人。")
+            appendLine("通常只让 1-2 个应当回应的人开口；被玩家 @ 的人必须开口，其他人保持沉默。不要替玩家说话，也不要替未开口的成员写台词。")
+            appendLine("示例（只示范格式，使用本轮成员名）：")
+            speakerNames.take(2).ifEmpty { listOf("角色名") }.forEach { who ->
+                appendLine("<turn name=\"$who\">")
+                appendLine("*动作*「$who 的台词」")
+                appendLine("</turn>")
+            }
+            appendLine("段内不要再写「角色名：」前缀，角色名只写在 <turn name> 属性里。")
+            outputTail = "状态块之后换行，再按上面的 <turn> 格式输出本轮各成员的段落。"
         } else {
             appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
             appendLine(stateExample)
             // 模型会从角色卡示例里学会 <<<AT_BEG>>> / <<<AT_END>>>，把一轮写成好几段，
             // 状态块夹在中间。这不在境的协议里，写进去只会原样显示给玩家。
             appendLine("一轮只输出一个状态块，且在开头。不要输出 <<<AT_BEG>>>、<<<AT_END>>> 之类的分段标记——境不认这种格式。")
+            outputTail = "状态块之后换行，再输出角色台词。"
         }
         // 网关的防截断代理会要求在首尾加控制词。硬顶回去可能让代理误判「没写完」而反复重试，
         // 所以只约束位置：整段最外层各一次，正文中间一次都不许有。
@@ -590,7 +641,7 @@ object Prompt {
         appendLine("玩家已经说定钟点的那一轮，at 和 t 都写 0 / null：钟点就是全部信息，不要再叠加「又过了多久」，两个加在一起会把时间推到第二天。")
         appendLine("at 只能写比现在更晚的钟点。不要写过去的时间：系统不接受回拨，写了等于没写。")
         appendLine("plan 只有两种情况要写，其余一律 null：① 约定以后要做的事 → {\"when\":\"后天\",\"what\":\"去露营\"}，when 只用 明天 / 后天 / 大后天 / N天后 这几种说法；② 这一轮做完了某件之前约好的事 → {\"done\":\"搬家\"}。")
-        appendLine("状态块之后换行，再输出角色台词。")
+        appendLine(outputTail)
     }
 
     /**

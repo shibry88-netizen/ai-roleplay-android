@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.43.0'
+      VERSION_NAME: '3.44.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -63,7 +63,8 @@ jobs:
             --tests "com.airoleplay.app.UploadSheetShot" \
             --tests "com.airoleplay.app.CharCardTest" \
             --tests "com.airoleplay.app.LoreBookTest" \
-            --tests "com.airoleplay.app.ProactiveTest"
+            --tests "com.airoleplay.app.ProactiveTest" \
+            --tests "com.airoleplay.app.GroupSplitTest"
 
       - name: Decode signing keystore
         env:
@@ -126,7 +127,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.43.0：补齐 P1 四项。角色卡支持 SillyTavern V1/V2/V3 导入导出（JSON 与 PNG chara/ccv3，多开场、补充指令、character_book 转世界书）；世界书支持关键词条目、常驻、优先级与预算，命中才注入；新增主动消息（默认关闭，可调间隔、免打扰与每日上限，本地通知+生成失败兜底）；角色编辑页补旁白三类标注说明。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.44.0：修多人对话的对话分割。三人以上群聊也会把每位成员的完整设定带进提示词；输出统一用 <turn name="角色名"> 分段，兼容旧的「角色名：」写法，记不下标点/加粗/括号动作/名单外的名字都不再串到上一位；群聊历史补上说话人前缀；流式阶段就按发言段显示；旁白单独成气泡，不再冒充成员。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

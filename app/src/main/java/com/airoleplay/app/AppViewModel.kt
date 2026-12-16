@@ -41,6 +41,8 @@ import com.airoleplay.app.data.newId
 import com.airoleplay.app.domain.ContextMeter
 import com.airoleplay.app.domain.ContextReport
 import com.airoleplay.app.domain.DaySkip
+import com.airoleplay.app.domain.GroupSegment
+import com.airoleplay.app.domain.GroupSplit
 import com.airoleplay.app.domain.ImagePrompt
 import com.airoleplay.app.domain.Impersonate
 import com.airoleplay.app.domain.ImageTranslate
@@ -395,6 +397,9 @@ class AppViewModel @JvmOverloads constructor(
     var activeChatId by mutableStateOf<String?>(null)
         private set
     var streamingText by mutableStateOf("")
+        private set
+    /** 群聊流式阶段已切好的发言段；为空时按单气泡显示。 */
+    var streamingSegments by mutableStateOf<List<GroupSegment>>(emptyList())
         private set
     var generating by mutableStateOf(false)
         private set
@@ -920,7 +925,7 @@ class AppViewModel @JvmOverloads constructor(
         )
         val charName = character?.name ?: group?.name ?: "角色"
         val player = store.profile.value
-        val history = buildHistory(chat.messages, store.save(chat.saveId)?.calendarStart) +
+        val history = buildHistory(chat.messages, store.save(chat.saveId)?.calendarStart, prefixSpeaker = ownerIsGroup) +
             ("system" to Impersonate.task(player.name))
 
         suggesting = true
@@ -1039,13 +1044,11 @@ class AppViewModel @JvmOverloads constructor(
     ): SystemPack {
         val memberIds = group?.memberIds.orEmpty()
         val memberNames = memberIds.mapNotNull { save?.character(it)?.name ?: store.character(it)?.name }
-        // 双人模式：恰好两个成员时启用。每人带自己的状态值进提示词，
-        // 这样模型写出来的两组数值才各自对得上人。
-        val duo = if (ownerIsGroup && memberIds.size == 2) {
+        // 群聊成员每人带整张卡：3.30.0 只给双人传了人设，三人以上一直只有名字，
+        // 模型只能凭名字瞎编，玩家写的性格、口吻、禁忌全部失效，也更容易写错说话人。
+        val groupMembers = if (ownerIsGroup) {
             memberIds.mapNotNull { id ->
                 val c = save?.character(id) ?: store.character(id) ?: return@mapNotNull null
-                // 整张卡都要带上：3.30.0 只传了名字和状态，两个角色的人设一个字都没进提示词，
-                // 模型只能凭名字瞎编，玩家在角色卡里写的性格与禁忌全部失效。
                 DuoMember(
                     name = c.name,
                     state = save?.stateOf(id) ?: c.state,
@@ -1061,6 +1064,8 @@ class AppViewModel @JvmOverloads constructor(
                 )
             }
         } else emptyList()
+        // 双人模式：恰好两个成员时启用独立状态值。
+        val duo = if (ownerIsGroup && memberIds.size == 2) groupMembers else emptyList()
         val memberLooks = memberIds
             .mapNotNull { id ->
                 val c = save?.character(id) ?: store.character(id)
@@ -1139,6 +1144,7 @@ class AppViewModel @JvmOverloads constructor(
             event = event,
             duo = duo,
             duoRelation = group?.desc.orEmpty(),
+            members = groupMembers,
             loreScan = loreScan
         )
         return SystemPack(text, pickedMemories.size, pickedMemories.count { it.pinned }, coreText.length)
@@ -1197,14 +1203,14 @@ class AppViewModel @JvmOverloads constructor(
         val eventText = cloud.rollEvent(character?.tplId ?: 0L, chat.id)?.text
 
         val pack = systemPack(chat, save, character, group, state, promptDay, promptMinute, text, ownerIsGroup, eventText)
-        // 双人模式的成员名单：生成完要拿它体检输出，不合格就重试一次
+        // 群聊成员名单：生成完拿它体检输出（双人、三人以上都走这里），不合格重试一次
         val duoNames = if (ownerIsGroup) {
             group?.memberIds.orEmpty().mapNotNull { save?.character(it)?.name ?: store.character(it)?.name }
         } else emptyList()
         val system = pack.text
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
-        val history = buildHistory(historyMessages, save?.calendarStart)
+        val history = buildHistory(historyMessages, save?.calendarStart, prefixSpeaker = ownerIsGroup)
         // 作者注释插在历史末尾：越靠近生成位置，指令权重越高。
         // 它不写进 chat.messages —— 写进去下一轮就成了「说过的话」，会被当成剧情复述。
         val roundsNow = base.messages.count { it.role == "user" }
@@ -1214,13 +1220,14 @@ class AppViewModel @JvmOverloads constructor(
         // 玩家消息里的（）是旁白，不是对角色说的话。必须在输入端打标：
         // 只靠 system 里的一条规则，模型仍会把旁白当成「玩家告诉她的信息」。
         var promptUser = Prompt.annotateUser(text)
-        if (group != null) {
-            val mentioned = group.memberIds
+        val mentionedNames = if (group != null) {
+            group.memberIds
                 .mapNotNull { id -> save?.character(id) ?: store.character(id) }
                 .filter { text.contains("@" + it.name) }
-            if (mentioned.isNotEmpty()) {
-                promptUser += "\n\n（本轮只让 ${mentioned.joinToString("、") { it.name }} 回应，其他人保持沉默）"
-            }
+                .map { it.name }
+        } else emptyList()
+        if (mentionedNames.isNotEmpty()) {
+            promptUser += "\n\n（本轮只让 ${mentionedNames.joinToString("、")} 回应，其他人保持沉默）"
         }
 
         // 量一遍这一轮到底发了什么。放在真正发起请求之前，数字和接下来
@@ -1252,6 +1259,7 @@ class AppViewModel @JvmOverloads constructor(
 
         generating = true
         streamingText = ""
+        streamingSegments = emptyList()
         val sb = StringBuilder()
         liveBuf = sb
         liveChatId = chat.id
@@ -1287,23 +1295,44 @@ class AppViewModel @JvmOverloads constructor(
                     val now = System.currentTimeMillis()
                     if (now - lastPush >= 50) {
                         lastPush = now
+                        val segs = if (duoNames.isNotEmpty()) {
+                            GroupSplit.parse(shown, duoNames, store.profile.value.name).segments
+                        } else emptyList()
                         viewModelScope.launch(Dispatchers.Main) {
-                            if (seq == turnSeq) streamingText = shown
+                            if (seq == turnSeq) {
+                                streamingText = shown
+                                streamingSegments = segs
+                            }
                         }
                     }
                 }
-                // 双人：先体检，不合格就带着问题重试一次。
+                // 群聊先体检，不合格就带着问题重试一次。
                 // 串台一旦写进历史，后面每一轮都带着它往下滚，必须在进历史之前拦掉。
                 var finalRaw = sb.toString()
-                val problem = if (seq == turnSeq) Prompt.duoProblem(finalRaw, duoNames) else null
+                val problem = if (seq == turnSeq) {
+                    when {
+                        duoNames.size == 2 -> Prompt.duoProblem(finalRaw, duoNames)
+                        duoNames.size > 2 -> GroupSplit.problem(
+                            Prompt.splitState(finalRaw).first,
+                            duoNames,
+                            mentionedNames,
+                            store.profile.value.name
+                        )
+                        else -> null
+                    }
+                } else null
                 if (problem != null) {
                     val retry = StringBuilder()
+                    val retryRule = if (duoNames.size == 2) {
+                        "请重写这一轮，严格按【输出格式】给出两个人各自的 <turn> 段，不要解释。"
+                    } else {
+                        "请重写这一轮，严格按【输出格式】用 <turn name=\"角色名\"> 分段写出各成员的段落，不要解释。"
+                    }
                     runCatching {
                         llm.stream(
                             cfgNow, system,
                             historyWithNote + ("user" to
-                                "你上一轮的输出不合格：$problem\n" +
-                                "请重写这一轮，严格按【输出格式】给出两个人各自的 <turn> 段，不要解释。"),
+                                "你上一轮的输出不合格：$problem\n$retryRule"),
                             promptUser
                         ) { chunk -> retry.append(chunk) }
                     }
@@ -1349,6 +1378,7 @@ class AppViewModel @JvmOverloads constructor(
                 if (seq == turnSeq) {
                     generating = false
                     streamingText = ""
+                    streamingSegments = emptyList()
                     genJob = null
                 }
                 saveNow()
@@ -1830,6 +1860,17 @@ class AppViewModel @JvmOverloads constructor(
         }
         val character = save?.character(ownerId) ?: store.character(ownerId)
         val group = save?.group ?: store.group(ownerId)
+        // 群聊先按协议/名字前缀切好：后面时间、约定、记忆、消息都只吃去掉标签的纯正文，
+        // 避免 <turn>、名字前缀漏进记忆或干扰正则。
+        val groupMembers = if (isGroup && group != null) {
+            group.memberIds.mapNotNull { save?.character(it) ?: store.character(it) }
+        } else emptyList()
+        val groupSplitResult = if (isGroup && group != null) {
+            GroupSplit.parse(visible, groupMembers.map { it.name }, store.profile.value.name)
+        } else null
+        val replyText = groupSplitResult?.segments
+            ?.joinToString("\n") { it.text }
+            ?.takeIf { it.isNotBlank() } ?: visible
         val state = save?.state ?: character?.state ?: group?.state ?: CharState()
         val delta = parsed ?: Prompt.fallbackDelta(userText, state)
         var newState = Prompt.apply(state, delta, character?.stats.orEmpty())
@@ -1848,7 +1889,7 @@ class AppViewModel @JvmOverloads constructor(
         // 同一轮只结算一次：重试、中止后重发时 rounds 没变，不能再加一天
         val already = last != null && rounds <= last
         val crossedByText =
-            !already && (byUser || (DaySkip.hit(visible) && DaySkip.shouldSettle(rounds, last)))
+            !already && (byUser || (DaySkip.hit(replyText) && DaySkip.shouldSettle(rounds, last)))
         // prompt 是 startTurn 按「当时的天数」构建的。模型单方面推进的那一轮，
         // 强提示并没有真的注入过，所以 noticedDay 必须按 promptDay 记，
         // 否则到期提醒会在没人看见的情况下被标成「已提过」。
@@ -1876,7 +1917,7 @@ class AppViewModel @JvmOverloads constructor(
         val advance = delta.t.takeIf { it > 0 }?.coerceAtMost(StoryClock.MAX_MODEL_STEP_MINUTES)
             ?: StoryClock.parseDuration(userText)
             ?: StoryClock.parseDuration(
-                visible,
+                replyText,
                 allowDays = false,
                 capMinutes = StoryClock.MAX_MODEL_STEP_MINUTES
             )
@@ -1918,7 +1959,7 @@ class AppViewModel @JvmOverloads constructor(
         }
 
         // 新约定：模型给了就用，没给走本地正则兜底。兜底只认字面时间词，宁可漏。
-        val found = planFrom(delta) ?: PlanBook.extract(userText) ?: PlanBook.extract(visible)
+        val found = planFrom(delta) ?: PlanBook.extract(userText) ?: PlanBook.extract(replyText)
         if (found != null) {
             plans = PlanBook.add(
                 plans,
@@ -1996,11 +2037,17 @@ class AppViewModel @JvmOverloads constructor(
 
         val newMessages = mutableListOf<ChatMessage>()
         if (isGroup && group != null) {
-            val segs = splitGroup(visible, group, save)
+            // 未归属的旁白单独成气泡（speaker=null, speakerName="旁白"），绝不塞给某位成员。
+            val byName = groupMembers.associateBy { it.name }
+            val segs: List<Pair<Character?, String>> = groupSplitResult?.segments
+                .orEmpty()
+                .map { seg -> seg.speaker?.let { byName[it] } to seg.text.trim() }
+                .filter { it.second.isNotBlank() }
+                .ifEmpty { listOf(null to replyText) }
             segs.forEachIndexed { idx, (speaker, body) ->
                 newMessages += ChatMessage(
                     id = newId("m_"), role = "ai", text = body,
-                    speakerId = speaker?.id, speakerName = speaker?.name,
+                    speakerId = speaker?.id, speakerName = speaker?.name ?: "旁白",
                     card = if (idx == segs.lastIndex) card else null,
                     ts = now + idx, partial = partial, day = day
                 )
@@ -2019,10 +2066,12 @@ class AppViewModel @JvmOverloads constructor(
         // 自动朗读：只读「当前正开着的这段对话」的新回复。
         // 后台生成完时用户可能已经切走，突然出声比不读更打扰。
         if (!partial && chat.id == activeChatId && store.ttsConfig.value.auto) {
-            newMessages.lastOrNull { it.text.isNotBlank() }?.let { speakMessage(it) }
+            // 旁白没有 speakerId，不自动朗读；群聊最后一段是旁白时往前找成员台词
+            newMessages.lastOrNull { it.text.isNotBlank() && (!isGroup || it.speakerId != null) }
+                ?.let { speakMessage(it) }
         }
 
-        maybeRemember(updated, userText, visible, newState)
+        maybeRemember(updated, userText, replyText, newState)
         return true
     }
 
@@ -2292,36 +2341,6 @@ class AppViewModel @JvmOverloads constructor(
         return true
     }
 
-    private fun splitGroup(text: String, group: GroupChat, save: SaveSlot? = null): List<Pair<Character?, String>> {
-        val members = group.memberIds.mapNotNull { save?.character(it) ?: store.character(it) }
-        val result = mutableListOf<Pair<Character?, String>>()
-        var current: Character? = null
-        val buffer = StringBuilder()
-        text.lines().forEach { line ->
-            val trimmed = line.trim()
-            if (trimmed.isEmpty()) return@forEach
-            val hit = members.firstOrNull { m ->
-                trimmed.startsWith("${m.name}：") || trimmed.startsWith("${m.name}:") ||
-                    trimmed.startsWith("【${m.name}】")
-            }
-            if (hit != null) {
-                if (buffer.isNotBlank()) result += current to buffer.toString().trim()
-                buffer.clear()
-                current = hit
-                buffer.append(
-                    trimmed.removePrefix("${hit.name}：").removePrefix("${hit.name}:")
-                        .removePrefix("【${hit.name}】").trim()
-                )
-            } else {
-                if (buffer.isNotEmpty()) buffer.append("\n")
-                buffer.append(trimmed)
-            }
-        }
-        if (buffer.isNotBlank()) result += current to buffer.toString().trim()
-        if (result.isEmpty()) return listOf(members.firstOrNull() to text.trim())
-        return result
-    }
-
     private fun worldsOf(character: Character?, group: GroupChat?, save: SaveSlot? = null): List<World> {
         val ids = buildSet {
             character?.worldRefs?.let { addAll(it) }
@@ -2335,7 +2354,8 @@ class AppViewModel @JvmOverloads constructor(
     /** 拼历史。internal 是为了让测试能直接验「隐藏的消息不进 prompt」。 */
     internal fun buildHistory(
         messages: List<ChatMessage>,
-        calendarStart: Int? = null
+        calendarStart: Int? = null,
+        prefixSpeaker: Boolean = false
     ): List<Pair<String, String>> {
         // 先滤掉「对模型不存在」的消息，再取最近 24 条。
         // 顺序不能反：隐藏的消息如果也占窗口名额，用户藏掉几轮之后，
@@ -2353,7 +2373,12 @@ class AppViewModel @JvmOverloads constructor(
             if (TextRepair.looksBroken(body)) body = "（这一轮回复当时编码损坏，内容已无法读取）"
             if (body.isEmpty() || m.failed) continue
             // 历史里的旁白同样要打标：前面那轮她「不该知道」的事，不能到下一轮又想起来
-            val text = if (m.role == "user") Prompt.annotateUser(body) else body
+            // 群聊每条 ai 气泡前面补上说话人：不然模型看到一串没署名的 assistant 消息，
+            // 根本分不清上一句是谁说的，下一轮更容易串台。
+            val speakerPrefix = if (prefixSpeaker && m.role != "user") {
+                m.speakerName?.trim()?.takeIf { it.isNotEmpty() }?.let { "$it：" }.orEmpty()
+            } else ""
+            val text = if (m.role == "user") Prompt.annotateUser(body) else speakerPrefix + body
             // 跨日处插入日期戳：模型能看出这段对话跨了几天，而不是把 24 条当成同一天。
             // 同一段连续日期只在第一条前标一次；旧消息没有 day（0）就不标，避免干扰老数据。
             var stamped = text

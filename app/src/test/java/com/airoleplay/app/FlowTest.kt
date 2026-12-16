@@ -268,6 +268,71 @@ class FlowTest {
         assertTrue(bodyText.contains("本轮只让 莉薇娅、沈夜 回应"))
     }
 
+    /**
+     * 三人以上群聊：成员完整设定必须进提示词，输出按 <turn> 拆成各自的气泡，
+     * 下一轮历史里每句都带说话人前缀，模型才不会再串台。
+     */
+    @Test
+    fun groupTurnUsesMemberCardsAndTurnProtocol() {
+        val reply = "<state>{\"m\":2,\"d\":1,\"de\":0,\"shame\":0,\"reason\":\"气氛缓和\"}</state>\n" +
+            "<turn name=\"莉薇娅\">*把湿外套挂好*「先进来。」</turn>\n" +
+            "<turn name=\"沈夜\">「热水在炉子上。」</turn>"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply)))
+
+        val chatId = vm.startChat("g_nightboat", "夜航船")
+        vm.sendMessage("@莉薇娅 @沈夜 外面雨太大了")
+        assertTrue(pumpUntil { !vm.generating })
+
+        val chat = vm.store.chat(chatId)!!
+        val ai = chat.messages.filter { it.role == "ai" }.drop(1)
+        assertEquals(2, ai.size)
+        assertEquals("莉薇娅", ai[0].speakerName)
+        assertEquals("沈夜", ai[1].speakerName)
+        assertTrue(ai[0].text.contains("湿外套"))
+        assertTrue(ai[1].text.contains("热水"))
+        assertNotNull(ai.last().card)
+        assertTrue(ai[0].card == null)
+
+        val body1 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertTrue("三人群聊要带每位成员的完整设定", body1.contains("【各人设定】"))
+        assertTrue(body1.contains("星港最年轻的引航员"))
+        assertTrue(body1.contains("旧书店的第二代主人"))
+        assertTrue("输出格式要示范 <turn>", body1.contains("<turn name="))
+
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply)))
+        vm.sendMessage("那我不客气了")
+        assertTrue(pumpUntil { !vm.generating })
+        val body2 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertTrue("群聊历史要带说话人前缀", body2.contains("莉薇娅："))
+        assertTrue(body2.contains("沈夜："))
+    }
+
+    /** 模型写出名单外的说话人时，带着问题重试一次，不能把话塞给上一位。 */
+    @Test
+    fun groupRetriesUnknownSpeakerOnce() {
+        val bad = "<state>{\"m\":1,\"d\":0,\"de\":0,\"shame\":0}</state>\n" +
+            "<turn name=\"路人甲\">外面雨很大。</turn>"
+        val good = "<state>{\"m\":1,\"d\":0,\"de\":0,\"shame\":0}</state>\n" +
+            "<turn name=\"莉薇娅\">*看了一眼门口*「先进来。」</turn>"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(bad)))
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(good)))
+
+        val chatId = vm.startChat("g_nightboat", "夜航船")
+        vm.sendMessage("@莉薇娅 外面雨太大了")
+        assertTrue(pumpUntil { !vm.generating })
+
+        val req1 = server.takeRequest(2, TimeUnit.SECONDS)!!
+        val req2 = server.takeRequest(2, TimeUnit.SECONDS)!!
+        assertTrue(req1.body.readUtf8().contains("外面雨太大了"))
+        val retryBody = req2.body.readUtf8()
+        assertTrue(retryBody.contains("不存在的角色名"))
+
+        val ai = vm.store.chat(chatId)!!.messages.filter { it.role == "ai" }.drop(1)
+        assertEquals(1, ai.size)
+        assertEquals("莉薇娅", ai.last().speakerName)
+        assertTrue(ai.last().text.contains("先进来"))
+    }
+
     @Test
     fun claudeTurn() {
         vm.saveConfig(

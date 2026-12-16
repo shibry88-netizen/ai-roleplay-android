@@ -1163,6 +1163,49 @@ private fun TypingRow(character: Character?, group: GroupChat?) {
 
 @Composable
 private fun StreamingRow(vm: AppViewModel, character: Character?, group: GroupChat?) {
+    val segs = if (group != null) vm.streamingSegments else emptyList()
+    if (group != null && segs.isNotEmpty()) {
+        // 生成过程中就按发言段展示：说话人标签和气泡与落库后一致，结束时不再突然重排。
+        Column(Modifier.fillMaxWidth()) {
+            segs.forEachIndexed { idx, seg ->
+                val speaker = seg.speaker?.let { name ->
+                    group.memberIds
+                        .mapNotNull { vm.store.character(it) }
+                        .firstOrNull { it.name == name }
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                    Avatar(
+                        speaker?.emoji ?: "✦",
+                        speaker?.avatar,
+                        speaker?.accent ?: 1,
+                        28,
+                        Modifier.padding(top = 3.dp)
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            seg.speaker ?: "旁白",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.GoldDeep, letterSpacing = 0.5.sp)
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
+                                .background(Ink.Bubble)
+                                .border(1.dp, Ink.LineSoft, RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
+                                .padding(horizontal = 14.dp, vertical = 11.dp)
+                        ) {
+                            Text(
+                                seg.text + if (idx == segs.lastIndex) "▍" else "",
+                                style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.Text, lineHeight = 23.sp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         Avatar(character?.emoji ?: "✦", character?.avatar, character?.accent ?: 1, 28, Modifier.padding(top = 3.dp))
         Spacer(Modifier.width(9.dp))
@@ -1182,7 +1225,8 @@ private fun StreamingRow(vm: AppViewModel, character: Character?, group: GroupCh
                     .padding(horizontal = 14.dp, vertical = 11.dp)
             ) {
                 Text(
-                    vm.streamingText.ifBlank { "…" } + "▍",
+                    // 群聊还没切出完整发言段时只显示省略号，避免半截 <turn> 标签闪出来
+                    (if (group != null) "…" else vm.streamingText.ifBlank { "…" }) + "▍",
                     style = TextStyle(fontFamily = Body, fontSize = 14.sp, color = Ink.Text, lineHeight = 23.sp)
                 )
             }

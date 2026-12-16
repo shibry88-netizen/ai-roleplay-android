@@ -44,6 +44,9 @@ class Store(context: Context) {
     private val _ttsConfig = MutableStateFlow(loadTtsConfig())
     val ttsConfig: StateFlow<TtsConfig> = _ttsConfig.asStateFlow()
 
+    private val _proactiveConfig = MutableStateFlow(loadProactiveConfig())
+    val proactiveConfig: StateFlow<ProactiveConfig> = _proactiveConfig.asStateFlow()
+
     private val _profile = MutableStateFlow(loadProfile())
     val profile: StateFlow<PlayerProfile> = _profile.asStateFlow()
 
@@ -198,6 +201,22 @@ class Store(context: Context) {
     fun saveTtsConfig(cfg: TtsConfig) {
         _ttsConfig.value = cfg
         configPrefs.edit().putString("tts_config", json.encodeToString(TtsConfig.serializer(), cfg)).apply()
+    }
+
+    // ---------- 主动消息 ----------
+
+    private fun loadProactiveConfig(): ProactiveConfig {
+        val raw = configPrefs.getString("proactive_config", null) ?: return ProactiveConfig()
+        return try {
+            json.decodeFromString<ProactiveConfig>(raw)
+        } catch (t: Throwable) {
+            ProactiveConfig()
+        }
+    }
+
+    fun saveProactiveConfig(cfg: ProactiveConfig) {
+        _proactiveConfig.value = cfg
+        configPrefs.edit().putString("proactive_config", json.encodeToString(ProactiveConfig.serializer(), cfg)).apply()
     }
 
     // ---------- 前置文档 ----------

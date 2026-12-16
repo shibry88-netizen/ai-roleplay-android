@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.airoleplay.app.AppViewModel
+import com.airoleplay.app.data.LoreEntry
 import com.airoleplay.app.data.World
 import com.airoleplay.app.data.newId
 import com.airoleplay.app.ui.components.Backdrop
@@ -77,6 +80,8 @@ fun WorldEditScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
         )
     }
     var confirmDelete by remember { mutableStateOf(false) }
+    var entryDialog by remember { mutableStateOf(false) }
+    var editingEntry by remember { mutableStateOf<LoreEntry?>(null) }
     val refs = data.characters.count { it.worldRefs.contains(draft.id) }
     val ruleCount = draft.rule.lines().count { it.isNotBlank() }
 
@@ -261,6 +266,113 @@ fun WorldEditScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
                     Spacer(Modifier.height(JingSpace.xl))
                 }
 
+                // ── 分组三：关键词条目 ──
+                item {
+                    JingGroupCard(title = "关键词条目", caption = "命中才注入，省 token；对齐角色卡 character_book") {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(
+                                "常驻条目每轮都在；其余条目在主关键词出现时激活（开「选择性」还要同时命中次要关键词）。预算用完时先丢优先级低的条目。",
+                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint, lineHeight = 17.sp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("预算", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim))
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    "${draft.loreBudget} 字",
+                                    style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
+                                )
+                            }
+                            Slider(
+                                value = draft.loreBudget.toFloat(),
+                                onValueChange = { v ->
+                                    draft = draft.copy(loreBudget = (v.toInt() / 100 * 100).coerceIn(200, 4000))
+                                },
+                                valueRange = 200f..4000f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Ink.Gold,
+                                    activeTrackColor = Ink.Gold,
+                                    inactiveTrackColor = Ink.SurfaceMax
+                                )
+                            )
+                            if (draft.entries.isEmpty()) {
+                                Text(
+                                    "还没有条目。可以把长设定拆成「地点 / 人物 / 事件」几条，写清关键词。",
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint, lineHeight = 17.sp)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                draft.entries.forEach { e ->
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Ink.Surface)
+                                            .border(1.dp, Ink.LineSoft, RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                editingEntry = e
+                                                entryDialog = true
+                                            }
+                                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    e.name.ifBlank { e.keys.firstOrNull() ?: "未命名条目" },
+                                                    style = TextStyle(
+                                                        fontFamily = Body, fontSize = 12.5.sp,
+                                                        color = if (e.enabled) Ink.Text else Ink.TextFaint
+                                                    )
+                                                )
+                                                if (e.constant) {
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("常驻", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
+                                                }
+                                                if (e.selective) {
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("选择性", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextDim))
+                                                }
+                                            }
+                                            Text(
+                                                (if (e.constant) "每轮" else e.keys.joinToString(" / ").ifBlank { "（无关键词）" }) +
+                                                    " · 优先级 ${e.order} · ${e.content.length} 字",
+                                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            "删",
+                                            Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    draft = draft.copy(entries = draft.entries.filterNot { it.id == e.id })
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .border(1.dp, Ink.Gold.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        editingEntry = LoreEntry(id = newId("l_"), order = 100)
+                                        entryDialog = true
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 7.dp)
+                            ) {
+                                Text("＋ 新建条目", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(JingSpace.xl))
+                }
+
                 item {
                     PrimaryButton(if (isNew) "创建世界" else "保存修改") { saveAndExit() }
                     Spacer(Modifier.height(12.dp))
@@ -305,6 +417,142 @@ fun WorldEditScreen(vm: AppViewModel, id: String, onBack: () -> Unit) {
                 }) { Text("删除", color = Ink.Rose) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消", color = Ink.TextDim) } }
+        )
+    }
+
+    if (entryDialog) {
+        editingEntry?.let { entry ->
+            LoreEntryDialog(
+                entry = entry,
+                onDismiss = { entryDialog = false },
+                onDelete = {
+                    draft = draft.copy(entries = draft.entries.filterNot { it.id == entry.id })
+                    entryDialog = false
+                },
+                onSave = { saved ->
+                    val exists = draft.entries.any { it.id == saved.id }
+                    draft = draft.copy(
+                        entries = if (exists) draft.entries.map { if (it.id == saved.id) saved else it }
+                        else draft.entries + saved
+                    )
+                    entryDialog = false
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoreEntryDialog(
+    entry: LoreEntry,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+    onSave: (LoreEntry) -> Unit
+) {
+    var name by remember(entry.id) { mutableStateOf(entry.name) }
+    var keysText by remember(entry.id) { mutableStateOf(entry.keys.joinToString("，")) }
+    var secondaryText by remember(entry.id) { mutableStateOf(entry.secondaryKeys.joinToString("，")) }
+    var content by remember(entry.id) { mutableStateOf(entry.content) }
+    var constant by remember(entry.id) { mutableStateOf(entry.constant) }
+    var selective by remember(entry.id) { mutableStateOf(entry.selective) }
+    var enabled by remember(entry.id) { mutableStateOf(entry.enabled) }
+    var orderText by remember(entry.id) { mutableStateOf(entry.order.toString()) }
+    var error by remember(entry.id) { mutableStateOf<String?>(null) }
+
+    fun splitKeys(s: String): List<String> =
+        s.split(Regex("[,，、;；\\n]+")).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Ink.SurfaceHi,
+        titleContentColor = Ink.Text,
+        textContentColor = Ink.TextDim,
+        title = { Text(if (entry.name.isBlank() && entry.content.isBlank()) "新建条目" else "编辑条目", fontFamily = Display) },
+        text = {
+            Column {
+                JingField("名称", name, { name = it }, placeholder = "例如：雾港旧灯塔", singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                JingField(
+                    "主关键词", keysText, { keysText = it },
+                    placeholder = "旧灯塔，渡口，钟楼（逗号或顿号分隔）",
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                JingField(
+                    "次要关键词", secondaryText, { secondaryText = it },
+                    placeholder = "只有打开「选择性」才生效，需同时命中",
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                JingField(
+                    "条目内容", content, { content = it },
+                    placeholder = "命中后注入提示词的设定正文。",
+                    minHeight = 90
+                )
+                Spacer(Modifier.height(8.dp))
+                JingField(
+                    "优先级", orderText, { orderText = it.filter { ch -> ch.isDigit() }.take(4) },
+                    placeholder = "数字越大越靠后、优先级越高",
+                    singleLine = true
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    ToggleChip("常驻", constant) { constant = it }
+                    ToggleChip("选择性", selective) { selective = it }
+                    ToggleChip("启用", enabled) { enabled = it }
+                }
+                error?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose))
+                }
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = onDelete) { Text("删除", color = Ink.Rose) }
+                TextButton(onClick = {
+                    val body = content.trim()
+                    val keys = splitKeys(keysText)
+                    if (body.isEmpty()) {
+                        error = "内容不能为空"
+                        return@TextButton
+                    }
+                    if (!constant && keys.isEmpty()) {
+                        error = "写一个主关键词，或者打开「常驻」"
+                        return@TextButton
+                    }
+                    onSave(
+                        entry.copy(
+                            name = name.trim().take(60),
+                            keys = keys.take(20),
+                            secondaryKeys = splitKeys(secondaryText).take(20),
+                            selective = selective,
+                            constant = constant,
+                            content = body.take(4000),
+                            order = orderText.toIntOrNull() ?: 100,
+                            enabled = enabled
+                        )
+                    )
+                }) { Text("保存", color = Ink.Gold) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = Ink.TextDim) } }
+    )
+}
+
+@Composable
+private fun ToggleChip(label: String, selected: Boolean, onClick: (Boolean) -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) Ink.Gold.copy(alpha = 0.18f) else Ink.Surface)
+            .border(1.dp, if (selected) Ink.Gold else Ink.LineSoft, RoundedCornerShape(999.dp))
+            .clickable { onClick(!selected) }
+            .padding(horizontal = 11.dp, vertical = 5.dp)
+    ) {
+        Text(
+            label,
+            style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = if (selected) Ink.Gold else Ink.TextDim)
         )
     }
 }

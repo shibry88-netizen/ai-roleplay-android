@@ -1,5 +1,9 @@
 package com.airoleplay.app.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,7 +47,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ImageStore
+import com.airoleplay.app.data.World
 import com.airoleplay.app.data.newId
+import com.airoleplay.app.domain.CharCard
 import com.airoleplay.app.domain.TagDict
 import com.airoleplay.app.ui.components.Avatar
 import com.airoleplay.app.ui.components.Backdrop
@@ -60,6 +66,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import java.io.ByteArrayOutputStream
 
 @Composable
 fun CharacterEditScreen(
@@ -85,6 +92,7 @@ fun CharacterEditScreen(
         )
     }
     var quickText by remember(id) { mutableStateOf(draft.quickReplies.joinToString("\n")) }
+    var altText by remember(id) { mutableStateOf(draft.altGreetings.joinToString("\n---\n")) }
     val context = LocalContext.current
     var askingScope by remember { mutableStateOf(false) }
 
@@ -96,6 +104,8 @@ fun CharacterEditScreen(
         val final = draft.copy(
             name = name,
             tagline = draft.tagline.trim(),
+            altGreetings = altText.split(Regex("(?m)^\\s*---\\s*$"))
+                .map { it.trim() }.filter { it.isNotEmpty() },
             quickReplies = quickText.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
         )
         vm.saveCharacterScoped(final, scope)
@@ -128,6 +138,72 @@ fun CharacterEditScreen(
             val path = ImageStore.import(context, uri)
             if (path != null) draft = draft.copy(avatar = path)
         }
+    }
+
+    fun draftWorlds(): List<World> = data.worlds.filter { draft.worldRefs.contains(it.id) }
+
+    val cardImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull()
+        if (bytes == null || bytes.isEmpty()) {
+            vm.say("这个文件读不出来")
+            return@rememberLauncherForActivityResult
+        }
+        if (bytes.size > 20 * 1024 * 1024) {
+            vm.say("文件太大了，不像是角色卡")
+            return@rememberLauncherForActivityResult
+        }
+        val user = vm.store.profile.value.name.ifBlank { "你" }
+        val res = CharCard.parse(bytes, draft.id, user)
+        if (res == null) {
+            vm.say("这不像角色卡（支持 V1/V2/V3 JSON 或 PNG）")
+            return@rememberLauncherForActivityResult
+        }
+        var next = res.character.copy(
+            id = draft.id,
+            accent = draft.accent,
+            avatar = draft.avatar,
+            createdAt = draft.createdAt,
+            builtIn = false
+        )
+        res.avatarPng?.let { png ->
+            ImageStore.saveCardAvatar(context, png)?.let { next = next.copy(avatar = it) }
+        }
+        res.world?.let { w ->
+            vm.saveWorld(w)
+            next = next.copy(worldRefs = (listOf(w.id) + next.worldRefs).distinct().take(5))
+        }
+        draft = next
+        quickText = next.quickReplies.joinToString("\n")
+        altText = next.altGreetings.joinToString("\n---\n")
+        vm.say(
+            "已导入「${next.name}」" +
+                (res.world?.let { "，附带世界书 ${it.entries.size} 条" } ?: "")
+        )
+    }
+
+    val cardJsonSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = CharCard.exportV2Json(draft, draftWorlds())
+        val ok = runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        }.getOrNull()
+        vm.say(if (ok != null) "角色卡 JSON 已导出" else "写不进去，换个位置再试")
+    }
+
+    val cardPngSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val bytes = buildCardPng(draft, draftWorlds())
+        if (bytes == null) {
+            vm.say("导出 PNG 失败")
+            return@rememberLauncherForActivityResult
+        }
+        val ok = runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+        }.getOrNull()
+        vm.say(if (ok != null) "角色卡 PNG 已导出（${bytes.size / 1024} KB）" else "写不进去，换个位置再试")
     }
 
     Backdrop {
@@ -237,14 +313,16 @@ fun CharacterEditScreen(
                                         .clip(RoundedCornerShape(999.dp))
                                         .border(1.dp, Ink.Line, RoundedCornerShape(999.dp))
                                         .clickable {
-                                            draft = tpl.copy(
-                                                id = draft.id,
-                                                name = tpl.name + "·新",
-                                                builtIn = false,
-                                                avatar = null,
-                                                createdAt = System.currentTimeMillis()
-                                            )
-                                            quickText = draft.quickReplies.joinToString("\n")
+                                        val picked = tpl.copy(
+                                            id = draft.id,
+                                            name = tpl.name + "·新",
+                                            builtIn = false,
+                                            avatar = null,
+                                            createdAt = System.currentTimeMillis()
+                                        )
+                                        draft = picked
+                                        quickText = picked.quickReplies.joinToString("\n")
+                                        altText = picked.altGreetings.joinToString("\n---\n")
                                         }
                                         .padding(horizontal = 13.dp, vertical = 7.dp)
                                 ) {
@@ -257,6 +335,42 @@ fun CharacterEditScreen(
                         }
                         Spacer(Modifier.height(20.dp))
                     }
+                }
+
+                item {
+                    Label("角色卡")
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "支持 SillyTavern V1 / V2 / V3：JSON 与内嵌 chara / ccv3 的 PNG 都能导入；导出会带上多开场、补充设定和引用的世界书条目。",
+                        style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint, lineHeight = 17.sp)
+                    )
+                    Spacer(Modifier.height(9.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf<Triple<String, Boolean, () -> Unit>>(
+                            Triple("导入卡", true, { cardImporter.launch(arrayOf("application/json", "image/png", "text/plain", "*/*")) }),
+                            Triple("导出 JSON", false, { cardJsonSaver.launch("${draft.name.ifBlank { "character" }}.json") }),
+                            Triple("导出 PNG", false, { cardPngSaver.launch("${draft.name.ifBlank { "character" }}.png") })
+                        ).forEach { (label, primary, action) ->
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (primary) Ink.Gold else Ink.SurfaceHi)
+                                    .border(1.dp, if (primary) Ink.Gold else Ink.LineSoft, RoundedCornerShape(999.dp))
+                                    .clickable { action() }
+                                    .padding(horizontal = 13.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    style = TextStyle(
+                                        fontFamily = Body, fontSize = 12.sp,
+                                        color = if (primary) Ink.OnGold else Ink.Text,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
                 }
 
                 item {
@@ -302,6 +416,13 @@ fun CharacterEditScreen(
                     )
                     Spacer(Modifier.height(16.dp))
                     JingField(
+                        "备选开场", altText, { altText = it },
+                        placeholder = "角色卡的多开场会出现在这里；每段之间用 --- 分隔。\n新开对话时会随机选一条。",
+                        minHeight = 80,
+                        hint = "可留空"
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    JingField(
                         "对话示例", draft.example, { draft = draft.copy(example = it) },
                         placeholder = "用户：……\n她：……",
                         minHeight = 90,
@@ -314,6 +435,41 @@ fun CharacterEditScreen(
                         minHeight = 110,
                         hint = "优先级最高，用来纠正或临时加规则"
                     )
+                    Spacer(Modifier.height(18.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(
+                                "旁白怎么写",
+                                style = TextStyle(fontFamily = Display, fontSize = 14.sp, color = Ink.Text)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "你在消息里用圆括号（）写的不是台词，系统会自动分成三类喂给模型：",
+                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint, lineHeight = 17.sp)
+                            )
+                            Spacer(Modifier.height(9.dp))
+                            NarrationRow(
+                                "场外事实",
+                                "（东西都搬到新家了，天已经黑了）",
+                                "真的发生了，她必须当成既成事实，场景跟着更新"
+                            )
+                            NarrationRow(
+                                "她无从得知",
+                                "（趁她没发现，我偷偷订了两张票）",
+                                "她不在场或没察觉，一律不知道，之后也不得提起"
+                            )
+                            NarrationRow(
+                                "普通旁白",
+                                "（我把杯子轻轻放下）",
+                                "只表示不是说出口的话，她能不能感知看她在不在场"
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "自动判定的关键词：搬到 / 走进 / 到了 / 天亮 / 天黑 / 第二天… → 场外事实；偷偷 / 趁 / 没发现 / 心里 / 假装… → 她无从得知；其余为普通旁白。",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(16.dp))
                     JingField(
                         "快捷回复", quickText, { quickText = it },
@@ -465,6 +621,67 @@ fun CharacterEditScreen(
  * 中文会被翻成英文 tag，所以必须让用户看见翻译结果，否则他写了一堆中文
  * 以为生效了，实际进 CLIP 全是占位符。
  */
+@Composable
+private fun NarrationRow(title: String, example: String, desc: String) {
+    Column(Modifier.padding(bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Ink.SurfaceHi)
+                    .border(1.dp, Ink.LineSoft, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+                Text(title, style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.Gold))
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(example, style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim))
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(desc, style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 16.sp))
+    }
+}
+
+/** 生成 512px 见方的 PNG（有头像用头像，没有就用首字占位），再写入 chara / ccv3 文本块。 */
+private fun buildCardPng(c: Character, worlds: List<World>): ByteArray? {
+    val decoded = c.avatar?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
+    val base: Bitmap = try {
+        if (decoded != null) {
+            val side = maxOf(decoded.width, decoded.height)
+            val scale = 512f / side
+            val w = maxOf(1, (decoded.width * scale).toInt())
+            val h = maxOf(1, (decoded.height * scale).toInt())
+            Bitmap.createScaledBitmap(decoded, w, h, true).also { if (it !== decoded) decoded.recycle() }
+        } else {
+            val bmp = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            canvas.drawColor(android.graphics.Color.rgb(28, 24, 20))
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.rgb(232, 200, 140)
+                textSize = 220f
+                textAlign = Paint.Align.CENTER
+            }
+            val ch = c.name.trim().firstOrNull()?.toString() ?: "境"
+            canvas.drawText(ch, 256f, 256f - (paint.descent() + paint.ascent()) / 2f, paint)
+            bmp
+        }
+    } catch (t: Throwable) {
+        return null
+    }
+    val png = try {
+        val out = ByteArrayOutputStream()
+        base.compress(Bitmap.CompressFormat.PNG, 100, out)
+        out.toByteArray()
+    } catch (t: Throwable) {
+        return null
+    } finally {
+        base.recycle()
+    }
+    val v2 = CharCard.exportV2Json(c, worlds)
+    val v3 = CharCard.exportV3Json(c, worlds)
+    return CharCard.embedPng(png, v2, v3)
+}
+
 @Composable
 private fun LookTagsField(value: String, appearance: String, onChange: (String) -> Unit) {
     val auto = remember(appearance) { TagDict.autoTags(appearance) }

@@ -25,7 +25,9 @@ import com.airoleplay.app.data.ModelCatalog
 import com.airoleplay.app.data.ModelMeta
 import com.airoleplay.app.data.ModelOption
 import com.airoleplay.app.data.PlayerProfile
+import com.airoleplay.app.data.PendingProactive
 import com.airoleplay.app.data.Plan
+import com.airoleplay.app.data.ProactiveConfig
 import com.airoleplay.app.data.RawModel
 import com.airoleplay.app.data.SaveSlot
 import com.airoleplay.app.data.SkillItem
@@ -63,6 +65,8 @@ import com.airoleplay.app.net.LlmClient
 import com.airoleplay.app.net.UpdateClient
 import com.airoleplay.app.net.UpdateInfo
 import com.airoleplay.app.net.TtsSpeaker
+import com.airoleplay.app.work.ProactiveNotifier
+import com.airoleplay.app.work.ProactiveScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -114,6 +118,36 @@ class AppViewModel @JvmOverloads constructor(
     fun ttsConfig(): TtsConfig = store.ttsConfig.value
 
     fun saveTtsConfig(cfg: TtsConfig) = store.saveTtsConfig(cfg)
+
+    // ---------- 主动消息 ----------
+
+    fun proactiveConfig(): ProactiveConfig = store.proactiveConfig.value
+
+    fun saveProactiveConfig(cfg: ProactiveConfig) {
+        store.saveProactiveConfig(cfg)
+        ProactiveScheduler.sync(getApplication(), cfg)
+    }
+
+    /**
+     * 把后台生成的主动消息补进会话。App 启动和回到前台都调一次；
+     * 后台只写共享偏好，不碰存档文件，所以这里插入是幂等的（按消息 id 去重）。
+     */
+    fun consumePendingProactive() {
+        val pending = ProactiveNotifier.takePending(getApplication()) ?: return
+        val chat = store.chat(pending.chatId) ?: return
+        if (chat.messages.any { it.id == pending.id }) return
+        if (pending.text.isBlank()) return
+        val msg = ChatMessage(
+            id = pending.id,
+            role = "ai",
+            text = pending.text,
+            speakerId = chat.ownerId,
+            ts = pending.ts,
+            day = pending.day
+        )
+        store.upsertChat(chat.copy(messages = chat.messages + msg, updatedAt = pending.ts))
+        saveNow()
+    }
 
     /** 读一条消息。失败原因放在 tts.error，由界面统一提示一次。 */
     fun speakMessage(m: ChatMessage) {
@@ -184,10 +218,16 @@ class AppViewModel @JvmOverloads constructor(
 
     init {
         skills = store.skills()
+        consumePendingProactive()
         // quiet 只给测试用：单元测试里每个用例都会 new 一个 ViewModel，
         // 每个都发一遍更新检查、公告和自动同步收集器，几十个残留协程挂在主线程上，
         // 后面跑界面测试时 Espresso 会一直等不到 idle。
         if (!quiet) {
+            // 确保主动消息的周期任务跟当前开关一致（系统重启/升级后也能自愈）
+            runCatching {
+                val p = store.proactiveConfig.value
+                if (p.enabled) ProactiveScheduler.sync(getApplication(), p)
+            }
             // 连续改动只在停手 8 秒后推一次，避免每敲一个字都发请求
             viewModelScope.launch {
                 store.data.collectLatest {
@@ -527,10 +567,12 @@ class AppViewModel @JvmOverloads constructor(
 
     /** 开场白取自存档的设定快照，而不是模板 —— 模板改了不该影响正在玩的这一局。 */
     private fun greetingOf(save: SaveSlot): String {
-        save.primary?.let { return it.greeting }
-        val g = save.group ?: return ""
-        val first = g.memberIds.firstOrNull()?.let { save.character(it) }
-        return first?.greeting.orEmpty()
+        val c = save.primary ?: save.group?.let { g ->
+            g.memberIds.firstOrNull()?.let { save.character(it) }
+        } ?: return ""
+        // 导入了多开场（alternate_greetings）的角色卡：每次开新对话随机挑一条
+        val pool = (listOf(c.greeting) + c.altGreetings).map { it.trim() }.filter { it.isNotEmpty() }
+        return if (pool.isEmpty()) "" else pool.random()
     }
 
     fun deleteChat(id: String) {
@@ -1049,6 +1091,12 @@ class AppViewModel @JvmOverloads constructor(
         // 各挑一次的话，面板上的条数和实际注入的可能对不上（相关度打分不该跑两遍）。
         val pickedMemories = MemoryPick.pick(memoriesAll, query)
         val coreText = coreTextFor(save)
+        // 世界书只看最近几轮可见对话和本轮输入：聊到的新地点、新人物能把对应条目拉进来。
+        val loreScan = buildString {
+            chat.messages.filter { !it.hidden && it.image == null }.takeLast(6)
+                .forEach { appendLine(it.text) }
+            appendLine(query)
+        }
         val text = Prompt.build(
             name = character?.name ?: group?.name ?: "角色",
             desc = character?.desc ?: group?.desc.orEmpty(),
@@ -1090,7 +1138,8 @@ class AppViewModel @JvmOverloads constructor(
             plans = save?.plans.orEmpty(),
             event = event,
             duo = duo,
-            duoRelation = group?.desc.orEmpty()
+            duoRelation = group?.desc.orEmpty(),
+            loreScan = loreScan
         )
         return SystemPack(text, pickedMemories.size, pickedMemories.count { it.pinned }, coreText.length)
     }

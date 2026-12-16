@@ -1,5 +1,8 @@
 package com.airoleplay.app.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,6 +73,7 @@ import com.airoleplay.app.data.ImageConfig
 import com.airoleplay.app.data.ModelCatalog
 import com.airoleplay.app.data.ModelOption
 import com.airoleplay.app.data.PlayerProfile
+import com.airoleplay.app.data.ProactiveConfig
 import com.airoleplay.app.data.Store
 import com.airoleplay.app.data.SummaryConfig
 import com.airoleplay.app.domain.ImagePrompt
@@ -136,6 +140,7 @@ fun SettingsScreen(
 
     var summaryCfg by remember { mutableStateOf(vm.summaryConfig()) }
     var ttsCfg by remember { mutableStateOf(vm.ttsConfig()) }
+    var proactiveCfg by remember { mutableStateOf(vm.proactiveConfig()) }
     // 核心记忆的模型列表：以前只能手敲模型名，网关一换名就写错。现在和对话模型一样能拉。
     var summaryModels by remember { mutableStateOf<List<ModelOption>>(emptyList()) }
     var summaryLoading by remember { mutableStateOf(false) }
@@ -220,6 +225,10 @@ fun SettingsScreen(
         preDocChars = wrote
         preDocName = name
         preDocMsg = if (text.length > wrote) "超出上限，只保留前 $wrote 字" else "已载入 $wrote 字，排在所有 prompt 最前面"
+    }
+
+    val notifyPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) vm.say("通知权限没开：主动消息仍会写进对话，但不会弹通知")
     }
 
     val listState = rememberLazyListState()
@@ -532,6 +541,14 @@ fun SettingsScreen(
                             glyph = "♪",
                             onClick = { go(7) }
                         )
+                        HLine(Modifier.padding(horizontal = 14.dp))
+                        SettingsGroupRow(
+                            "主动消息",
+                            if (proactiveCfg.enabled) "每 ${proactiveCfg.everyHours} 小时没聊主动来一条 · 每日最多 ${proactiveCfg.dailyCap} 条"
+                            else "默认关闭 · 隔一阵没聊时她主动发消息并通知",
+                            glyph = "✉",
+                            onClick = { go(8) }
+                        )
                     }
                     Spacer(Modifier.height(16.dp))
                     JingGroupCard("数据与同步", "本地备份与云端账号") {
@@ -559,6 +576,7 @@ fun SettingsScreen(
                             5 -> "记忆与上下文"
                             6 -> "出图与画面"
                             7 -> "朗读"
+                            8 -> "主动消息"
                             else -> "云端"
                         },
                         desc = when (page) {
@@ -568,6 +586,7 @@ fun SettingsScreen(
                             5 -> "前置文档、核心记忆与状态引擎"
                             6 -> "生图模型、提示词顺序与出图入口"
                             7 -> "系统语音、自动朗读与语速"
+                            8 -> "隔一阵没聊时，由她主动来找你"
                             else -> "额度、同步与账号"
                         },
                         onBack = { go(0) }
@@ -1704,6 +1723,130 @@ fun SettingsScreen(
                     Text(
                         "朗读用的是系统 TTS。没有声音时，先去系统设置里下载中文语音包；" +
                             "在聊天页长按任意一条回复也能单独朗读。",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
+                    )
+                    Spacer(Modifier.height(26.dp))
+                }
+            }
+
+            if (page == 8) {
+                item {
+                    SectionTitle("主动消息", "默认关闭，隔一阵没聊才来一条")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            ToggleRow(
+                                "开启主动消息",
+                                "每隔设定时长没人说话，她会主动发来 1–2 句并弹出本地通知；生成失败用预设句兜底",
+                                proactiveCfg.enabled
+                            ) { on ->
+                                proactiveCfg = proactiveCfg.copy(enabled = on)
+                                vm.saveProactiveConfig(proactiveCfg)
+                                if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notifyPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Text("间隔多久没聊才主动联系", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(2, 4, 8, 24).forEach { h ->
+                                    val sel = proactiveCfg.everyHours == h
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (sel) Ink.Gold.copy(alpha = 0.18f) else Ink.Surface)
+                                            .border(1.dp, if (sel) Ink.Gold else Ink.LineSoft, RoundedCornerShape(999.dp))
+                                            .clickable {
+                                                proactiveCfg = proactiveCfg.copy(everyHours = h)
+                                                vm.saveProactiveConfig(proactiveCfg)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            if (h >= 24) "1 天" else "$h 小时",
+                                            style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = if (sel) Ink.Gold else Ink.TextDim)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("免打扰时段", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    String.format("%02d:00 – %02d:00", proactiveCfg.quietStart, proactiveCfg.quietEnd),
+                                    style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Gold)
+                                )
+                            }
+                            Text(
+                                "开始（${proactiveCfg.quietStart}:00）",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                            )
+                            Slider(
+                                value = proactiveCfg.quietStart.toFloat(),
+                                onValueChange = { v ->
+                                    proactiveCfg = proactiveCfg.copy(quietStart = v.toInt().coerceIn(0, 23))
+                                },
+                                onValueChangeFinished = { vm.saveProactiveConfig(proactiveCfg) },
+                                valueRange = 0f..23f,
+                                steps = 22,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Ink.Gold,
+                                    activeTrackColor = Ink.Gold,
+                                    inactiveTrackColor = Ink.SurfaceMax
+                                )
+                            )
+                            Text(
+                                "结束（${proactiveCfg.quietEnd}:00）",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                            )
+                            Slider(
+                                value = proactiveCfg.quietEnd.toFloat(),
+                                onValueChange = { v ->
+                                    proactiveCfg = proactiveCfg.copy(quietEnd = v.toInt().coerceIn(0, 23))
+                                },
+                                onValueChangeFinished = { vm.saveProactiveConfig(proactiveCfg) },
+                                valueRange = 0f..23f,
+                                steps = 22,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Ink.Gold,
+                                    activeTrackColor = Ink.Gold,
+                                    inactiveTrackColor = Ink.SurfaceMax
+                                )
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text("每天最多几条", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(1, 2, 3, 4).forEach { n ->
+                                    val sel = proactiveCfg.dailyCap == n
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (sel) Ink.Gold.copy(alpha = 0.18f) else Ink.Surface)
+                                            .border(1.dp, if (sel) Ink.Gold else Ink.LineSoft, RoundedCornerShape(999.dp))
+                                            .clickable {
+                                                proactiveCfg = proactiveCfg.copy(dailyCap = n)
+                                                vm.saveProactiveConfig(proactiveCfg)
+                                            }
+                                            .padding(horizontal = 13.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            "$n 条",
+                                            style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = if (sel) Ink.Gold else Ink.TextDim)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "后台每小时检查一次：距上一条消息超过设定间隔、不在免打扰时段、且没超过每日上限，才会调用当前对话模型生成一条短消息。" +
+                            "生成结果先落通知，打开 App 后补进最近一段对话；关掉开关或模型未配置时不会发送。",
                         style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
                     )
                     Spacer(Modifier.height(26.dp))

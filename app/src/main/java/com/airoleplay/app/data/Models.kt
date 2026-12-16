@@ -161,6 +161,8 @@ data class Character(
     val persona: String = "",
     val scenario: String = "",
     val greeting: String = "",
+    /** 备选开场白（角色卡 alternate_greetings）。开新对话时随机挑一条。 */
+    val altGreetings: List<String> = emptyList(),
     val example: String = "",
     /**
      * 补充设定：每轮对话都原样拼进 system prompt，位置在表演要求之前。
@@ -223,6 +225,27 @@ data class Character(
     )
 }
 
+/**
+ * 世界书里的一条关键词条目。
+ *
+ * 对齐 SillyTavern / Character Card V2 的 character_book.entries：
+ * 主关键词命中（或常驻）才注入；打开 [selective] 时还要同时命中 [secondaryKeys] 之一。
+ * [order] 越大越靠后注入，预算不够时先保留高优先级条目。
+ */
+@Serializable
+data class LoreEntry(
+    val id: String = "",
+    val name: String = "",
+    val keys: List<String> = emptyList(),
+    val secondaryKeys: List<String> = emptyList(),
+    val selective: Boolean = false,
+    val constant: Boolean = false,
+    val content: String = "",
+    val order: Int = 100,
+    val enabled: Boolean = true,
+    val comment: String = ""
+)
+
 @Serializable
 data class World(
     val id: String,
@@ -232,6 +255,10 @@ data class World(
     val base: String = "",
     val era: String = "",
     val rule: String = "",
+    /** 关键词条目：命中才注入；老世界的 base/era/rule 继续每轮原样注入。 */
+    val entries: List<LoreEntry> = emptyList(),
+    /** 本轮激活条目正文的总字数额度。 */
+    val loreBudget: Int = 1200,
     val accent: Int = 1,
     val custom: Boolean = false,
     val createdAt: Long = 0L
@@ -702,6 +729,37 @@ data class TtsConfig(
     val auto: Boolean = false,
     /** 0.7 ~ 1.5。1.0 是系统默认。 */
     val rate: Float = 1.0f
+)
+
+/**
+ * 主动消息设置。
+ *
+ * 默认关闭。每隔 [everyHours] 小时没有任何对话才考虑主动发一条；
+ * 免打扰时段（默认 22:00–08:00）不发；每天最多 [dailyCap] 条。
+ */
+@Serializable
+data class ProactiveConfig(
+    val enabled: Boolean = false,
+    val everyHours: Int = 4,
+    /** 免打扰开始/结束的小时（0–23，支持跨午夜，例如 22 → 8）。 */
+    val quietStart: Int = 22,
+    val quietEnd: Int = 8,
+    val dailyCap: Int = 2
+)
+
+/**
+ * 后台先生成、等 App 打开后再补进对话的一条主动消息。
+ *
+ * 后台 Worker 只读数据文件、把结果写在这里，避免和前台 Store 并发覆盖存档。
+ * 前台恢复时取走并插入对应会话，界面与模型上下文都会看到。
+ */
+@Serializable
+data class PendingProactive(
+    val chatId: String,
+    val id: String,
+    val text: String,
+    val ts: Long,
+    val day: Int = 1
 )
 
 /**

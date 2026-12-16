@@ -43,6 +43,19 @@ object ImageStore {
         }
     }
 
+    /** 角色卡 PNG 直接当头像存下来（保留原图，不二次压缩）。 */
+    fun saveCardAvatar(context: Context, png: ByteArray): String? {
+        if (png.isEmpty()) return null
+        return try {
+            val dir = File(context.filesDir, "avatars").apply { mkdirs() }
+            val file = File(dir, "a_${System.currentTimeMillis()}.png")
+            FileOutputStream(file).use { it.write(png) }
+            file.absolutePath
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
     /**
      * 存一张模型生成的画面。手机屏幕用不到原图，压到 1440 以内既省空间又不糊。
      * 解不出来说明上游返回的不是图片（常见于网关把错误页当 200 返回），这里返回 null 让上层报错。

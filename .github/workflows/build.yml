@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.42.0'
+      VERSION_NAME: '3.43.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -60,7 +60,10 @@ jobs:
             --tests "com.airoleplay.app.HideTraceTest" \
             --tests "com.airoleplay.app.BackupTest" \
             --tests "com.airoleplay.app.StoreMigrationTest" \
-            --tests "com.airoleplay.app.UploadSheetShot"
+            --tests "com.airoleplay.app.UploadSheetShot" \
+            --tests "com.airoleplay.app.CharCardTest" \
+            --tests "com.airoleplay.app.LoreBookTest" \
+            --tests "com.airoleplay.app.ProactiveTest"
 
       - name: Decode signing keystore
         env:
@@ -123,7 +126,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.42.0：修记忆模块的几处丢记和错记。摘要进度改为逐条打标，钉住/取消钉住、删除记忆不再错位漏压；事件簿重写时保住旧事件日期，不再整批刷成今天；隐藏/回溯清掉摘要时一并清自动事件；短关键词也能召回旧记忆，数值尾巴不再干扰匹配；群聊（三人及以上）成员的事实卡按人注入。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.43.0：补齐 P1 四项。角色卡支持 SillyTavern V1/V2/V3 导入导出（JSON 与 PNG chara/ccv3，多开场、补充指令、character_book 转世界书）；世界书支持关键词条目、常驻、优先级与预算，命中才注入；新增主动消息（默认关闭，可调间隔、免打扰与每日上限，本地通知+生成失败兜底）；角色编辑页补旁白三类标注说明。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

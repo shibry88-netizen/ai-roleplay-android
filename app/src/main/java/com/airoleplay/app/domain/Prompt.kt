@@ -216,7 +216,9 @@ object Prompt {
          */
         duo: List<DuoMember> = emptyList(),
         /** 两人之间的关系说明。没有它模型不知道这两人为什么同处一室，对话会很生硬。 */
-        duoRelation: String = ""
+        duoRelation: String = "",
+        /** 最近对话 + 本轮输入，用于世界书关键词命中。空 = 只有常驻条目会生效。 */
+        loreScan: String = ""
     ): String = buildString {
         val duoNames = duo.map { it.name }
         if (skills.isNotEmpty()) {
@@ -393,6 +395,14 @@ object Prompt {
                 if (w.base.isNotBlank()) appendLine("基础设定：${w.base}")
                 if (w.era.isNotBlank()) appendLine("时代：${w.era}")
                 if (w.rule.isNotBlank()) appendLine("规则：\n${w.rule}")
+                val picked = LoreBook.pick(w, loreScan)
+                if (picked.isNotEmpty()) {
+                    appendLine("关键词条目（已命中，按此设定补充）：")
+                    picked.forEach { e ->
+                        if (e.name.isNotBlank()) appendLine("【${e.name}】")
+                        appendLine(e.content.trim())
+                    }
+                }
                 appendLine()
             }
         }

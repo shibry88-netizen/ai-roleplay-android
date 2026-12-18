@@ -43,6 +43,7 @@ import com.airoleplay.app.domain.ContextReport
 import com.airoleplay.app.domain.DaySkip
 import com.airoleplay.app.domain.GroupSegment
 import com.airoleplay.app.domain.GroupSplit
+import com.airoleplay.app.domain.GameplayFlow
 import com.airoleplay.app.domain.ImagePrompt
 import com.airoleplay.app.domain.Impersonate
 import com.airoleplay.app.domain.ImageTranslate
@@ -1024,6 +1025,37 @@ class AppViewModel @JvmOverloads constructor(
     )
 
     /**
+     * 群聊/渐进玩法这一轮真正在场的角色。
+     *
+     * 分阶段玩法只取当前阶段已解锁的人：未登场角色的整张卡都不进提示词，
+     * 也不会出现在允许发言的名单里；普通双人群聊保持原有双人协议（duoMode）。
+     */
+    private data class GroupVoice(
+        val staged: Boolean,
+        val allMembers: List<Character>,
+        val activeMembers: List<Character>,
+        val voiceNames: List<String>,
+        val duoMode: Boolean
+    )
+
+    private fun groupVoice(save: SaveSlot?, group: GroupChat?): GroupVoice {
+        if (group == null) return GroupVoice(false, emptyList(), emptyList(), emptyList(), false)
+        val all = group.memberIds.mapNotNull { save?.character(it) ?: store.character(it) }
+        val gp = group.gameplay?.takeIf { it.stages.isNotEmpty() }
+        val active = if (gp != null) {
+            GameplayFlow.activeMembers(all, gp, save?.gameplayStage ?: 0)
+        } else all
+        val duoMode = gp == null && all.size == 2
+        return GroupVoice(
+            staged = gp != null,
+            allMembers = all,
+            activeMembers = active,
+            voiceNames = active.map { it.name },
+            duoMode = duoMode
+        )
+    }
+
+    /**
      * 组装这一轮的系统提示。
      *
      * 正常回合和「替我说」共用同一条路径。两套拼法迟早会漂移：改人设注入时
@@ -1042,16 +1074,18 @@ class AppViewModel @JvmOverloads constructor(
         /** 本轮服务端掷中的概率事件；null 表示这轮没有。 */
         event: String? = null
     ): SystemPack {
-        val memberIds = group?.memberIds.orEmpty()
-        val memberNames = memberIds.mapNotNull { save?.character(it)?.name ?: store.character(it)?.name }
+        val voice = groupVoice(save, group)
+        val activeMembers = if (ownerIsGroup) voice.activeMembers else emptyList()
+        val memberIds = activeMembers.map { it.id }
+        val memberNames = activeMembers.map { it.name }
         // 群聊成员每人带整张卡：3.30.0 只给双人传了人设，三人以上一直只有名字，
         // 模型只能凭名字瞎编，玩家写的性格、口吻、禁忌全部失效，也更容易写错说话人。
+        // 渐进玩法只带当前阶段已登场的人，未解锁角色不出现。
         val groupMembers = if (ownerIsGroup) {
-            memberIds.mapNotNull { id ->
-                val c = save?.character(id) ?: store.character(id) ?: return@mapNotNull null
+            activeMembers.map { c ->
                 DuoMember(
                     name = c.name,
-                    state = save?.stateOf(id) ?: c.state,
+                    state = save?.stateOf(c.id) ?: c.state,
                     stats = c.stats,
                     desc = c.desc,
                     persona = c.persona,
@@ -1064,29 +1098,23 @@ class AppViewModel @JvmOverloads constructor(
                 )
             }
         } else emptyList()
-        // 双人模式：恰好两个成员时启用独立状态值。
-        val duo = if (ownerIsGroup && memberIds.size == 2) groupMembers else emptyList()
-        val memberLooks = memberIds
-            .mapNotNull { id ->
-                val c = save?.character(id) ?: store.character(id)
-                c?.let { it.name to it.appearance }
-            }
+        // 双人模式：恰好两个成员且不是渐进玩法时启用独立状态值。
+        // 渐进玩法即使只有两个人在场也走群聊协议，避免阶段推进时协议来回切换。
+        val duo = if (ownerIsGroup && !voice.staged && memberIds.size == 2) groupMembers else emptyList()
+        val memberLooks = activeMembers
+            .map { it.name to it.appearance }
             .filter { it.second.isNotBlank() }
             .toMap()
-        val memberSupplements = memberIds
-            .mapNotNull { id ->
-                val c = save?.character(id) ?: store.character(id)
-                c?.let { it.name to it.supplement }
-            }
+        val memberSupplements = activeMembers
+            .map { it.name to it.supplement }
             .filter { it.second.isNotBlank() }
             .toMap()
         // 群聊（三人及以上）的事实卡也要按人注入。以前只给双人模式传了 facts，
         // 群聊里 character 为空，成员写的事实卡一条都进不了提示词。
-        val memberFacts = memberIds
-            .mapNotNull { id ->
-                val c = save?.character(id) ?: store.character(id)
-                val list = Fact.cleanAll(c?.facts.orEmpty())
-                if (c == null || list.isEmpty()) null else c.name to list
+        val memberFacts = activeMembers
+            .mapNotNull { c ->
+                val list = Fact.cleanAll(c.facts)
+                if (list.isEmpty()) null else c.name to list
             }
             .toMap()
         val memoriesAll = store.data.value.memories.filter {
@@ -1142,7 +1170,9 @@ class AppViewModel @JvmOverloads constructor(
             calendarStart = save?.calendarStart,
             plans = save?.plans.orEmpty(),
             event = event,
-            gameplay = character?.gameplay,
+            gameplay = character?.gameplay ?: group?.gameplay,
+            gameplayStage = save?.gameplayStage ?: 0,
+            gameplayStageRounds = save?.gameplayStageRounds ?: 0,
             duo = duo,
             duoRelation = group?.desc.orEmpty(),
             members = groupMembers,
@@ -1204,10 +1234,10 @@ class AppViewModel @JvmOverloads constructor(
         val eventText = cloud.rollEvent(character?.tplId ?: 0L, chat.id)?.text
 
         val pack = systemPack(chat, save, character, group, state, promptDay, promptMinute, text, ownerIsGroup, eventText)
-        // 群聊成员名单：生成完拿它体检输出（双人、三人以上都走这里），不合格重试一次
-        val duoNames = if (ownerIsGroup) {
-            group?.memberIds.orEmpty().mapNotNull { save?.character(it)?.name ?: store.character(it)?.name }
-        } else emptyList()
+        // 群聊成员名单：生成完拿它体检输出（双人、群聊/渐进玩法都走这里），不合格重试一次。
+        // 渐进玩法只拿当前阶段已登场的角色，未解锁的人不在允许发言名单里。
+        val voice = groupVoice(save, group)
+        val duoNames = if (ownerIsGroup) voice.voiceNames else emptyList()
         val system = pack.text
         val historyMessages = if (appendUser) base.messages.dropLast(1)
         else base.messages.dropLastWhile { it.role == "user" }
@@ -1222,13 +1252,23 @@ class AppViewModel @JvmOverloads constructor(
         // 只靠 system 里的一条规则，模型仍会把旁白当成「玩家告诉她的信息」。
         var promptUser = Prompt.annotateUser(text)
         val mentionedNames = if (group != null) {
-            group.memberIds
-                .mapNotNull { id -> save?.character(id) ?: store.character(id) }
+            voice.activeMembers
                 .filter { text.contains("@" + it.name) }
                 .map { it.name }
         } else emptyList()
+        // 阶段切换后的第一轮：要求新解锁的人必须登场开口，不能只用旁白一笔带过。
+        val stageRequiredNames = run {
+            val gp = group?.gameplay?.takeIf { it.stages.isNotEmpty() } ?: return@run emptyList<String>()
+            val info = GameplayFlow.active(gp, voice.allMembers.map { it.name }, save?.gameplayStage ?: 0)
+            val stageRounds = save?.gameplayStageRounds ?: 0
+            if (!info.done && info.stageIndex >= 1 && stageRounds == 0) info.newNames else emptyList()
+        }
+        val requiredNames = (mentionedNames + stageRequiredNames).distinct()
         if (mentionedNames.isNotEmpty()) {
             promptUser += "\n\n（本轮只让 ${mentionedNames.joinToString("、")} 回应，其他人保持沉默）"
+        }
+        if (stageRequiredNames.isNotEmpty()) {
+            promptUser += "\n\n（本轮必须让刚登场的 ${stageRequiredNames.joinToString("、")} 出场并至少写一段 <turn name=\"角色名\">；这是本阶段第一次见面，不要写成早就认识）"
         }
 
         // 量一遍这一轮到底发了什么。放在真正发起请求之前，数字和接下来
@@ -1297,7 +1337,10 @@ class AppViewModel @JvmOverloads constructor(
                     if (now - lastPush >= 50) {
                         lastPush = now
                         val segs = if (duoNames.isNotEmpty()) {
-                            GroupSplit.parse(shown, duoNames, store.profile.value.name).segments
+                            val parsedSegs = GroupSplit.parse(shown, duoNames, store.profile.value.name).segments
+                            if (duoNames.size == 1) {
+                                parsedSegs.map { if (it.speaker == null) it.copy(speaker = duoNames[0]) else it }
+                            } else parsedSegs
                         } else emptyList()
                         viewModelScope.launch(Dispatchers.Main) {
                             if (seq == turnSeq) {
@@ -1312,19 +1355,20 @@ class AppViewModel @JvmOverloads constructor(
                 var finalRaw = sb.toString()
                 val problem = if (seq == turnSeq) {
                     when {
-                        duoNames.size == 2 -> Prompt.duoProblem(finalRaw, duoNames)
-                        duoNames.size > 2 -> GroupSplit.problem(
+                        voice.duoMode && duoNames.size == 2 -> Prompt.duoProblem(finalRaw, duoNames)
+                        ownerIsGroup && duoNames.isNotEmpty() -> GroupSplit.problem(
                             Prompt.splitState(finalRaw).first,
                             duoNames,
-                            mentionedNames,
-                            store.profile.value.name
+                            requiredNames,
+                            store.profile.value.name,
+                            allowPlainSingle = duoNames.size == 1
                         )
                         else -> null
                     }
                 } else null
                 if (problem != null) {
                     val retry = StringBuilder()
-                    val retryRule = if (duoNames.size == 2) {
+                    val retryRule = if (voice.duoMode && duoNames.size == 2) {
                         "请重写这一轮，严格按【输出格式】给出两个人各自的 <turn> 段，不要解释。"
                     } else {
                         "请重写这一轮，严格按【输出格式】用 <turn name=\"角色名\"> 分段写出各成员的段落，不要解释。"
@@ -1850,24 +1894,29 @@ class AppViewModel @JvmOverloads constructor(
 
         val ownerId = chat.ownerId
         val save = store.save(chat.saveId)
+        val group = save?.group ?: store.group(ownerId)
+        val voice = groupVoice(save, group)
         // 双人模式：输出是 <turn> 分段结构，和单聊的一整段完全不是一回事，单独走一条路。
         // 模型没写 <turn> 标记时按普通群聊处理，至少还能显示出来。
+        // 渐进玩法即使场上只有两个人也走群聊协议，阶段推进时协议不来回切换。
         if (isGroup) {
-            val g = save?.group ?: store.group(ownerId)
-            val members = g?.memberIds.orEmpty().mapNotNull { save?.character(it) ?: store.character(it) }
-            if (g != null && members.size == 2 && Prompt.splitTurns(raw).isNotEmpty()) {
-                return commitDuo(chat, save, members, userText, raw, partial)
+            if (group != null && voice.duoMode && Prompt.splitTurns(raw).isNotEmpty()) {
+                return commitDuo(chat, save, voice.allMembers, userText, raw, partial)
             }
         }
         val character = save?.character(ownerId) ?: store.character(ownerId)
-        val group = save?.group ?: store.group(ownerId)
         // 群聊先按协议/名字前缀切好：后面时间、约定、记忆、消息都只吃去掉标签的纯正文，
-        // 避免 <turn>、名字前缀漏进记忆或干扰正则。
-        val groupMembers = if (isGroup && group != null) {
-            group.memberIds.mapNotNull { save?.character(it) ?: store.character(it) }
-        } else emptyList()
+        // 避免 <turn>、名字前缀漏进记忆或干扰正则。渐进玩法只认当前已登场的角色，
+        // 未解锁角色即使被模型写出来也会被当作名单外的人拦下重试。
+        val groupMembers = if (isGroup && group != null) voice.activeMembers else emptyList()
         val groupSplitResult = if (isGroup && group != null) {
-            GroupSplit.parse(visible, groupMembers.map { it.name }, store.profile.value.name)
+            val parsedSplit = GroupSplit.parse(visible, groupMembers.map { it.name }, store.profile.value.name)
+            if (groupMembers.size == 1 && parsedSplit.segments.isNotEmpty() &&
+                parsedSplit.segments.all { it.speaker == null } && parsedSplit.unknownSpeakers.isEmpty()
+            ) {
+                // 单人在场的渐进阶段允许自然正文：归属给唯一在场的人，不显示成旁白
+                parsedSplit.copy(segments = parsedSplit.segments.map { it.copy(speaker = groupMembers[0].name) })
+            } else parsedSplit
         } else null
         val replyText = groupSplitResult?.segments
             ?.joinToString("\n") { it.text }
@@ -2019,8 +2068,49 @@ class AppViewModel @JvmOverloads constructor(
             plans = plans.map { if (it.id in ids) it.copy(noticedDay = promptDay) else it }
         }
 
+        // 渐进玩法阶段推进：按「玩家消息 id」去重，重试同一轮不重复累加、不连跳两阶段。
+        // 模型给的 stageDone=true 可在聊满 1 轮后提前推进；否则聊满阶段最多轮数自动推进。
+        var nextStage = save?.gameplayStage ?: 0
+        var nextStageRounds = save?.gameplayStageRounds ?: 0
+        var nextStageUserId = save?.gameplayStageUserId ?: ""
+        var stageAdvancedTo: Int? = null
+        val stageGp = group?.gameplay?.takeIf { it.stages.isNotEmpty() }
+        if (save != null && stageGp != null && nextStage < stageGp.stages.size) {
+            val lastUserId = chat.messages.lastOrNull { it.role == "user" && !it.hidden }?.id.orEmpty()
+            if (lastUserId.isNotEmpty() && lastUserId != nextStageUserId) {
+                val roundsNow = nextStageRounds + 1
+                val next = GameplayFlow.nextStageIndex(
+                    stageGp.stages, nextStage, roundsNow, parsed?.stageDone == true
+                )
+                nextStageUserId = lastUserId
+                if (next > nextStage) {
+                    nextStage = next
+                    nextStageRounds = 0
+                    stageAdvancedTo = next
+                } else {
+                    nextStageRounds = roundsNow
+                }
+            }
+        }
+
         // 进度只写存档。模板的初始状态永远不变，所以模板随时能拿去发布。
-        if (save != null) store.updateSaveProgress(save.id, newState, day, plans, minuteOfDay)
+        if (save != null) {
+            store.updateSaveProgress(
+                save.id, newState, day, plans, minuteOfDay,
+                gameplayStage = if (stageGp != null) nextStage else null,
+                gameplayStageRounds = if (stageGp != null) nextStageRounds else null,
+                gameplayStageUserId = if (stageGp != null) nextStageUserId else null
+            )
+        }
+        if (stageAdvancedTo != null && stageGp != null && chat.id == activeChatId) {
+            val st = stageGp.stages.getOrNull(stageAdvancedTo)
+            val stageTitle = st?.title.orEmpty()
+            banner = when {
+                stageAdvancedTo >= stageGp.stages.size -> "全部 ${stageGp.stages.size} 个阶段已完成"
+                stageTitle.isNotBlank() -> "进入第 ${stageAdvancedTo + 1} 阶段 · $stageTitle"
+                else -> "进入第 ${stageAdvancedTo + 1} 阶段"
+            }
+        }
 
         val now = System.currentTimeMillis()
         val card = StateCard(

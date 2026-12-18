@@ -608,19 +608,25 @@ class Store(context: Context) {
         d.copy(saves = d.saves.map { if (it.id == saveId) it.copy(state = state, updatedAt = System.currentTimeMillis()) else it })
     }
 
-    /** 状态值、游戏内天数、计划一次写回：拆成三次会多存三次盘，也可能写到一半被杀。 */
+    /** 状态值、游戏内天数、计划、渐进玩法阶段一次写回：拆成多次会多存盘，也可能写到一半被杀。 */
     fun updateSaveProgress(
         saveId: String,
         state: CharState,
         day: Int,
         plans: List<Plan>,
         minuteOfDay: Int,
-        memberStates: Map<String, CharState> = emptyMap()
+        memberStates: Map<String, CharState> = emptyMap(),
+        gameplayStage: Int? = null,
+        gameplayStageRounds: Int? = null,
+        gameplayStageUserId: String? = null
     ) = update { d ->
         d.copy(saves = d.saves.map {
             if (it.id == saveId) it.copy(
                 state = state, day = day, plans = plans, minuteOfDay = minuteOfDay,
                 memberStates = memberStates,
+                gameplayStage = gameplayStage ?: it.gameplayStage,
+                gameplayStageRounds = gameplayStageRounds ?: it.gameplayStageRounds,
+                gameplayStageUserId = gameplayStageUserId ?: it.gameplayStageUserId,
                 updatedAt = System.currentTimeMillis()
             ) else it
         })

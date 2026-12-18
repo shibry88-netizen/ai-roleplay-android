@@ -58,6 +58,8 @@ internal fun ChatHeader(
     ownerName: String,
     timeLine: String,
     stateLine: String,
+    /** 渐进玩法的阶段进度；空串不显示，普通聊天顶栏保持不变。 */
+    stageLine: String = "",
     noteActive: Boolean,
     report: ContextReport?,
     stats: List<StatDef>,
@@ -204,6 +206,30 @@ internal fun ChatHeader(
                     Text(
                         "调值 ›",
                         style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold)
+                    )
+                }
+            }
+            if (stageLine.isNotBlank()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Ink.Gold.copy(alpha = 0.09f))
+                        .padding(horizontal = pad + 2.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(5.dp).clip(CircleShape).background(Ink.Gold))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        stageLine,
+                        style = TextStyle(
+                            fontFamily = Body,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Ink.Gold,
+                            letterSpacing = 0.2.sp
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

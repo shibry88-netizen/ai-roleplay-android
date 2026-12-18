@@ -52,6 +52,7 @@ import com.airoleplay.app.domain.DuoPayload
 import com.airoleplay.app.domain.GameplayPayload
 import com.airoleplay.app.domain.TemplateKinds
 import com.airoleplay.app.ui.components.Backdrop
+import com.airoleplay.app.ui.components.GameplayStageEditor
 import com.airoleplay.app.ui.components.GhostButton
 import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.JingField
@@ -59,6 +60,8 @@ import com.airoleplay.app.ui.components.JingSegmentedControl
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.PrimaryButton
 import com.airoleplay.app.ui.components.ScreenHeader
+import com.airoleplay.app.ui.components.StageDraft
+import com.airoleplay.app.ui.components.stageDraftsValid
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
@@ -178,6 +181,10 @@ fun TemplateCreateScreen(
     var goal by remember { mutableStateOf("") }
     var rules by remember { mutableStateOf("") }
     var intro by remember { mutableStateOf("") }
+    // 玩法模板的其他登场角色（solo 是主角，extras 是后续陆续认识的配角）与阶段草稿。
+    var extras by remember { mutableStateOf(listOf<PromptDraft>()) }
+    var castIdx by remember { mutableStateOf(0) }
+    var stages by remember { mutableStateOf(listOf<StageDraft>()) }
 
     var title by remember(kind) { mutableStateOf("") }
     var summary by remember(kind) { mutableStateOf("") }
@@ -214,10 +221,44 @@ fun TemplateCreateScreen(
         }
     }
 
+    val gameCast = listOf(solo) + extras
+    val gameCastDraft = gameCast.getOrElse(castIdx) { solo }
+    fun setGameCastDraft(next: PromptDraft) {
+        if (castIdx <= 0) solo = next
+        else extras = extras.mapIndexed { i, d -> if (i == castIdx - 1) next else d }
+    }
+    fun addGameCast() {
+        extras = extras + PromptDraft()
+        castIdx = extras.size
+    }
+    fun removeGameCastAt(index: Int) {
+        if (index <= 0 || index > extras.size) return
+        extras = extras.filterIndexed { i, _ -> i != index - 1 }
+        // 阶段里引用的角色 key 是序号，删掉中间一位后要把它后面的序号往前挪
+        stages = stages.map { st ->
+            st.copy(cast = st.cast.mapNotNull { key ->
+                val n = key.toIntOrNull() ?: return@mapNotNull key
+                when {
+                    n == index -> null
+                    n > index -> (n - 1).toString()
+                    else -> key
+                }
+            })
+        }
+        castIdx = castIdx.coerceAtMost(extras.size)
+    }
+    val gameCastChoices = (listOf("0" to solo.name) +
+        extras.mapIndexed { i, d -> "${i + 1}" to d.name })
+        .filter { it.second.isNotBlank() }
+
     val ready = title.isNotBlank() && when (kind) {
         TemplateKinds.SINGLE -> solo.name.isNotBlank()
         TemplateKinds.DUO -> duoA.name.isNotBlank() && duoB.name.isNotBlank() && relation.isNotBlank()
-        TemplateKinds.GAMEPLAY -> solo.name.isNotBlank() && goal.isNotBlank()
+        TemplateKinds.GAMEPLAY -> solo.name.isNotBlank() &&
+            extras.all { it.name.isNotBlank() } &&
+            gameCast.map { it.name.trim() }.distinct().size == gameCast.size &&
+            stageDraftsValid(stages) &&
+            (goal.isNotBlank() || stages.isNotEmpty())
         else -> false
     }
 
@@ -230,13 +271,25 @@ fun TemplateCreateScreen(
             kind == TemplateKinds.DUO && (duoA.name.isBlank() || duoB.name.isBlank()) -> "两个角色都要有昵称"
             kind == TemplateKinds.DUO && relation.isBlank() -> "写一句两人的关系"
             kind == TemplateKinds.GAMEPLAY && solo.name.isBlank() -> "先填主角昵称"
-            kind == TemplateKinds.GAMEPLAY && goal.isBlank() -> "玩法模板必须写任务目标"
+            kind == TemplateKinds.GAMEPLAY && extras.any { it.name.isBlank() } -> "配角也要有昵称"
+            kind == TemplateKinds.GAMEPLAY && gameCast.map { it.name.trim() }.distinct().size < gameCast.size -> "角色昵称不能重复"
+            kind == TemplateKinds.GAMEPLAY && stages.any { it.goal.isBlank() } -> "每个阶段都要写阶段目标"
+            kind == TemplateKinds.GAMEPLAY && goal.isBlank() && stages.isEmpty() -> "玩法模板必须写任务目标"
             else -> null
         }
         if (bad != null) {
             err = bad
             return
         }
+        val roster = gameCast.map { it.toCharacter().forTemplate() }
+        val namesByKey = roster.mapIndexed { i, c -> i.toString() to c.name }.toMap()
+        val builtGameplay = Gameplay(
+            title = taskTitle.trim(),
+            goal = goal.trim(),
+            rules = rules.trim(),
+            intro = intro.trim(),
+            stages = stages.map { it.toStage(namesByKey) }.filter { it.hasContent() }
+        ).clean()
         val payload = when (kind) {
             TemplateKinds.SINGLE -> createJson.encodeToString(
                 Character.serializer(),
@@ -252,15 +305,15 @@ fun TemplateCreateScreen(
             else -> createJson.encodeToString(
                 GameplayPayload.serializer(),
                 GameplayPayload(
-                    character = solo.toCharacter().forTemplate(),
-                    gameplay = Gameplay(
-                        title = taskTitle.trim(),
-                        goal = goal.trim(),
-                        rules = rules.trim(),
-                        intro = intro.trim()
-                    ).clean()
+                    character = roster.first(),
+                    gameplay = builtGameplay,
+                    cast = roster.drop(1)
                 )
             )
+        }
+        if (kind == TemplateKinds.GAMEPLAY && !builtGameplay.valid()) {
+            err = "玩法模板必须写任务目标"
+            return
         }
         busy = true
         err = null
@@ -499,28 +552,62 @@ fun TemplateCreateScreen(
                             )
                         }
                         else -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Label("登场角色")
+                                Spacer(Modifier.weight(1f))
+                                ActionPill("＋ 添加配角") { addGameCast() }
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                "主角先登场；配角会在后续阶段陆续认识，未出场前不会出现在剧情里。",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                            )
+                            if (gameCast.size > 1 || castIdx > 0) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    gameCast.forEachIndexed { i, d ->
+                                        ChoicePill(
+                                            if (i == 0) "主角" else "配角 $i" + (if (d.name.isNotBlank()) " · ${d.name}" else ""),
+                                            selected = castIdx == i
+                                        ) { castIdx = i }
+                                    }
+                                    if (castIdx > 0) {
+                                        ActionPill("移除这个配角") { removeGameCastAt(castIdx) }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
                             CharacterPromptForm(
-                                draft = solo,
-                                onChange = { solo = it },
+                                draft = gameCastDraft,
+                                onChange = { setGameCastDraft(it) },
                                 candidates = chars,
-                                sectionLabel = "主角提示词",
-                                nameHint = "承担任务的主角"
+                                sectionLabel = if (castIdx == 0) "主角提示词" else "配角提示词",
+                                nameHint = if (castIdx == 0) "承担任务的主角" else "后续阶段才会认识的角色"
                             )
                             Spacer(Modifier.height(18.dp))
                             Label("任务玩法")
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "发布后每轮注入【任务玩法】，模型会围绕目标推进剧情，也不会替玩家直接完成。",
+                                "发布后每轮注入【任务玩法】，模型会围绕目标推进剧情，也不会替玩家直接完成；也可以下面分阶段写，让角色一个个登场。",
                                 style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 16.sp)
                             )
                             Spacer(Modifier.height(10.dp))
                             JingField("任务名称", taskTitle, { taskTitle = it }, singleLine = true, hint = "可留空")
                             Spacer(Modifier.height(12.dp))
-                            JingField("任务目标", goal, { goal = it }, minHeight = 80, hint = "必填")
+                            JingField(
+                                "任务目标", goal, { goal = it }, minHeight = 80,
+                                hint = if (stages.isEmpty()) "必填" else "总目标，可留空；已写阶段时以各阶段目标为准"
+                            )
                             Spacer(Modifier.height(12.dp))
                             JingField("规则 / 失败条件", rules, { rules = it }, minHeight = 70, hint = "可留空")
                             Spacer(Modifier.height(12.dp))
                             JingField("开局提示", intro, { intro = it }, minHeight = 64, hint = "可留空")
+                            Spacer(Modifier.height(20.dp))
+                            GameplayStageEditor(stages = stages, onChange = { stages = it }, castChoices = gameCastChoices)
                         }
                     }
 

@@ -12,6 +12,7 @@ import com.airoleplay.app.data.StatDef
 import com.airoleplay.app.data.World
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -210,6 +211,10 @@ object Prompt {
         event: String? = null,
         /** 玩法模板带来的任务：有值时每轮注入【任务玩法】，引导剧情围绕目标推进。 */
         gameplay: Gameplay? = null,
+        /** 渐进玩法当前阶段（0 起）；没有阶段玩法忽略。 */
+        gameplayStage: Int = 0,
+        /** 当前阶段已经过的玩家轮数，用于告诉模型还剩几轮进入下一阶段。 */
+        gameplayStageRounds: Int = 0,
         /**
          * 双人模式的成员，顺序即发言顺序。空表示不是双人模式。
          *
@@ -230,6 +235,9 @@ object Prompt {
         loreScan: String = ""
     ): String = buildString {
         val duoNames = duo.map { it.name }
+        val gp = gameplay?.clean()?.takeIf { it.valid() }
+        val stagedGp = gp?.takeIf { it.stages.isNotEmpty() }
+        val stageIdx = if (stagedGp == null) 0 else gameplayStage.coerceIn(0, stagedGp.stages.size)
         val speakerNames = if (isGroup) {
             val fromCards = members.map { it.name.trim() }.filter { it.isNotEmpty() }
             if (fromCards.isNotEmpty()) fromCards.distinct()
@@ -256,7 +264,11 @@ object Prompt {
         appendLine("你正在参与一场沉浸式中文角色扮演。不得跳出角色，不得提及自己是 AI、模型或程序，不得解释设定。")
         if (isGroup) {
             val cast = if (memberNames.isNotEmpty()) memberNames else speakerNames
-            appendLine("你同时扮演：${cast.joinToString("、")}。每位角色有自己的性格、口吻与立场，彼此可以互动、分歧或沉默。")
+            if (cast.size <= 1) {
+                appendLine("你扮演：${cast.joinToString("、")}。保持这个角色的性格、口吻与立场；未登场的角色当前不存在，不要替他们出场或预先提及。")
+            } else {
+                appendLine("你同时扮演：${cast.joinToString("、")}。每位角色有自己的性格、口吻与立场，彼此可以互动、分歧或沉默。")
+            }
         }
         appendLine()
 
@@ -284,8 +296,12 @@ object Prompt {
             appendLine("不要把两个人的性格揉成一个，也不要让一个人替另一个人说话。")
             appendLine()
         } else if (isGroup && members.isNotEmpty()) {
-            // 三人以上群聊：每位成员的整张卡都要进提示词，否则模型只能凭名字瞎编。
-            appendLine("【各人设定】（${members.size} 个人各有一份，逐字遵守，不要互换、不要合并）")
+            // 三人以上群聊/渐进玩法：每位已登场成员的整张卡都要进提示词，否则模型只能凭名字瞎编。
+            val many = members.size > 1
+            appendLine(
+                if (many) "【各人设定】（${members.size} 个人各有一份，逐字遵守，不要互换、不要合并）"
+                else "【各人设定】（当前在场角色的设定，逐字遵守）"
+            )
             members.forEach { who ->
                 appendLine("《${who.name}》")
                 if (who.desc.isNotBlank()) appendLine("简介：${who.desc.trim()}")
@@ -299,7 +315,10 @@ object Prompt {
                 if (who.greeting.isNotBlank()) appendLine("开场白：\n${who.greeting.trim()}")
                 appendLine()
             }
-            appendLine("上面 ${members.size} 份设定互不通用：谁的名字、性格、口吻、经历只属于谁。不要把自己的设定套到别人身上，也不要让一个人替另一个人说话。")
+            appendLine(
+                if (many) "上面 ${members.size} 份设定互不通用：谁的名字、性格、口吻、经历只属于谁。不要把自己的设定套到别人身上，也不要让一个人替另一个人说话。"
+                else "只以这一份设定为准；不要凭空捏造未登场的角色，也不要提前提及尚未出现的人。"
+            )
             appendLine()
         } else {
             appendLine("【角色设定】")
@@ -525,15 +544,56 @@ object Prompt {
 
         // 玩法任务：模板自带的长期目标，不是单轮事件。放在输出格式与表演要求之前，
         // 每轮都要参与，模型才不会聊着聊着忘记还在做任务。
-        if (gameplay != null && gameplay.valid()) {
-            val g = gameplay.clean()
-            appendLine("【任务玩法】（这一局的核心任务，每轮都要围绕它推进；不得忘记，也不得自行宣布完成）")
-            if (g.title.isNotBlank()) appendLine("任务：${g.title}")
-            appendLine("目标：${g.goal}")
-            if (g.rules.isNotBlank()) appendLine("规则：${g.rules}")
-            if (g.intro.isNotBlank()) appendLine("开局提示：${g.intro}")
-            appendLine("每轮至少让局势朝目标推进一步或体现阻力；不要替玩家直接完成任务，也不要跳出任务去写无关日常。")
-            appendLine()
+        // 分阶段玩法只注入当前阶段与已登场名单，后续阶段内容不出现，避免提前剧透。
+        if (gp != null) {
+            if (stagedGp != null) {
+                val stages = stagedGp.stages
+                if (stageIdx >= stages.size) {
+                    appendLine("【任务玩法】（全部 ${stages.size} 个阶段已经走完，接下来是自由互动；不要重新自我介绍，也不要忘记已经建立的关系）")
+                    if (stagedGp.title.isNotBlank()) appendLine("任务：${stagedGp.title}")
+                    if (stagedGp.goal.isNotBlank()) appendLine("总目标：${stagedGp.goal}")
+                    if (stagedGp.rules.isNotBlank()) appendLine("规则：${stagedGp.rules}")
+                    appendLine("所有角色都已经认识，继续自然推进剧情与关系；不要自行宣布游戏结束或重启开场。")
+                    appendLine()
+                } else {
+                    val st = stages[stageIdx]
+                    appendLine("【任务玩法】（循序渐进的多阶段剧情，当前第 ${stageIdx + 1}/${stages.size} 阶段；不得跳过阶段，不得自行宣布全部完成）")
+                    if (stagedGp.title.isNotBlank()) appendLine("任务：${stagedGp.title}")
+                    if (stagedGp.goal.isNotBlank()) appendLine("总目标：${stagedGp.goal}")
+                    if (st.title.isNotBlank()) appendLine("当前阶段：第 ${stageIdx + 1} 阶段「${st.title}」")
+                    appendLine("当前阶段目标：${st.goal}")
+                    if (st.rules.isNotBlank()) appendLine("本阶段规则：${st.rules}")
+                    if (st.intro.isNotBlank()) appendLine("本阶段开场提示：${st.intro}")
+                    if (stagedGp.rules.isNotBlank()) appendLine("通用规则：${stagedGp.rules}")
+                    if (stagedGp.intro.isNotBlank()) appendLine("开局提示：${stagedGp.intro}")
+                    val previous = stages.take(stageIdx).flatMap { it.cast }.toSet()
+                    val arrived = if (stageIdx == 0) {
+                        st.cast.distinct()
+                    } else {
+                        st.cast.filter { it !in previous }.distinct()
+                    }
+                    if (arrived.isNotEmpty()) {
+                        if (stageIdx == 0) {
+                            appendLine("本阶段在场角色：${arrived.joinToString("、")}。只写这些角色，其他人物尚未登场、当前不存在。")
+                        } else {
+                            appendLine("本阶段新登场/新认识的角色：${arrived.joinToString("、")}。他们此前不存在于剧情里，玩家和已登场角色都还不认识他们；必须在本阶段自然地让他们登场或被认识，不要写成早就认识，也不要提前提到尚未登场的角色。")
+                            appendLine("新角色首次登场的这一轮，必须给他写至少一段 <turn name=\"角色名\">，让本人开口或亮相，不得只用旁白一笔带过。")
+                        }
+                    }
+                    val left = (st.rounds - gameplayStageRounds).coerceAtLeast(1)
+                    appendLine("阶段推进：本阶段已进行 $gameplayStageRounds 轮，最多再进行 $left 轮就会自动进入下一阶段；若你判断本轮过后当前阶段目标已经真正达成，在状态块里写 \"stageDone\":true 可提前推进，否则写 false 或省略。")
+                    appendLine("每轮至少让当前阶段朝目标推进一步；未登场的角色当前不存在，不要提及、不要预告、不要替他们说话。阶段切换由系统完成，不要自己在台词里宣布「进入下一阶段」。")
+                    appendLine()
+                }
+            } else {
+                appendLine("【任务玩法】（这一局的核心任务，每轮都要围绕它推进；不得忘记，也不得自行宣布完成）")
+                if (gp.title.isNotBlank()) appendLine("任务：${gp.title}")
+                appendLine("目标：${gp.goal}")
+                if (gp.rules.isNotBlank()) appendLine("规则：${gp.rules}")
+                if (gp.intro.isNotBlank()) appendLine("开局提示：${gp.intro}")
+                appendLine("每轮至少让局势朝目标推进一步或体现阻力；不要替玩家直接完成任务，也不要跳出任务去写无关日常。")
+                appendLine()
+            }
         }
 
         // 概率事件：命中才出现。措辞刻意写「怎么反应由她决定」——
@@ -581,7 +641,11 @@ object Prompt {
         if (isGroup && duoNames.size != 2) {
             rule++
             val whoList = if (speakerNames.isNotEmpty()) speakerNames.joinToString("、") else memberNames.joinToString("、")
-            appendLine("$rule. 多人场景：只让本次应当回应的人说话（通常 1-2 人），其他人保持沉默；每段以 <turn name=\"角色名\"> 开头、以 </turn> 结束，角色名只能从这些成员里选：$whoList。被玩家 @ 的人必须回应，不要替玩家说话，不要写名单外的角色。")
+            if (speakerNames.size == 1) {
+                appendLine("$rule. 当前在场只有 ${speakerNames.first()} 一人：只写这一个角色的动作与台词，不要提及其他尚未登场的角色，不要替玩家说话，也不要写名单外的角色。")
+            } else {
+                appendLine("$rule. 多人场景：只让本次应当回应的人说话（通常 1-2 人），其他人保持沉默；每段以 <turn name=\"角色名\"> 开头、以 </turn> 结束，角色名只能从这些成员里选：$whoList。被玩家 @ 的人必须回应，不要替玩家说话，不要写名单外的角色。")
+            }
         }
         if (!player.isBlank) {
             rule++
@@ -592,7 +656,9 @@ object Prompt {
         appendLine("【输出格式】")
         // 有自定义数值时把 v 写进示例：只写在说明里，模型经常整轮都不带这个键。
         val vDemo = if (stats.isEmpty()) "" else ",\"v\":{\"${stats.first().key}\":0}"
-        val stateExample = "<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"t\":0,\"at\":null,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null$vDemo}</state>"
+        val stageActive = stagedGp != null && stageIdx < stagedGp.stages.size
+        val stageDemo = if (stageActive) ",\"stageDone\":false" else ""
+        val stateExample = "<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"t\":0,\"at\":null,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null$stageDemo$vDemo}</state>"
         val outputTail: String
         if (duoNames.size == 2) {
             // 双人：两个人各占一段，各带一个状态块。示例里直接写真实名字，
@@ -607,6 +673,15 @@ object Prompt {
                 appendLine("</turn>")
             }
             outputTail = "状态块之后换行，再输出角色台词。"
+        } else if (isGroup && speakerNames.size == 1) {
+            // 渐进玩法第一幕常常只有一个人在场：允许单人口吻直出正文，
+            // 不用为了一个人的场面套 <turn> 标签，落库仍归属这个唯一在场的人。
+            appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
+            appendLine(stateExample)
+            appendLine("一轮只输出一个状态块，且在整轮最开头；不要输出 <<<AT_BEG>>>、<<<AT_END>>> 之类的分段标记——境不认这种格式。")
+            appendLine("当前在场只有 ${speakerNames.first()} 一人：状态块之后换行直接写这个角色的动作与台词，不需要 <turn> 标记，也不要给台词加名字前缀。")
+            appendLine("不要替玩家说话，不要提及或写出当前在场名单外的角色。")
+            outputTail = "状态块之后换行，再直接输出角色台词。"
         } else if (isGroup && speakerNames.isNotEmpty()) {
             // 三人以上群聊：同样用 <turn> 协议，但整轮只写一个共享状态块；
             // 直接拿真实成员名做示例，模型照抄格式比理解抽象规则可靠得多。
@@ -657,6 +732,9 @@ object Prompt {
         appendLine("玩家已经说定钟点的那一轮，at 和 t 都写 0 / null：钟点就是全部信息，不要再叠加「又过了多久」，两个加在一起会把时间推到第二天。")
         appendLine("at 只能写比现在更晚的钟点。不要写过去的时间：系统不接受回拨，写了等于没写。")
         appendLine("plan 只有两种情况要写，其余一律 null：① 约定以后要做的事 → {\"when\":\"后天\",\"what\":\"去露营\"}，when 只用 明天 / 后天 / 大后天 / N天后 这几种说法；② 这一轮做完了某件之前约好的事 → {\"done\":\"搬家\"}。")
+        if (stageActive) {
+            appendLine("stageDone 只在任务玩法推进阶段时使用：只有当你判断本阶段目标已经真正达成（剧情里确实发生或关系到位，不是玩家单方面宣布），才写 true；否则写 false。不要为了赶剧情每轮都写 true。")
+        }
         appendLine(outputTail)
     }
 
@@ -978,6 +1056,10 @@ object Prompt {
                 val iv = runCatching { el.jsonPrimitive.intOrNull }.getOrNull() ?: return@mapNotNull null
                 k to iv.coerceIn(-8, 8)
             }?.toMap().orEmpty()
+            val stageDone = runCatching {
+                val el = obj["stageDone"] ?: return@runCatching false
+                el.jsonPrimitive.booleanOrNull ?: el.jsonPrimitive.contentOrNull?.trim()?.lowercase() == "true"
+            }.getOrDefault(false)
 
             StateDelta(
                 m = v("m").coerceIn(-8, 8),
@@ -996,6 +1078,7 @@ object Prompt {
                 // 让它倒流比不走更糟。
                 t = v("t").coerceIn(0, StoryClock.MAX_ADVANCE_MINUTES),
                 at = s("at"),
+                stageDone = stageDone,
                 vars = vars
             )
         } catch (t: Throwable) {

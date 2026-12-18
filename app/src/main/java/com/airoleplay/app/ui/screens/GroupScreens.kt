@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.GroupChat
 import com.airoleplay.app.data.newId
+import com.airoleplay.app.domain.GameplayFlow
 import com.airoleplay.app.ui.components.Avatar
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.GhostButton
@@ -79,6 +80,8 @@ fun GroupScreen(
     val members = group?.memberIds?.mapNotNull { mid -> data.characters.find { it.id == mid } }.orEmpty()
     val chats = data.chats.filter { it.ownerId == id }
     val saves = data.saves.filter { it.ownerId == id }.sortedByDescending { it.updatedAt }
+    val stages = group?.gameplay?.stages.orEmpty()
+    val staged = stages.isNotEmpty()
     var confirmDelete by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
 
@@ -99,7 +102,11 @@ fun GroupScreen(
             contentPadding = PaddingValues(bottom = 40.dp)
         ) {
             item {
-                ScreenHeader("多人对话", "${members.size} 位角色 · 共享状态", onBack)
+                ScreenHeader(
+                    if (staged) "渐进玩法" else "多人对话",
+                    if (staged) "${members.size} 位角色 · ${stages.size} 个阶段" else "${members.size} 位角色 · 共享状态",
+                    onBack
+                )
             }
             item {
                 Column(Modifier.padding(horizontal = 20.dp)) {
@@ -128,12 +135,12 @@ fun GroupScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        group.desc.ifBlank { "他们被同一件事牵在一起" },
+                        group.desc.ifBlank { if (staged) "按阶段陆续认识新角色" else "他们被同一件事牵在一起" },
                         style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim)
                     )
                     Spacer(Modifier.height(18.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PrimaryButton("进入群聊", Modifier.weight(1f)) {
+                        PrimaryButton(if (staged) "开始玩法" else "进入群聊", Modifier.weight(1f)) {
                             if (saves.isEmpty()) {
                                 val chatId = vm.startChat(group.id, group.name, null)
                                 if (chatId.isNotBlank()) onChat(chatId)
@@ -149,6 +156,41 @@ fun GroupScreen(
                         SmallChip("对话 ${chats.size}") { onHistory() }
                         Spacer(Modifier.weight(1f))
                         SmallChip("删除", danger = true) { confirmDelete = true }
+                    }
+                    if (stages.isNotEmpty()) {
+                        Spacer(Modifier.height(22.dp))
+                        GlassCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp)) {
+                                Label("渐进阶段")
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    GameplayFlow.progressLabel(group?.gameplay, 0).ifBlank { "${stages.size} 个阶段" },
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                stages.forEachIndexed { idx, st ->
+                                    if (idx > 0) {
+                                        HLine(Modifier.padding(vertical = 9.dp))
+                                    }
+                                    Text(
+                                        "第 ${idx + 1} 阶段" + if (st.title.isNotBlank()) " · ${st.title}" else "",
+                                        style = TextStyle(fontFamily = Body, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Ink.Gold)
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        st.goal,
+                                        style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Text, lineHeight = 17.sp)
+                                    )
+                                    if (st.cast.isNotEmpty()) {
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            "本阶段新登场：${st.cast.joinToString("、")} · 最多 ${st.rounds} 轮",
+                                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     Spacer(Modifier.height(22.dp))
                     GlassCard(Modifier.fillMaxWidth()) {

@@ -325,6 +325,34 @@ fun TemplatesScreen(
                         val task = p?.gameplay?.clean()
                         if (base == null || task == null || !task.valid()) {
                             toast = "这个玩法模板的内容读不出来"
+                        } else if (task.stages.isNotEmpty()) {
+                            // 循序渐进玩法：全部登场角色建成多人场，未解锁的人留在角色表里但暂不登场。
+                            val all = (listOfNotNull(p.character) + p.cast).filter { it.name.isNotBlank() }
+                            val names = all.map { it.name }.toSet()
+                            val missing = task.stages.flatMap { it.cast }.filter { it !in names }
+                            if (all.isEmpty() || missing.isNotEmpty()) {
+                                toast = "玩法模板的阶段角色对不上，内容读不出来"
+                            } else {
+                                val now = System.currentTimeMillis()
+                                val created = all.map { c ->
+                                    c.forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id)
+                                }
+                                created.forEach { vm.store.upsertCharacter(it) }
+                                val g = GroupChat(
+                                    id = newId("g"),
+                                    name = t.title,
+                                    memberIds = created.map { it.id },
+                                    desc = task.intro.ifBlank { t.summary },
+                                    gameplay = task,
+                                    createdAt = now
+                                )
+                                vm.saveGroup(g)
+                                items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
+                                detail = null
+                                toast = "已加入渐进玩法：${t.title}（${task.stages.size} 个阶段）"
+                                scope.launch { vm.cloud.takeTemplate(t.id) }
+                                onOpenGroup(g.id)
+                            }
                         } else {
                             val copy = base.forTemplate().copy(
                                 id = newId("c"),
@@ -794,9 +822,108 @@ internal fun TemplateDetailCard(
                                 )
                             )
                         }
-                        DetailBlock("任务目标", g.goal)
-                        DetailBlock("规则", g.rules)
-                        DetailBlock("开局提示", g.intro)
+                        if (g.stages.isNotEmpty()) {
+                            if (g.goal.isNotBlank()) DetailBlock("总目标", g.goal)
+                            DetailBlock("通用规则", g.rules)
+                            DetailBlock("开局提示", g.intro)
+                            Spacer(Modifier.height(10.dp))
+                            Label("渐进阶段（按顺序推进）")
+                            Spacer(Modifier.height(8.dp))
+                            g.stages.forEachIndexed { idx, st ->
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 8.dp)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(Ink.SurfaceHi)
+                                        .padding(horizontal = 11.dp, vertical = 9.dp)
+                                ) {
+                                    Text(
+                                        "第 ${idx + 1} 阶段" + if (st.title.isNotBlank()) " · ${st.title}" else "",
+                                        style = TextStyle(
+                                            fontFamily = Body, fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium, color = Ink.Gold
+                                        )
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        st.goal,
+                                        style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Text, lineHeight = 17.sp)
+                                    )
+                                    if (st.cast.isNotEmpty()) {
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            "本阶段新登场：${st.cast.joinToString("、")} · 最多 ${st.rounds} 轮",
+                                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                                        )
+                                    } else {
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            "最多 ${st.rounds} 轮",
+                                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                                        )
+                                    }
+                                    if (st.rules.isNotBlank()) {
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            "规则：${st.rules}",
+                                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim, lineHeight = 16.sp)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            DetailBlock("任务目标", g.goal)
+                            DetailBlock("规则", g.rules)
+                            DetailBlock("开局提示", g.intro)
+                        }
+                    }
+
+                    // 渐进玩法的其他登场角色：主角详情在上方，配角在这里先给出名片
+                    val extraCast = play?.cast.orEmpty().filter { it.name.isNotBlank() }
+                    if (isGameplay && extraCast.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        HLine()
+                        Spacer(Modifier.height(12.dp))
+                        Label("后续登场角色（${extraCast.size} 位）")
+                        Spacer(Modifier.height(8.dp))
+                        extraCast.forEach { m ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(Ink.SurfaceHi)
+                                    .padding(horizontal = 11.dp, vertical = 9.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(m.emoji, style = TextStyle(fontSize = 16.sp))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text(
+                                        m.name,
+                                        style = TextStyle(fontFamily = Display, fontSize = 13.5.sp, color = Ink.Text)
+                                    )
+                                    if (m.tagline.isNotBlank()) {
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(
+                                            m.tagline,
+                                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (m.desc.isNotBlank()) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        m.desc,
+                                        style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim, lineHeight = 16.sp),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Spacer(Modifier.height(6.dp))

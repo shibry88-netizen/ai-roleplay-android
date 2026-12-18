@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.airoleplay.app.ui.screens.TemplateCreateScreen
@@ -106,5 +107,29 @@ class TemplateCreateTest {
         rule.onNodeWithText("规则 / 失败条件").assertExists()
         rule.onNodeWithText("发布到云端").assertExists()
         rule.onRoot().captureRoboImage("build/shots/57-template-create-gameplay.png")
+    }
+
+    /** 玩法模板可以加配角与循序渐进阶段：先认识主角，再按阶段解锁后续角色。 */
+    @Test
+    fun gameplayFormSupportsExtraCastAndStages() {
+        Ink.apply(app, Palettes[0])
+        val model = vm()
+        rule.setContent {
+            JingTheme {
+                Box(Modifier.fillMaxSize()) {
+                    TemplateCreateScreen(vm = model, initialKind = "gameplay", onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("循序渐进（分阶段登场）").performScrollTo().assertExists()
+        rule.onNodeWithText("＋ 添加配角").assertExists()
+        rule.onNodeWithText("＋ 添加阶段").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("第 1 阶段").assertExists()
+        rule.onNodeWithText("阶段目标").assertExists()
+        rule.onNodeWithText("阶段标题").assertExists()
+        rule.onNodeWithText("本阶段最多轮数").assertExists()
+        rule.onRoot().captureRoboImage("build/shots/58-template-create-gameplay-stages.png")
     }
 }

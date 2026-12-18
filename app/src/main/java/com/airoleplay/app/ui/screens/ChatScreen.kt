@@ -109,6 +109,7 @@ import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.data.SkillItem
+import com.airoleplay.app.domain.GameplayFlow
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.SkillZip
 import com.airoleplay.app.domain.StoryClock
@@ -137,6 +138,10 @@ fun ChatScreen(
     val save = chat?.saveId?.let { sid -> data.saves.find { it.id == sid } }
     val character = chat?.let { c -> save?.character(c.ownerId) ?: data.characters.find { it.id == c.ownerId } }
     val group = chat?.let { c -> save?.group ?: data.groups.find { it.id == c.ownerId } }
+    val stageLine = group?.gameplay
+        ?.takeIf { it.stages.isNotEmpty() }
+        ?.let { GameplayFlow.progressLabel(it, save?.gameplayStage ?: 0) }
+        .orEmpty()
     var input by remember(chatId) { mutableStateOf("") }
     var viewing by remember(chatId) { mutableStateOf<String?>(null) }
     var showSkills by remember(chatId) { mutableStateOf(false) }
@@ -229,6 +234,7 @@ fun ChatScreen(
                     save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState(),
                     character?.stats.orEmpty()
                 ),
+                stageLine = stageLine,
                 stats = character?.stats.orEmpty(),
                 state = save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState(),
                 onStats = { statsOpen = true },

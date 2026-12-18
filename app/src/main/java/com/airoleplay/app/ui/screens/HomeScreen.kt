@@ -54,6 +54,7 @@ import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ChatSession
 import com.airoleplay.app.data.GroupChat
 import com.airoleplay.app.data.World
+import com.airoleplay.app.domain.GameplayFlow
 import com.airoleplay.app.domain.TemplateKinds
 import com.airoleplay.app.ui.components.Avatar
 import com.airoleplay.app.ui.components.Backdrop
@@ -96,8 +97,9 @@ fun HomeScreen(
     val activeTab = if (tab in TemplateKinds.ALL) tab else TemplateKinds.SINGLE
     val singleChars = data.characters.filter { it.gameplay == null }
     val gameplayChars = data.characters.filter { it.gameplay != null }
-    val duoGroups = data.groups.filter { it.memberIds.size == 2 }
-    val groupChats = data.groups.filter { it.memberIds.size >= 3 }
+    val stagedPlayGroups = data.groups.filter { it.gameplay?.stages?.isNotEmpty() == true }
+    val duoGroups = data.groups.filter { it.gameplay == null && it.memberIds.size == 2 }
+    val groupChats = data.groups.filter { it.gameplay == null && it.memberIds.size >= 3 }
     val latestChat = remember(data.chats) { data.chats.maxByOrNull { it.updatedAt } }
 
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -221,7 +223,7 @@ fun HomeScreen(
                         items = listOf(
                             "单人 ${singleChars.size}",
                             "双人 ${duoGroups.size}",
-                            "玩法 ${gameplayChars.size}",
+                            "玩法 ${gameplayChars.size + stagedPlayGroups.size}",
                             "群聊 ${groupChats.size}"
                         ),
                         selectedIndex = TemplateKinds.ALL.indexOf(activeTab).coerceAtLeast(0),
@@ -278,12 +280,20 @@ fun HomeScreen(
                     }
                     Spacer(Modifier.height(10.dp))
                 }
+                if (activeTab == TemplateKinds.GAMEPLAY) {
+                    itemsIndexed(stagedPlayGroups, key = { _, g -> g.id }) { i, g ->
+                        StaggerIn(i + showChars.size) {
+                            GroupRow(vm, g, onClick = { onOpenGroup(g.id) })
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
                 item {
                     Spacer(Modifier.height(2.dp))
                     if (activeTab == TemplateKinds.SINGLE) {
                         DashedAdd("新建角色", "从模板开始，或者从一张白纸") { onNewCharacter() }
                     } else {
-                        DashedAdd("从玩法模板开始", "去模板页的「玩法」栏挑一个带任务的角色") {
+                        DashedAdd("从玩法模板开始", "去模板页的「玩法」栏挑一个带任务的角色或渐进玩法") {
                             onOpenTemplates(TemplateKinds.GAMEPLAY)
                         }
                     }
@@ -576,11 +586,16 @@ private fun MiniStat(code: String, value: Int, color: Color) {
 
 @Composable
 private fun GroupRow(vm: AppViewModel, g: GroupChat, onClick: () -> Unit) {
-    val members = g.memberIds.mapNotNull { vm.store.character(it) }
+    val roster = g.memberIds.mapNotNull { vm.store.character(it) }
+    val stages = g.gameplay?.stages.orEmpty()
+    val visible = if (stages.isNotEmpty()) {
+        val unlocked = GameplayFlow.active(g.gameplay, roster.map { it.name }, 0).activeNames.toSet()
+        roster.filter { it.name in unlocked }
+    } else roster
     GlassCard(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(horizontal = 13.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(60.dp)) {
-                members.take(3).forEachIndexed { i, m ->
+                visible.take(3).forEachIndexed { i, m ->
                     Box(Modifier.offset(x = (i * 13).dp, y = (i * 6).dp)) {
                         Avatar(m.emoji, m.avatar, m.accent, 40)
                     }
@@ -591,7 +606,12 @@ private fun GroupRow(vm: AppViewModel, g: GroupChat, onClick: () -> Unit) {
                 Text(g.name, style = TextStyle(fontFamily = Display, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = Ink.Text))
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    members.joinToString("、") { it.name },
+                    buildString {
+                        append(visible.joinToString("、") { it.name })
+                        if (stages.isNotEmpty() && roster.size > visible.size) {
+                            append(" · 还有 ${roster.size - visible.size} 位待登场")
+                        }
+                    },
                     style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -604,7 +624,7 @@ private fun GroupRow(vm: AppViewModel, g: GroupChat, onClick: () -> Unit) {
                         .padding(horizontal = 8.dp, vertical = 2.5.dp)
                 ) {
                     Text(
-                        "${g.memberIds.size} 位角色 · 共享状态",
+                        if (stages.isNotEmpty()) "渐进玩法 · ${stages.size} 个阶段" else "${g.memberIds.size} 位角色 · 共享状态",
                         style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.Gold)
                     )
                 }

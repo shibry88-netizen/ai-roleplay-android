@@ -59,12 +59,15 @@ import com.airoleplay.app.net.AdminUser
 import com.airoleplay.app.net.InviteItem
 import com.airoleplay.app.net.TemplateItem
 import com.airoleplay.app.ui.components.GhostButton
+import com.airoleplay.app.ui.components.GameplayStageEditor
 import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.HLine
 import com.airoleplay.app.ui.components.JingField
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.PrimaryButton
 import com.airoleplay.app.ui.components.SectionTitle
+import com.airoleplay.app.ui.components.StageDraft
+import com.airoleplay.app.ui.components.stageDraftsValid
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
 import com.airoleplay.app.ui.theme.Ink
@@ -1075,12 +1078,14 @@ private fun GameplayUploadPane(
     var cloud by remember { mutableStateOf<List<TemplateItem>>(emptyList()) }
     var cloudLoading by remember { mutableStateOf(false) }
     var cloudErr by remember { mutableStateOf<String?>(null) }
-    var pickedKey by remember { mutableStateOf<String?>(null) }
+    // 多选：第一个是主角，后面按选择顺序是后续阶段陆续认识的配角
+    val picked = remember { mutableStateListOf<String>() }
 
     var taskTitle by remember { mutableStateOf("") }
     var goal by remember { mutableStateOf("") }
     var rules by remember { mutableStateOf("") }
     var intro by remember { mutableStateOf("") }
+    var stages by remember { mutableStateOf(listOf<StageDraft>()) }
     var title by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf("") }
     var tag by remember { mutableStateOf("玩法") }
@@ -1113,16 +1118,25 @@ private fun GameplayUploadPane(
         cloudLoading = false
     }
 
-    val ready = pickedKey != null && goal.isNotBlank() && title.isNotBlank()
+    val pickedLabels = picked.mapNotNull { key ->
+        val name = if (key.startsWith("c:")) {
+            chars.firstOrNull { "c:${it.id}" == key }?.name
+        } else {
+            cloud.firstOrNull { "t:${it.id}" == key }?.title
+        }
+        if (name.isNullOrBlank()) null else key to name
+    }
+    val ready = picked.isNotEmpty() && title.isNotBlank() &&
+        stageDraftsValid(stages) && (goal.isNotBlank() || stages.isNotEmpty())
 
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallPill("本机角色") { source = 0; pickedKey = null; err = null }
-            SmallPill("云端模板") { source = 1; pickedKey = null; err = null }
+            SmallPill("本机角色") { source = 0; err = null }
+            SmallPill("云端模板") { source = 1; err = null }
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            if (source == 0) "从本机自建角色里挑一个当主角" else "从云端单人模板里挑一个，不用重新写设定",
+            if (source == 0) "按顺序挑一个或多个角色：第一个是主角，后面的是后续阶段陆续认识的人" else "从云端单人模板里挑一个或多个：第一个是主角，其余陆续登场",
             style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
         )
 
@@ -1142,7 +1156,8 @@ private fun GameplayUploadPane(
                 cloud.map { Triple("t:${it.id}", it.title, it.summary) }
             }
             list.forEach { (key, name, sub) ->
-                val on = pickedKey == key
+                val order = picked.indexOf(key)
+                val on = order >= 0
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -1151,8 +1166,12 @@ private fun GameplayUploadPane(
                         .border(1.dp, if (on) Ink.Gold else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(10.dp))
                         .clickable {
                             err = null
-                            pickedKey = if (on) null else key
-                            if (!on && title.isBlank()) title = name
+                            if (on) {
+                                picked.remove(key)
+                            } else if (picked.size < 8) {
+                                picked.add(key)
+                                if (title.isBlank()) title = name
+                            }
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1174,7 +1193,12 @@ private fun GameplayUploadPane(
                             )
                         }
                     }
-                    if (on) Text("已选", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
+                    if (on) {
+                        Text(
+                            if (order == 0) "主角" else "配角 $order",
+                            style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold)
+                        )
+                    }
                 }
                 Spacer(Modifier.height(5.dp))
             }
@@ -1185,12 +1209,14 @@ private fun GameplayUploadPane(
         Spacer(Modifier.height(10.dp))
         JingField(
             "任务目标", goal, { goal = it },
-            hint = "必填。这一局要达成什么，模型每轮都会照着推进"
+            hint = if (stages.isEmpty()) "必填。这一局要达成什么，模型每轮都会照着推进" else "总目标，可留空；已写阶段时以各阶段目标为准"
         )
         Spacer(Modifier.height(10.dp))
         JingField("规则 / 失败条件", rules, { rules = it }, hint = "可选。写限制、倒计时或失败条件")
         Spacer(Modifier.height(10.dp))
         JingField("开局提示", intro, { intro = it }, hint = "可选。开局给玩家的第一条线索或指引")
+        Spacer(Modifier.height(14.dp))
+        GameplayStageEditor(stages = stages, onChange = { stages = it }, castChoices = pickedLabels)
 
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1258,13 +1284,13 @@ private fun GameplayUploadPane(
                     },
                     enabled = !busy && !picking && ready
                 ) {
-                    val key = pickedKey ?: return@PrimaryButton
+                    if (picked.isEmpty()) return@PrimaryButton
                     busy = true
                     err = null
                     scope.launch {
                         val resolve: suspend (String) -> Character? = { k ->
                             if (k.startsWith("c:")) {
-                                chars.firstOrNull { it.id == k.removePrefix("c:") }
+                                chars.firstOrNull { "c:${it.id}" == k }
                             } else {
                                 val id = k.removePrefix("t:").toLongOrNull()
                                 if (id == null) null else vm.cloud.template(id).getOrNull()?.let { full ->
@@ -1274,16 +1300,37 @@ private fun GameplayUploadPane(
                                 }
                             }
                         }
-                        val who = resolve(key)
-                        if (who == null) {
+                        val roster = mutableListOf<Character>()
+                        var missing = false
+                        picked.forEach { k ->
+                            val who = resolve(k)
+                            if (who == null) missing = true else roster += who
+                        }
+                        if (missing || roster.isEmpty()) {
                             err = "角色内容读不出来，可能模板已下架"
                             busy = false
                             return@launch
                         }
-                        val gameplay = Gameplay(taskTitle.trim(), goal.trim(), rules.trim(), intro.trim())
+                        val namesByKey = picked.mapIndexed { i, k -> k to roster[i].name }.toMap()
+                        val gameplay = Gameplay(
+                            title = taskTitle.trim(),
+                            goal = goal.trim(),
+                            rules = rules.trim(),
+                            intro = intro.trim(),
+                            stages = stages.map { it.toStage(namesByKey) }.filter { it.hasContent() }
+                        ).clean()
+                        if (!gameplay.valid()) {
+                            err = "每个阶段都要写阶段目标"
+                            busy = false
+                            return@launch
+                        }
                         val payload = tplJson.encodeToString(
                             GameplayPayload.serializer(),
-                            GameplayPayload(who.forTemplate(), gameplay)
+                            GameplayPayload(
+                                character = roster.first().forTemplate(),
+                                gameplay = gameplay,
+                                cast = roster.drop(1).map { it.forTemplate() }
+                            )
                         )
                         vm.cloud.uploadTemplate(
                             title.trim(), summary.trim(), tag.trim(), payload, coverBytes,

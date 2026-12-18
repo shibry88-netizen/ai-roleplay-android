@@ -235,27 +235,82 @@ data class Character(
 }
 
 /**
+ * 玩法里的一个阶段（分幕推进）。
+ *
+ * 参考 SillyTavern 群聊的渐进登场、World Info 的 Delay 以及 Yarn/Ink 的条件门控：
+ * 每个阶段有自己的一幕目标与本阶段新登场角色；还没登场的角色整张卡都不进提示词，
+ * 避免模型提前认识或剧透。阶段按顺序推进：模型在状态块写 stageDone=true 可提前结束，
+ * 否则聊满 [rounds] 轮后自动进入下一阶段（防止弱模型卡死在同一幕）。
+ *
+ * [cast] 是本阶段**新登场/新认识**的角色名，对应玩法 payload 的角色表（character + cast）。
+ * 第一阶段写初始在场的人；后续阶段写本幕才解锁的人。
+ */
+@Serializable
+data class GameplayStage(
+    val title: String = "",
+    val goal: String = "",
+    val rules: String = "",
+    val intro: String = "",
+    val cast: List<String> = emptyList(),
+    /** 本阶段最多进行的玩家轮数（1-20）；模型判定目标达成可提前进入下一阶段。 */
+    val rounds: Int = DEFAULT_ROUNDS
+) {
+    fun clean(): GameplayStage = GameplayStage(
+        title = title.trim().take(TITLE_MAX),
+        goal = goal.trim().take(GOAL_MAX),
+        rules = rules.trim().take(RULES_MAX),
+        intro = intro.trim().take(INTRO_MAX),
+        cast = cast.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(CAST_MAX),
+        rounds = rounds.coerceIn(1, ROUNDS_MAX)
+    )
+
+    fun hasContent(): Boolean =
+        title.isNotBlank() || goal.isNotBlank() || rules.isNotBlank() || intro.isNotBlank() || cast.isNotEmpty()
+
+    companion object {
+        const val TITLE_MAX = 40
+        const val GOAL_MAX = 300
+        const val RULES_MAX = 800
+        const val INTRO_MAX = 300
+        const val CAST_MAX = 8
+        const val STAGES_MAX = 8
+        const val ROUNDS_MAX = 20
+        const val DEFAULT_ROUNDS = 2
+    }
+}
+
+/**
  * 玩法模板里的任务说明。
  *
- * [goal] 必填；[rules] 写失败条件或限制，[intro] 写开局提示。
- * 这些文本每轮注入在【任务玩法】段里，是模板真正的「玩法」部分。
+ * [goal] 必填（写了 [stages] 时改为每个阶段目标必填）；[rules] 写失败条件或限制，
+ * [intro] 写开局提示。这些文本每轮注入在【任务玩法】段里，是模板真正的「玩法」部分。
+ * 有了 [stages] 就按幕推进：只注入当前阶段与已登场角色，后续阶段的人不会提前出现。
  */
 @Serializable
 data class Gameplay(
     val title: String = "",
     val goal: String = "",
     val rules: String = "",
-    val intro: String = ""
+    val intro: String = "",
+    /** 循序渐进的阶段列表；空 = 老的单任务玩法，行为与之前完全一致。 */
+    val stages: List<GameplayStage> = emptyList()
 ) {
     fun clean(): Gameplay = Gameplay(
         title = title.trim().take(TITLE_MAX),
         goal = goal.trim().take(GOAL_MAX),
         rules = rules.trim().take(RULES_MAX),
-        intro = intro.trim().take(INTRO_MAX)
+        intro = intro.trim().take(INTRO_MAX),
+        stages = stages.map { it.clean() }.filter { it.hasContent() }.take(GameplayStage.STAGES_MAX)
     )
 
-    /** 目标为空就不成立：只写一个标题的模板没法指导模型推进剧情。 */
-    fun valid(): Boolean = clean().goal.isNotEmpty()
+    /** 老玩法要求总目标；分阶段玩法要求每个阶段都有自己的目标。 */
+    fun valid(): Boolean {
+        val c = clean()
+        if (c.stages.isNotEmpty()) return c.stages.all { it.goal.isNotEmpty() }
+        return c.goal.isNotEmpty()
+    }
+
+    val staged: Boolean get() = stages.isNotEmpty()
 
     companion object {
         const val TITLE_MAX = 40
@@ -311,6 +366,14 @@ data class GroupChat(
     val memberIds: List<String> = emptyList(),
     val desc: String = "",
     val state: CharState = CharState(),
+    /**
+     * 多人渐进玩法自带的任务与阶段。
+     *
+     * 普通群聊为空；取用分阶段玩法模板时，全部登场角色建成一个 GroupChat，
+     * 任务与阶段挂在这里，存档快照跟着走。未解锁的成员留在 memberIds 里，
+     * 但运行时只把当前阶段已登场的人拼进提示词。
+     */
+    val gameplay: Gameplay? = null,
     val builtIn: Boolean = false,
     val createdAt: Long = 0L
 )
@@ -452,6 +515,12 @@ data class SaveSlot(
     val characters: List<Character> = emptyList(),
     /** 群聊存档才有。 */
     val group: GroupChat? = null,
+    /** 渐进玩法当前阶段索引（0 起；等于阶段数表示全部走完）。老玩法与普通聊天为 0。 */
+    val gameplayStage: Int = 0,
+    /** 当前阶段已经过的玩家轮数，用于「最多 N 轮」推进与提示。 */
+    val gameplayStageRounds: Int = 0,
+    /** 上一次计入阶段轮数的玩家消息 id，重试同一轮不重复计数、不连跳两阶段。 */
+    val gameplayStageUserId: String = "",
     /**
      * 核心记忆：多条对话记忆反复折叠成的一段主线，只有一条。
      *
@@ -872,6 +941,13 @@ data class StateDelta(
     val t: Int = 0,
     /** 这一轮把钟点说定了（"20:00"），没定就是 null。 */
     val at: String? = null,
+    /**
+     * 模型判断当前玩法阶段目标已达成。
+     *
+     * 只在分阶段玩法里有意义：写 true 且至少经历过 1 轮后，系统会提前进入下一阶段；
+     * 不写或写 false 时聊满阶段轮数也会自动推进，避免弱模型永远不表态卡在同一幕。
+     */
+    val stageDone: Boolean = false,
     /** 自定义数值的本轮增量：key 必须是角色卡里定义过的，编造的在 apply 时丢弃。 */
     val vars: Map<String, Int> = emptyMap()
 )

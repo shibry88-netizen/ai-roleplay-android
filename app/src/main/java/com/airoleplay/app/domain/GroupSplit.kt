@@ -160,12 +160,17 @@ object GroupSplit {
         raw: String,
         memberNames: List<String>,
         mentioned: List<String> = emptyList(),
-        playerName: String = ""
+        playerName: String = "",
+        /** 场上只有一个人时允许不带 <turn> 的纯正文，视作这个唯一在场的人开口。 */
+        allowPlainSingle: Boolean = false
     ): String? {
         val names = memberNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (names.isEmpty()) return null
         val result = parse(raw, names, playerName)
-        val speakers = result.segments.mapNotNull { it.speaker }.distinct()
+        val parsedSpeakers = result.segments.mapNotNull { it.speaker }.distinct()
+        val speakers = if (parsedSpeakers.isEmpty() && allowPlainSingle && names.size == 1 && result.unknownSpeakers.isEmpty()) {
+            names
+        } else parsedSpeakers
         val unknown = result.unknownSpeakers
 
         if (unknown.isNotEmpty()) {
@@ -175,7 +180,7 @@ object GroupSplit {
             }
             return "出现了不存在的角色名：${unknown.joinToString("、")}（本轮只有 ${names.joinToString("、")}）"
         }
-        if (speakers.isEmpty()) {
+        if (parsedSpeakers.isEmpty() && !(allowPlainSingle && names.size == 1)) {
             return "没有按 <turn name=\"角色名\"> 的格式分段"
         }
         val need = mentioned.map { it.trim() }.filter { it.isNotEmpty() }

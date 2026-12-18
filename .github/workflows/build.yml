@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 15
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.46.0'
+      VERSION_NAME: '3.47.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -68,7 +68,8 @@ jobs:
             --tests "com.airoleplay.app.GroupSplitTest" \
             --tests "com.airoleplay.app.TemplateKindsTest" \
             --tests "com.airoleplay.app.TemplateTabsTest" \
-            --tests "com.airoleplay.app.TemplateCreateTest"
+            --tests "com.airoleplay.app.TemplateCreateTest" \
+            --tests "com.airoleplay.app.GameplayStageTest"
 
       - name: Decode signing keystore
         env:
@@ -131,7 +132,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.46.0：新建模板页。进入后先选 单人 / 双人 / 玩法 三种类型，再按提示词表单填写：单人沿用现有角色编辑页与 SillyTavern 角色卡 V2/V3 常用字段（描述/外貌/性格/场景/开场白/备选开场/示例/补充设定）；双人每边一套设定加两人的关系；玩法在主角之外填任务目标、规则与开局提示，每轮注入【任务玩法】。模板页与设置云端入口均可进入，直接发布到对应分栏。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.47.0：玩法模板支持循序渐进。玩法模板可以添加配角并划分多个阶段：每个阶段写清阶段目标、本阶段新登场/新认识的角色与最多轮数；未登场的角色整张卡不会进提示词，聊满阶段轮数或模型判定目标达成后进入下一幕，才解锁 B、C、D 并强制新角色初次登场；角色表与阶段进度随存档隔离，聊天顶栏显示当前阶段。新建模板页与管理员上传面板都可编辑阶段，模板详情展示阶段与后续登场角色，首页「玩法」栏单独收纳渐进玩法。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

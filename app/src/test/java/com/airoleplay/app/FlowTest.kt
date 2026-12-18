@@ -5,6 +5,10 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.airoleplay.app.data.ApiConfig
+import com.airoleplay.app.data.Character
+import com.airoleplay.app.data.Gameplay
+import com.airoleplay.app.data.GameplayStage
+import com.airoleplay.app.data.GroupChat
 import com.airoleplay.app.data.SummaryConfig
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -331,6 +335,121 @@ class FlowTest {
         assertEquals(1, ai.size)
         assertEquals("莉薇娅", ai.last().speakerName)
         assertTrue(ai.last().text.contains("先进来"))
+    }
+
+    /**
+     * 循序渐进玩法：先只认识主角阿澄，聊满第一幕才解锁柏舟。
+     * 验证提示词里未解锁角色完全不出现、阶段推进写入存档、解锁后全卡注入并强制新角色开口。
+     */
+    @Test
+    fun stagedGameplayUnlocksCastByStage() {
+        val a = Character(
+            id = "c_stage_a", name = "阿澄", tagline = "住在楼下的花店店主",
+            desc = "阿澄的完整设定：说话轻，喜欢在窗台晒干花。", persona = "温和细心", greeting = "「你来了。」"
+        )
+        val b = Character(
+            id = "c_stage_b", name = "柏舟", tagline = "雨夜来客",
+            desc = "柏舟的完整设定：沉默寡言，总带着一身雨水。", persona = "冷淡寡言"
+        )
+        val gp = Gameplay(
+            title = "逐层认识",
+            stages = listOf(
+                GameplayStage(title = "初遇", goal = "认识阿澄并取得信任", cast = listOf("阿澄"), rounds = 1),
+                GameplayStage(title = "来客", goal = "认识柏舟", cast = listOf("柏舟"), rounds = 2)
+            )
+        )
+        val g = GroupChat(
+            id = "g_stage_1", name = "逐层认识", memberIds = listOf(a.id, b.id),
+            desc = "两个人在不同时间走进同一间屋子", gameplay = gp
+        )
+        vm.store.upsertCharacter(a)
+        vm.store.upsertCharacter(b)
+        vm.saveGroup(g)
+        try {
+            val reply1 = "<state>{\"m\":2,\"d\":1,\"de\":0,\"shame\":0,\"stageDone\":false}</state>\n" +
+                "<turn name=\"阿澄\">*抬眼*「你来了，先进来坐。」</turn>"
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply1)))
+            val chatId = vm.startChat(g.id, g.name, null)
+            val saveId = vm.store.chat(chatId)!!.saveId!!
+            vm.sendMessage("你好")
+            assertTrue(pumpUntil { !vm.generating })
+
+            val body1 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+            assertTrue(body1.contains("第 1/2 阶段"))
+            assertTrue(body1.contains("认识阿澄并取得信任"))
+            assertTrue(body1.contains("阿澄的完整设定"))
+            assertFalse("未解锁的柏舟不能出现在提示词里", body1.contains("柏舟"))
+            assertEquals("聊满第一幕轮数自动进入第 2 阶段", 1, vm.store.save(saveId)!!.gameplayStage)
+            assertEquals(0, vm.store.save(saveId)!!.gameplayStageRounds)
+
+            val reply2 = "<state>{\"m\":1,\"d\":0,\"de\":0,\"shame\":0}</state>\n" +
+                "<turn name=\"阿澄\">「这位是柏舟，刚从雨里进来。」</turn>\n" +
+                "<turn name=\"柏舟\">*点头*「你好。」</turn>"
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply2)))
+            vm.sendMessage("还有谁？")
+            assertTrue(pumpUntil { !vm.generating })
+
+            val body2 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+            assertTrue(body2.contains("第 2/2 阶段"))
+            assertTrue(body2.contains("认识柏舟"))
+            assertTrue(body2.contains("本阶段新登场/新认识的角色：柏舟"))
+            assertTrue(body2.contains("柏舟的完整设定"))
+            assertTrue(body2.contains("本轮必须让刚登场的 柏舟"))
+            assertTrue(body2.contains("阿澄的完整设定"))
+
+            val ai = vm.store.chat(chatId)!!.messages.filter { it.role == "ai" }
+            assertTrue(ai.any { it.speakerName == "阿澄" && it.text.contains("这位是柏舟") })
+            assertTrue(ai.any { it.speakerName == "柏舟" && it.text.contains("你好") })
+            assertEquals("第二幕还要聊两轮", 1, vm.store.save(saveId)!!.gameplayStage)
+            assertEquals(1, vm.store.save(saveId)!!.gameplayStageRounds)
+        } finally {
+            vm.deleteGroup(g.id)
+            vm.deleteCharacter(a.id)
+            vm.deleteCharacter(b.id)
+        }
+    }
+
+    /** 未解锁角色被模型写进输出时，按名单外角色拦下重试一次，不能提前登场。 */
+    @Test
+    fun stagedLockedCastCannotSpeakBeforeUnlock() {
+        val a = Character(id = "c_stage_a2", name = "阿澄", desc = "阿澄的完整设定", persona = "温和")
+        val b = Character(id = "c_stage_b2", name = "柏舟", desc = "柏舟的完整设定", persona = "冷淡")
+        val gp = Gameplay(
+            stages = listOf(
+                GameplayStage(title = "初遇", goal = "认识阿澄", cast = listOf("阿澄"), rounds = 2),
+                GameplayStage(title = "来客", goal = "认识柏舟", cast = listOf("柏舟"), rounds = 2)
+            )
+        )
+        val g = GroupChat(id = "g_stage_2", name = "锁幕测试", memberIds = listOf(a.id, b.id), gameplay = gp)
+        vm.store.upsertCharacter(a)
+        vm.store.upsertCharacter(b)
+        vm.saveGroup(g)
+        try {
+            val bad = "<state>{\"m\":1,\"d\":0,\"de\":0,\"shame\":0}</state>\n" +
+                "<turn name=\"柏舟\">*推门进来*「我来了。」</turn>"
+            val good = "<state>{\"m\":1,\"d\":0,\"de\":0,\"shame\":0}</state>\n" +
+                "<turn name=\"阿澄\">*放下手里的花*「欢迎。」</turn>"
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(bad)))
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(good)))
+            val chatId = vm.startChat(g.id, g.name, null)
+            vm.sendMessage("有人吗？")
+            assertTrue(pumpUntil { !vm.generating })
+
+            val req1 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+            val req2 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+            assertFalse("第一轮提示词看不到未解锁角色", req1.contains("柏舟"))
+            assertTrue("重试请求要带上名单外角色的问题", req2.contains("不存在的角色名"))
+            val ai = vm.store.chat(chatId)!!.messages.filter { it.role == "ai" }
+            assertTrue(ai.none { it.speakerName == "柏舟" })
+            assertTrue(ai.any { it.speakerName == "阿澄" && it.text.contains("欢迎") })
+            val save = vm.store.save(vm.store.chat(chatId)!!.saveId!!)!!
+            assertEquals(0, save.gameplayStage)
+            assertEquals(1, save.gameplayStageRounds)
+        } finally {
+            vm.deleteGroup(g.id)
+            vm.deleteCharacter(a.id)
+            vm.deleteCharacter(b.id)
+        }
     }
 
     @Test

@@ -18,12 +18,21 @@ data class DuoPayload(
     val relation: String = ""
 )
 
-/** 玩法模板的 payload：一个角色 + 一段任务玩法。 */
+/**
+ * 玩法模板的 payload：一个主角角色 + 可选的其他登场角色 + 一段任务玩法。
+ *
+ * [character] 是主角（第一位）；[cast] 是循序渐进的玩法里后续登场的配角，
+ * 老玩法与单角色玩法为空。角色总数 = 1 + cast.size，阶段里的 cast 按角色名引用。
+ */
 @Serializable
 data class GameplayPayload(
     val character: Character? = null,
-    val gameplay: Gameplay = Gameplay()
-)
+    val gameplay: Gameplay = Gameplay(),
+    val cast: List<Character> = emptyList()
+) {
+    /** 完整的角色表（主角在前，配角在后），保持顺序。 */
+    fun roster(): List<Character> = (listOfNotNull(character) + cast).filter { it.name.isNotBlank() }
+}
 
 /** 群聊模板的 payload：三个及以上角色 + 群聊简介。 */
 @Serializable

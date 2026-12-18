@@ -82,6 +82,10 @@ android {
                 // 从 30 调到 20：新增预算面板的截图测试后，设置页导航的三条用例被分到
                 // 同一个 JVM 里，前面几十个 ViewModel 的残留把它拖到 60 秒超时。
                 it.forkEvery = 20
+                // 测试日志写明每个用例的开始/结果，卡住时能直接看出停在哪个用例
+                it.testLogging {
+                    events 'started', 'failed', 'skipped'
+                }
             }
         }
     }

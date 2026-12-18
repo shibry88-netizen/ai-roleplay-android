@@ -95,7 +95,9 @@ fun TemplatesScreen(
     onOpenGroup: (String) -> Unit = {},
     preview: List<TemplateItem>? = null,
     /** 从首页「玩法」入口进来时直接落在对应 tab。 */
-    initialKind: String = ""
+    initialKind: String = "",
+    /** 管理员点「＋ 新建」：进入新建模板页，先选 单人 / 双人 / 玩法。 */
+    onCreateTemplate: (String) -> Unit = {}
 ) {
     var items by remember { mutableStateOf(preview.orEmpty()) }
     var loading by remember { mutableStateOf(true) }
@@ -179,6 +181,24 @@ fun TemplatesScreen(
                         style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint),
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
+                    if (loggedIn && isAdmin) {
+                        Spacer(Modifier.weight(1f))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Ink.Gold)
+                                .clickable { onCreateTemplate("") }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                "＋ 新建",
+                                style = TextStyle(
+                                    fontFamily = Body, fontSize = 12.sp,
+                                    color = Ink.OnGold, fontWeight = FontWeight.SemiBold
+                                )
+                            )
+                        }
+                    }
                 }
                 if (loggedIn) {
                     // 模板列表按类型分区：双人卡不再和单人卡混在一起

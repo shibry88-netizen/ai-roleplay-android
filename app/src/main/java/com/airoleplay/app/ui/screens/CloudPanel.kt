@@ -96,7 +96,7 @@ private fun fmtTime(ts: Long): String {
  * 未登录时只有一张卡；登录后是账号、用量、同步三块，管理员再多两块。
  */
 @Composable
-fun CloudPanel(vm: AppViewModel, onLogin: () -> Unit) {
+fun CloudPanel(vm: AppViewModel, onLogin: () -> Unit, onCreateTemplate: () -> Unit = {}) {
     val cloud = vm.cloud
     val scope = rememberCoroutineScope()
     var adminUsers by remember { mutableStateOf<List<AdminUser>>(emptyList()) }
@@ -407,14 +407,16 @@ fun CloudPanel(vm: AppViewModel, onLogin: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("上传", style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, color = Ink.Text))
+                    Text("新建模板", style = TextStyle(fontFamily = Body, fontSize = 13.5.sp, color = Ink.Text))
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        "角色模板发布到「册」页；技能存到云端，在对话页按会话启用",
-                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                        "按 单人 / 双人 / 玩法 选类型，直接写设定发布到「册」页；群聊模板与技能走上传入口",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 16.sp)
                     )
                     Spacer(Modifier.height(12.dp))
-                    GhostButton("上传角色模板 / 技能") { uploading = true }
+                    GhostButton("新建模板（单人 / 双人 / 玩法）") { onCreateTemplate() }
+                    Spacer(Modifier.height(8.dp))
+                    GhostButton("上传群聊模板 / 技能") { uploading = true }
                 }
             }
         }

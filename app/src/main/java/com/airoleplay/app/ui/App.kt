@@ -62,6 +62,7 @@ import com.airoleplay.app.ui.screens.HistoryScreen
 import com.airoleplay.app.ui.screens.HomeScreen
 import com.airoleplay.app.ui.screens.MemoryScreen
 import com.airoleplay.app.ui.screens.SettingsScreen
+import com.airoleplay.app.ui.screens.TemplateCreateScreen
 import com.airoleplay.app.ui.screens.TemplatesScreen
 import com.airoleplay.app.ui.screens.ThemeScreen
 import com.airoleplay.app.ui.screens.UpdateDialog
@@ -77,6 +78,8 @@ sealed interface Route {
     data object Chats : Route
     data object Worlds : Route
     data class Template(val kind: String = "") : Route
+    /** 新建模板：先选 单人 / 双人 / 玩法，再写设定发布。 */
+    data class TemplateCreate(val kind: String = "") : Route
     data class Settings(val tab: Int = 0) : Route
     data object Auth : Route
     data object Theme : Route
@@ -266,14 +269,23 @@ private fun RouteHost(route: Route, vm: AppViewModel, nav: AppNavigator) {
             onOpenCharacter = { nav.push(Route.Character(it)) },
             onOpenAuth = { nav.push(Route.Auth) },
             onOpenGroup = { nav.push(Route.Group(it)) },
-            initialKind = route.kind
+            initialKind = route.kind,
+            onCreateTemplate = { kind -> nav.push(Route.TemplateCreate(kind)) }
+        )
+
+        is Route.TemplateCreate -> TemplateCreateScreen(
+            vm = vm,
+            initialKind = route.kind,
+            onBack = { nav.goBack() },
+            onPublished = { nav.goBack() }
         )
 
         is Route.Settings -> SettingsScreen(
             vm = vm,
             initialTab = route.tab,
             onOpenAuth = { nav.push(Route.Auth) },
-            onOpenTheme = { nav.push(Route.Theme) }
+            onOpenTheme = { nav.push(Route.Theme) },
+            onCreateTemplate = { nav.push(Route.TemplateCreate()) }
         )
 
         is Route.Auth -> AuthScreen(

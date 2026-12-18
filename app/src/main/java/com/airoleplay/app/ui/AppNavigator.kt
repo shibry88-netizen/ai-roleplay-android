@@ -96,6 +96,7 @@ class AppNavigator(private val vm: AppViewModel) {
         is Route.Chats -> "会话"
         is Route.Worlds -> "世界书"
         is Route.Template -> "角色卡"
+        is Route.TemplateCreate -> "新建模板"
         is Route.Settings -> "设置"
         is Route.Auth -> "账号"
         is Route.Theme -> "外观"

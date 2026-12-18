@@ -1,0 +1,110 @@
+package com.airoleplay.app
+
+import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.airoleplay.app.ui.screens.TemplateCreateScreen
+import com.airoleplay.app.ui.theme.Ink
+import com.airoleplay.app.ui.theme.JingTheme
+import com.airoleplay.app.ui.theme.Palettes
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * 新建模板页：第一屏先选 单人 / 双人 / 玩法，再进入对应提示词表单。
+ *
+ * 单人沿用现有角色编辑页 / SillyTavern 角色卡的字段；双人每边一套角色设定加关系；
+ * 玩法在主角之外必须有任务目标。这里锁住入口选项与三种表单的核心字段都在。
+ */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [33], qualifiers = "w411dp-h891dp-xxhdpi")
+class TemplateCreateTest {
+
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val app: Application get() = ApplicationProvider.getApplicationContext()
+
+    private fun vm() = AppViewModel(app, quiet = true)
+
+    @Test
+    fun chooserShowsThreeKindsAndSingleFormHasPromptFields() {
+        Ink.apply(app, Palettes[0])
+        val model = vm()
+        rule.setContent {
+            JingTheme {
+                Box(Modifier.fillMaxSize()) {
+                    TemplateCreateScreen(vm = model, onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("单人模板").assertExists()
+        rule.onNodeWithText("双人模板").assertExists()
+        rule.onNodeWithText("玩法模板").assertExists()
+        rule.onRoot().captureRoboImage("build/shots/54-template-create.png")
+
+        rule.onNodeWithText("单人模板").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("角色描述").assertExists()
+        rule.onNodeWithText("性格").assertExists()
+        rule.onNodeWithText("开场白").assertExists()
+        rule.onNodeWithText("补充设定").assertExists()
+        rule.onNodeWithText("发布到云端").assertExists()
+        rule.onRoot().captureRoboImage("build/shots/55-template-create-single.png")
+    }
+
+    @Test
+    fun duoFormHasTwoCharactersAndRelation() {
+        Ink.apply(app, Palettes[0])
+        val model = vm()
+        rule.setContent {
+            JingTheme {
+                Box(Modifier.fillMaxSize()) {
+                    TemplateCreateScreen(vm = model, initialKind = "duo", onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("新建双人模板").assertExists()
+        rule.onNodeWithText("两人的关系").assertExists()
+        rule.onNodeWithText("角色 A 提示词").assertExists()
+        rule.onNodeWithText("角色 B").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("角色 B 提示词").assertExists()
+        rule.onNodeWithText("角色描述").assertExists()
+        rule.onRoot().captureRoboImage("build/shots/56-template-create-duo.png")
+    }
+
+    @Test
+    fun gameplayFormHasCharacterPromptAndTask() {
+        Ink.apply(app, Palettes[0])
+        val model = vm()
+        rule.setContent {
+            JingTheme {
+                Box(Modifier.fillMaxSize()) {
+                    TemplateCreateScreen(vm = model, initialKind = "gameplay", onBack = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("新建玩法模板").assertExists()
+        rule.onNodeWithText("主角提示词").assertExists()
+        rule.onNodeWithText("任务目标").assertExists()
+        rule.onNodeWithText("规则 / 失败条件").assertExists()
+        rule.onNodeWithText("发布到云端").assertExists()
+        rule.onRoot().captureRoboImage("build/shots/57-template-create-gameplay.png")
+    }
+}

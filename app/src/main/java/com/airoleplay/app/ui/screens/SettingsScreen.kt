@@ -101,7 +101,9 @@ fun SettingsScreen(
     vm: AppViewModel,
     onOpenAuth: () -> Unit = {},
     onOpenTheme: () -> Unit = {},
-    initialTab: Int = 0
+    initialTab: Int = 0,
+    /** 管理员新建模板：跳到「单人 / 双人 / 玩法」选项页。 */
+    onCreateTemplate: () -> Unit = {}
 ) {
     // 设置改成「主页 + 子页」：0 主页，1 我的形象，2 对话与生成，
     // 3 云端，4 备份与迁移，5 记忆与上下文，6 出图与画面，7 朗读。
@@ -597,7 +599,7 @@ fun SettingsScreen(
 
             if (page == 3) {
                 item {
-                    CloudPanel(vm = vm, onLogin = onOpenAuth)
+                    CloudPanel(vm = vm, onLogin = onOpenAuth, onCreateTemplate = onCreateTemplate)
                 }
             }
 

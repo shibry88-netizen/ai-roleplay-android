@@ -1131,8 +1131,8 @@ private fun GameplayUploadPane(
 
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallPill("本机角色") { source = 0; err = null }
-            SmallPill("云端模板") { source = 1; err = null }
+            SmallPill("本机角色") { source = 0; picked.clear(); err = null }
+            SmallPill("云端模板") { source = 1; picked.clear(); err = null }
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -1403,8 +1403,8 @@ private fun GroupUploadPane(
 
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallPill("本机角色") { source = 0; err = null }
-            SmallPill("云端模板") { source = 1; err = null }
+            SmallPill("本机角色") { source = 0; picked.clear(); err = null }
+            SmallPill("云端模板") { source = 1; picked.clear(); err = null }
         }
         Spacer(Modifier.height(6.dp))
         Text(

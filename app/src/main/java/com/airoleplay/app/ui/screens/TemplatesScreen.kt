@@ -323,7 +323,7 @@ fun TemplatesScreen(
                         }.getOrNull()
                         val base = p?.character
                         val task = p?.gameplay?.clean()
-                        if (base == null || task == null || !task.valid()) {
+                        if (p == null || base == null || task == null || !task.valid()) {
                             toast = "这个玩法模板的内容读不出来"
                         } else if (task.stages.isNotEmpty()) {
                             // 循序渐进玩法：全部登场角色建成多人场，未解锁的人留在角色表里但暂不登场。

@@ -264,7 +264,7 @@ object Prompt {
         appendLine("你正在参与一场沉浸式中文角色扮演。不得跳出角色，不得提及自己是 AI、模型或程序，不得解释设定。")
         if (isGroup) {
             val cast = if (memberNames.isNotEmpty()) memberNames else speakerNames
-            if (cast.size <= 1) {
+            if (stagedGp != null && cast.size <= 1) {
                 appendLine("你扮演：${cast.joinToString("、")}。保持这个角色的性格、口吻与立场；未登场的角色当前不存在，不要替他们出场或预先提及。")
             } else {
                 appendLine("你同时扮演：${cast.joinToString("、")}。每位角色有自己的性格、口吻与立场，彼此可以互动、分歧或沉默。")
@@ -297,7 +297,8 @@ object Prompt {
             appendLine()
         } else if (isGroup && members.isNotEmpty()) {
             // 三人以上群聊/渐进玩法：每位已登场成员的整张卡都要进提示词，否则模型只能凭名字瞎编。
-            val many = members.size > 1
+            // 只有渐进玩法场上仅剩 1 人时才换成单人措辞，普通群聊保持原口径。
+            val many = !(stagedGp != null && members.size == 1)
             appendLine(
                 if (many) "【各人设定】（${members.size} 个人各有一份，逐字遵守，不要互换、不要合并）"
                 else "【各人设定】（当前在场角色的设定，逐字遵守）"
@@ -641,7 +642,7 @@ object Prompt {
         if (isGroup && duoNames.size != 2) {
             rule++
             val whoList = if (speakerNames.isNotEmpty()) speakerNames.joinToString("、") else memberNames.joinToString("、")
-            if (speakerNames.size == 1) {
+            if (stagedGp != null && speakerNames.size == 1) {
                 appendLine("$rule. 当前在场只有 ${speakerNames.first()} 一人：只写这一个角色的动作与台词，不要提及其他尚未登场的角色，不要替玩家说话，也不要写名单外的角色。")
             } else {
                 appendLine("$rule. 多人场景：只让本次应当回应的人说话（通常 1-2 人），其他人保持沉默；每段以 <turn name=\"角色名\"> 开头、以 </turn> 结束，角色名只能从这些成员里选：$whoList。被玩家 @ 的人必须回应，不要替玩家说话，不要写名单外的角色。")
@@ -673,7 +674,7 @@ object Prompt {
                 appendLine("</turn>")
             }
             outputTail = "状态块之后换行，再输出角色台词。"
-        } else if (isGroup && speakerNames.size == 1) {
+        } else if (isGroup && stagedGp != null && speakerNames.size == 1) {
             // 渐进玩法第一幕常常只有一个人在场：允许单人口吻直出正文，
             // 不用为了一个人的场面套 <turn> 标签，落库仍归属这个唯一在场的人。
             appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
@@ -1058,7 +1059,8 @@ object Prompt {
             }?.toMap().orEmpty()
             val stageDone = runCatching {
                 val el = obj["stageDone"] ?: return@runCatching false
-                el.jsonPrimitive.booleanOrNull ?: el.jsonPrimitive.contentOrNull?.trim()?.lowercase() == "true"
+                val flag = el.jsonPrimitive.booleanOrNull
+                if (flag != null) flag else el.jsonPrimitive.contentOrNull?.trim().equals("true", ignoreCase = true)
             }.getOrDefault(false)
 
             StateDelta(

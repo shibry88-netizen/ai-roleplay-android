@@ -51,7 +51,8 @@ object GameplayFlow {
             return Active(0, 0, null, names, names, false)
         }
         val idx = stageIndex.coerceIn(0, stages.size)
-        val reached = stages.take(idx.coerceAtMost(stages.size))
+        // 含当前阶段：进了第 idx 阶段，这一幕新登场的人就已经在场。
+        val reached = stages.take((idx + 1).coerceAtMost(stages.size))
         val unlocked = linkedSetOf<String>()
         // 第一阶段没写 cast 时回落到角色表首位；这个默认主角往后每一幕都在场。
         if (stages.firstOrNull()?.cast.isNullOrEmpty() && names.isNotEmpty()) {

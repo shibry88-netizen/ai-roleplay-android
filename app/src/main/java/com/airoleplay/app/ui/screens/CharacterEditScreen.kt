@@ -561,7 +561,10 @@ fun CharacterEditScreen(
                 item {
                     StatSection(draft.stats) { draft = draft.copy(stats = it) }
                     Spacer(Modifier.height(26.dp))
-                    StateMachineEditor(draft.stateMachine) { draft = draft.copy(stateMachine = it) }
+                    StateMachineEditor(
+                        machine = draft.stateMachine,
+                        onChange = { draft = draft.copy(stateMachine = it) }
+                    )
                     Spacer(Modifier.height(30.dp))
                 }
 

@@ -16,7 +16,10 @@ data class MachineSlot(
     val ownerName: String,
     val machine: StateMachine,
     val varKey: String
-)
+) {
+    /** 可以直接交给 Prompt.apply 的数值定义（键换成运行时唯一的 varKey）。 */
+    val statDef: StatDef get() = machine.stat.copy(key = varKey)
+}
 
 /** 状态机在某一刻的快照：数值落在哪个阶段。 */
 data class MachineView(

@@ -934,7 +934,7 @@ class FlowTest {
             assertFalse("未解锁的柏舟连状态机都不出现", body1.contains("柏舟"))
             assertFalse(body1.contains("阿澄熟悉行为"))
             val save1 = vm.store.save(saveId)!!
-            assertEquals(22, save1.state.vars["bond_1"])
+            assertEquals(24, save1.state.vars["bond_1"])
             assertEquals(1, save1.gameplayStage)
             assertTrue(vm.banner?.contains("进入第 2 阶段") == true)
             assertTrue(vm.banner?.contains("阿澄：进入「熟悉」阶段") == true)
@@ -956,7 +956,7 @@ class FlowTest {
             assertTrue(body2.contains("bond_1"))
             assertTrue(body2.contains("bond_2"))
             val save2 = vm.store.save(saveId)!!
-            assertEquals(22, save2.state.vars["bond_1"])
+            assertEquals(24, save2.state.vars["bond_1"])
             assertEquals(14, save2.state.vars["bond_2"])
         } finally {
             vm.deleteGroup(g.id)

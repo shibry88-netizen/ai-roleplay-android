@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -152,8 +154,8 @@ class TemplateCreateTest {
         rule.onNodeWithText("状态机名称").performScrollTo().assertExists()
         rule.onNodeWithText("驱动数值名称").assertExists()
         rule.onNodeWithText("状态 1").assertExists()
-        rule.onNodeWithText("行为方式（必填）").assertExists()
-        rule.onNodeWithText("进入条件 / 剧情提示").assertExists()
+        rule.onAllNodesWithText("行为方式（必填）").onFirst().performScrollTo().assertExists()
+        rule.onAllNodesWithText("进入条件 / 剧情提示").onFirst().assertExists()
         rule.onNodeWithText("＋ 添加状态").assertExists()
         rule.onRoot().captureRoboImage("build/shots/59-template-create-state-machine.png")
     }

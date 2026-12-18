@@ -65,7 +65,8 @@ jobs:
             --tests "com.airoleplay.app.LoreBookTest" \
             --tests "com.airoleplay.app.ProactiveTest" \
             --tests "com.airoleplay.app.GroupSplitTest" \
-            --tests "com.airoleplay.app.TemplateKindsTest"
+            --tests "com.airoleplay.app.TemplateKindsTest" \
+            --tests "com.airoleplay.app.TemplateTabsTest"
 
       - name: Decode signing keystore
         env:

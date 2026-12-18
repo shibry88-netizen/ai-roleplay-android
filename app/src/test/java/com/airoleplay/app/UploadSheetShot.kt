@@ -95,9 +95,11 @@ class UploadSheetShot {
         }
         rule.waitForIdle()
 
-        // 三个选项都在
+        // 五个类型选项都在
         rule.onNodeWithText("单人模板").assertExists()
         rule.onNodeWithText("双人模板").assertExists()
+        rule.onNodeWithText("玩法模板").assertExists()
+        rule.onNodeWithText("群聊模板").assertExists()
         rule.onNodeWithText("技能").assertExists()
 
         rule.onNodeWithText("双人模板").performClick()
@@ -115,6 +117,32 @@ class UploadSheetShot {
         rule.onNodeWithText("柳如烟").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("已选好两个，顺序就是每轮开口的顺序").assertExists()
+    }
+
+    /** 玩法/群聊页签：各自有对应字段，不混到别的表单里。 */
+    @Test
+    fun gameplayAndGroupTabsShowOwnFields() {
+        Ink.apply(app, Palettes[0])
+        val vm = AppViewModel(app, quiet = true)
+        seed(vm)
+        rule.setContent {
+            JingTheme {
+                Box(Modifier.fillMaxSize().background(Ink.Bg).padding(20.dp)) {
+                    UploadTemplateSheet(vm = vm, onDismiss = {}, onResult = { _, _ -> })
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("玩法模板").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("任务目标").assertExists()
+        rule.onNodeWithText("规则 / 失败条件").assertExists()
+
+        rule.onNodeWithText("群聊模板").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("群聊简介").assertExists()
+        rule.onNodeWithText("已选 0 个，至少再选 3 个").assertExists()
     }
 
     /** 点第二个角色，标题与简介要跟着换，不能再是第一个的。 */

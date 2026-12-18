@@ -75,6 +75,116 @@ data class StatDef(
 }
 
 /**
+ * 状态机里的一个状态阶段。
+ *
+ * [min] 是进入这个状态所需的驱动数值下限（第一个状态固定取数值下限）；
+ * [behavior] 是当前阶段必须遵守的行为方式，只有处于该阶段时才进入提示词；
+ * [trigger] 是给模型看的进阶段剧情前提，可选，会在「下一阶段」提示里说明。
+ */
+@Serializable
+data class StateStage(
+    val name: String = "",
+    val min: Int = 0,
+    val behavior: String = "",
+    val trigger: String = ""
+) {
+    fun clean(): StateStage = StateStage(
+        name = name.trim().take(NAME_MAX),
+        min = min,
+        behavior = behavior.trim().take(BEHAVIOR_MAX),
+        trigger = trigger.trim().take(TRIGGER_MAX)
+    )
+
+    companion object {
+        const val NAME_MAX = 16
+        const val BEHAVIOR_MAX = 300
+        const val TRIGGER_MAX = 120
+    }
+}
+
+/**
+ * 角色状态机：一条由数值驱动的行为阶段链。
+ *
+ * 数值保存在存档的 [CharState.vars]（键 [statKey] 运行时生成），模型的增减走现有
+ * 自定义数值的 v 通道并按 [StatDef.pace] 夹紧；当前阶段永远由数值区间现算，
+ * 不额外存进度，所以回溯、分支、旧存档都不会对不上。
+ */
+@Serializable
+data class StateMachine(
+    val name: String = "",
+    val stat: StatDef = StatDef(key = "bond", name = "好感", min = 0, max = 100, start = 20, pace = 4),
+    val stages: List<StateStage> = emptyList()
+) {
+    fun clean(): StateMachine {
+        val s = stat.copy(
+            key = normalizeKey(stat.key),
+            name = stat.name.trim().take(STAT_NAME_MAX).ifBlank { "好感" },
+            pace = stat.pace.coerceIn(1, PACE_MAX)
+        )
+        val fixed = stages.map { it.clean() }.take(MAX_STAGES)
+            .mapIndexed { i, st -> if (i == 0) st.copy(min = s.min) else st }
+        return StateMachine(
+            name = name.trim().take(NAME_MAX).ifBlank { "状态阶段" },
+            stat = s,
+            stages = fixed
+        )
+    }
+
+    /** 第一条不合法的原因；null 表示可以发布/生效。 */
+    fun problem(): String? {
+        val c = clean()
+        if (c.stat.max <= c.stat.min) return "状态机的数值上限要大于下限"
+        if (c.stat.start !in c.stat.min..c.stat.max) return "状态机的起始值要在数值范围内"
+        if (c.stages.size < MIN_STAGES) return "状态机至少需要 $MIN_STAGES 个状态"
+        c.stages.forEachIndexed { i, st ->
+            if (st.name.isBlank()) return "第 ${i + 1} 个状态要有状态名"
+            if (st.behavior.isBlank()) return "「${st.name}」要写清这个状态下的行为方式"
+            if (i > 0) {
+                if (st.min <= c.stages[i - 1].min) {
+                    return "状态门槛要依次提高：「${st.name}」的 ${c.stat.name}门槛要大于「${c.stages[i - 1].name}」"
+                }
+                if (st.min > c.stat.max) {
+                    return "「${st.name}」的门槛超过了数值上限 ${c.stat.max}"
+                }
+            }
+        }
+        return null
+    }
+
+    fun valid(): Boolean = problem() == null
+
+    /** 某个数值落在第几个状态（0 起）。 */
+    fun stageIndex(value: Int): Int {
+        val v = stat.clamp(value)
+        var idx = 0
+        stages.forEachIndexed { i, st -> if (v >= st.min) idx = i }
+        return idx.coerceIn(0, (stages.size - 1).coerceAtLeast(0))
+    }
+
+    fun activeStage(value: Int): StateStage? = stages.getOrNull(stageIndex(value))
+
+    /** 当前数值：缺省回落到 start，越界夹回 range。 */
+    fun valueOf(vars: Map<String, Int>, key: String = stat.key): Int =
+        stat.clamp(vars[key] ?: stat.start)
+
+    companion object {
+        const val DEFAULT_KEY = "bond"
+        const val MAX_STAGES = 8
+        const val MIN_STAGES = 2
+        const val NAME_MAX = 20
+        const val STAT_NAME_MAX = 12
+        const val PACE_MAX = 8
+
+        private val keyRe = Regex("""[^a-z0-9_]""")
+
+        fun normalizeKey(raw: String): String {
+            val k = keyRe.replace(raw.trim().lowercase(), "").take(20)
+            return k.ifBlank { DEFAULT_KEY }
+        }
+    }
+}
+
+/**
  * 事实卡的一条：键 + 值。
  *
  * 「称呼 / 阿澈」「禁忌 / 不要提她母亲」这种。键是这段关系里的**属性名**，
@@ -178,6 +288,14 @@ data class Character(
      * 角色卡自定义数值的定义表。随角色卡走，也随存档快照走——开局以后改模板不会影响这一局。
      */
     val stats: List<StatDef> = emptyList(),
+    /**
+     * 角色状态机：由一个数值驱动的行为阶段（如 戒备 → 松动 → 信任 → 依赖）。
+     *
+     * 参考成熟角色引擎「数值定义人物、LLM 只负责表现人物」的做法：状态由数值区间
+     * 唯一决定，每个状态只注入自己的行为方式，后续状态的行为不会提前出现在提示词里。
+     * 只用于单人对话与玩法模板；双人、普通群聊即使带着它也不会生效。
+     */
+    val stateMachine: StateMachine? = null,
     /**
      * 事实卡：这段关系里已经确立、不该再变的事（称呼、喜好、禁忌）。
      *

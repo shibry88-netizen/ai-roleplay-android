@@ -47,6 +47,7 @@ import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.Gameplay
 import com.airoleplay.app.data.ImageStore
+import com.airoleplay.app.data.StateMachine
 import com.airoleplay.app.data.newId
 import com.airoleplay.app.domain.DuoPayload
 import com.airoleplay.app.domain.GameplayPayload
@@ -61,6 +62,7 @@ import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.PrimaryButton
 import com.airoleplay.app.ui.components.ScreenHeader
 import com.airoleplay.app.ui.components.StageDraft
+import com.airoleplay.app.ui.components.StateMachineEditor
 import com.airoleplay.app.ui.components.stageDraftsValid
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
@@ -112,7 +114,8 @@ internal data class PromptDraft(
     val greeting: String = "",
     val altText: String = "",
     val example: String = "",
-    val supplement: String = ""
+    val supplement: String = "",
+    val machine: StateMachine? = null
 ) {
     fun toCharacter(): Character = Character(
         id = newId("c"),
@@ -127,6 +130,7 @@ internal data class PromptDraft(
         altGreetings = splitAlt(altText),
         example = example.trim(),
         supplement = supplement.trim(),
+        stateMachine = machine?.clean(),
         createdAt = System.currentTimeMillis()
     )
 
@@ -142,7 +146,8 @@ internal data class PromptDraft(
             greeting = c.greeting,
             altText = c.altGreetings.joinToString("\n---\n"),
             example = c.example,
-            supplement = c.supplement
+            supplement = c.supplement,
+            machine = c.stateMachine
         )
     }
 }
@@ -252,12 +257,13 @@ fun TemplateCreateScreen(
         .filter { it.second.isNotBlank() }
 
     val ready = title.isNotBlank() && when (kind) {
-        TemplateKinds.SINGLE -> solo.name.isNotBlank()
+        TemplateKinds.SINGLE -> solo.name.isNotBlank() && solo.machine?.clean()?.problem() == null
         TemplateKinds.DUO -> duoA.name.isNotBlank() && duoB.name.isNotBlank() && relation.isNotBlank()
         TemplateKinds.GAMEPLAY -> solo.name.isNotBlank() &&
             extras.all { it.name.isNotBlank() } &&
             gameCast.map { it.name.trim() }.distinct().size == gameCast.size &&
             stageDraftsValid(stages) &&
+            gameCast.all { it.machine?.clean()?.problem() == null } &&
             (goal.isNotBlank() || stages.isNotEmpty())
         else -> false
     }
@@ -265,9 +271,20 @@ fun TemplateCreateScreen(
     fun publish() {
         if (busy || kind.isEmpty()) return
         val cleanTitle = title.trim()
+        val singleMachineErr = if (kind == TemplateKinds.SINGLE) solo.machine?.clean()?.problem() else null
+        val castMachineErr = if (kind == TemplateKinds.GAMEPLAY) {
+            gameCast.firstNotNullOfOrNull { d ->
+                d.machine?.clean()?.problem()?.let { p ->
+                    val who = d.name.trim().ifBlank { "角色" }
+                    "状态机（$who）：$p"
+                }
+            }
+        } else null
         val bad = when {
             cleanTitle.isBlank() -> "先填模板标题"
             kind == TemplateKinds.SINGLE && solo.name.isBlank() -> "先填角色昵称"
+            singleMachineErr != null -> singleMachineErr
+            castMachineErr != null -> castMachineErr
             kind == TemplateKinds.DUO && (duoA.name.isBlank() || duoB.name.isBlank()) -> "两个角色都要有昵称"
             kind == TemplateKinds.DUO && relation.isBlank() -> "写一句两人的关系"
             kind == TemplateKinds.GAMEPLAY && solo.name.isBlank() -> "先填主角昵称"
@@ -518,6 +535,11 @@ fun TemplateCreateScreen(
                                 candidates = chars,
                                 sectionLabel = "单人提示词"
                             )
+                            Spacer(Modifier.height(20.dp))
+                            StateMachineEditor(
+                                machine = solo.machine,
+                                onChange = { solo = solo.copy(machine = it) }
+                            )
                         }
                         TemplateKinds.DUO -> {
                             JingField(
@@ -587,6 +609,12 @@ fun TemplateCreateScreen(
                                 candidates = chars,
                                 sectionLabel = if (castIdx == 0) "主角提示词" else "配角提示词",
                                 nameHint = if (castIdx == 0) "承担任务的主角" else "后续阶段才会认识的角色"
+                            )
+                            Spacer(Modifier.height(20.dp))
+                            StateMachineEditor(
+                                machine = gameCastDraft.machine,
+                                onChange = { setGameCastDraft(gameCastDraft.copy(machine = it)) },
+                                note = "玩法里每个登场角色都可以有自己独立的状态机：各自用一条数值驱动行为阶段，进入剧情后才生效。双人与群聊不支持状态机。"
                             )
                             Spacer(Modifier.height(18.dp))
                             Label("任务玩法")

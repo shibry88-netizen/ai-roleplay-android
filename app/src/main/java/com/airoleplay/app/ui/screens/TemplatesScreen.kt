@@ -51,6 +51,7 @@ import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.GroupChat
+import com.airoleplay.app.data.StateMachine
 import com.airoleplay.app.data.newId
 import com.airoleplay.app.domain.DuoPayload
 import com.airoleplay.app.domain.GameplayPayload
@@ -297,8 +298,9 @@ fun TemplatesScreen(
                         } else {
                             val now = System.currentTimeMillis()
                             // 两个角色都记下来源模板：概率事件对两个人都生效
-                            val a = pair[0].forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id)
-                            val b = pair[1].forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id)
+                            // 双人不支持状态机：即使角色卡上带着也不带进双人场景。
+                            val a = pair[0].forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id, stateMachine = null)
+                            val b = pair[1].forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id, stateMachine = null)
                             vm.store.upsertCharacter(a)
                             vm.store.upsertCharacter(b)
                             val g = GroupChat(
@@ -377,8 +379,9 @@ fun TemplatesScreen(
                             toast = "这个群聊模板的内容读不出来"
                         } else {
                             val now = System.currentTimeMillis()
+                            // 普通群聊不支持状态机
                             val created = members.map { m ->
-                                m.forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id)
+                                m.forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id, stateMachine = null)
                             }
                             created.forEach { vm.store.upsertCharacter(it) }
                             val g = GroupChat(
@@ -779,6 +782,13 @@ internal fun TemplateDetailCard(
                     DetailBlock("对话示例", c.example)
                     DetailBlock("补充设定", c.supplement)
 
+                    c.stateMachine?.clean()?.takeIf { it.problem() == null }?.let { sm ->
+                        Spacer(Modifier.height(14.dp))
+                        HLine()
+                        Spacer(Modifier.height(12.dp))
+                        StateMachineDetail(sm)
+                    }
+
                     if (c.quickReplies.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
                         Label("快捷回复")
@@ -920,6 +930,13 @@ internal fun TemplateDetailCard(
                                         style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim, lineHeight = 16.sp),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                m.stateMachine?.clean()?.takeIf { it.problem() == null }?.let { sm ->
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        "状态机：${sm.name}（${sm.stages.joinToString(" → ") { it.name }}）",
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.Gold, lineHeight = 16.sp)
                                     )
                                 }
                             }
@@ -1069,6 +1086,48 @@ internal fun TemplateDetailCard(
                     },
                     enabled = usable
                 ) { onUse() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StateMachineDetail(m: StateMachine) {
+    Label("状态机 · ${m.name}")
+    Spacer(Modifier.height(5.dp))
+    Text(
+        "由「${m.stat.name}」驱动（${m.stat.min}–${m.stat.max}，起始 ${m.stat.start}，单轮最多 ±${m.stat.pace}）。只生效当前数值所在阶段的行为方式，未达到的阶段不会提前演出；数值回落会退回上一阶段。",
+        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+    )
+    Spacer(Modifier.height(8.dp))
+    m.stages.forEachIndexed { idx, st ->
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 7.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Ink.SurfaceHi)
+                .padding(horizontal = 11.dp, vertical = 9.dp)
+        ) {
+            Text(
+                "状态 ${idx + 1} · ${st.name}" +
+                    if (idx == 0) "（起始）" else "（${m.stat.name} ≥ ${st.min}）",
+                style = TextStyle(
+                    fontFamily = Body, fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium, color = Ink.Gold
+                )
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                st.behavior,
+                style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Text, lineHeight = 17.sp)
+            )
+            if (st.trigger.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    "进入条件：${st.trigger}",
+                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim, lineHeight = 16.sp)
+                )
             }
         }
     }

@@ -142,6 +142,7 @@ fun ChatScreen(
         ?.takeIf { it.stages.isNotEmpty() }
         ?.let { GameplayFlow.progressLabel(it, save?.gameplayStage ?: 0) }
         .orEmpty()
+    val machineLine = vm.machineSummary(save, character, group)
     var input by remember(chatId) { mutableStateOf("") }
     var viewing by remember(chatId) { mutableStateOf<String?>(null) }
     var showSkills by remember(chatId) { mutableStateOf(false) }
@@ -235,6 +236,7 @@ fun ChatScreen(
                     character?.stats.orEmpty()
                 ),
                 stageLine = stageLine,
+                machineLine = machineLine,
                 stats = character?.stats.orEmpty(),
                 state = save?.state ?: character?.state ?: group?.state ?: com.airoleplay.app.data.CharState(),
                 onStats = { statsOpen = true },

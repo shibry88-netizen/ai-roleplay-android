@@ -57,6 +57,7 @@ import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.JingField
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.ScreenHeader
+import com.airoleplay.app.ui.components.StateMachineEditor
 import com.airoleplay.app.ui.components.accentOf
 import com.airoleplay.app.ui.theme.Body
 import com.airoleplay.app.ui.theme.Display
@@ -559,6 +560,8 @@ fun CharacterEditScreen(
 
                 item {
                     StatSection(draft.stats) { draft = draft.copy(stats = it) }
+                    Spacer(Modifier.height(26.dp))
+                    StateMachineEditor(draft.stateMachine) { draft = draft.copy(stateMachine = it) }
                     Spacer(Modifier.height(30.dp))
                 }
 

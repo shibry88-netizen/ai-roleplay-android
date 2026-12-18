@@ -60,6 +60,8 @@ internal fun ChatHeader(
     stateLine: String,
     /** 渐进玩法的阶段进度；空串不显示，普通聊天顶栏保持不变。 */
     stageLine: String = "",
+    /** 状态机的当前阶段；双人/普通群聊为空，不占位置。 */
+    machineLine: String = "",
     noteActive: Boolean,
     report: ContextReport?,
     stats: List<StatDef>,
@@ -226,6 +228,29 @@ internal fun ChatHeader(
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
                             color = Ink.Gold,
+                            letterSpacing = 0.2.sp
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (machineLine.isNotBlank()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Ink.Gold.copy(alpha = 0.05f))
+                        .padding(horizontal = pad + 2.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(5.dp).clip(CircleShape).background(Ink.Gold.copy(alpha = 0.75f)))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        machineLine,
+                        style = TextStyle(
+                            fontFamily = Body,
+                            fontSize = 10.sp,
+                            color = Ink.TextDim,
                             letterSpacing = 0.2.sp
                         ),
                         maxLines = 1,

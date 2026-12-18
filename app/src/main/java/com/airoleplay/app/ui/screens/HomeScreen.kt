@@ -54,6 +54,7 @@ import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ChatSession
 import com.airoleplay.app.data.GroupChat
 import com.airoleplay.app.data.World
+import com.airoleplay.app.domain.TemplateKinds
 import com.airoleplay.app.ui.components.Avatar
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.DashedCard
@@ -86,10 +87,17 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onNewCharacter: () -> Unit,
     onNewGroup: () -> Unit,
-    onOpenCloud: () -> Unit = {}
+    onOpenCloud: () -> Unit = {},
+    /** 玩法/模板相关入口跳到模板页对应 tab。 */
+    onOpenTemplates: (String) -> Unit = {}
 ) {
     val data by vm.data.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableStateOf("characters") }
+    var tab by rememberSaveable { mutableStateOf(TemplateKinds.SINGLE) }
+    val activeTab = if (tab in TemplateKinds.ALL) tab else TemplateKinds.SINGLE
+    val singleChars = data.characters.filter { it.gameplay == null }
+    val gameplayChars = data.characters.filter { it.gameplay != null }
+    val duoGroups = data.groups.filter { it.memberIds.size == 2 }
+    val groupChats = data.groups.filter { it.memberIds.size >= 3 }
     val latestChat = remember(data.chats) { data.chats.maxByOrNull { it.updatedAt } }
 
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -210,9 +218,15 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     JingSegmentedControl(
-                        items = listOf("人物 ${data.characters.size}", "多人 ${data.groups.size}"),
-                        selectedIndex = if (tab == "characters") 0 else 1,
-                        onSelect = { tab = if (it == 0) "characters" else "groups" }
+                        items = listOf(
+                            "单人 ${singleChars.size}",
+                            "双人 ${duoGroups.size}",
+                            "玩法 ${gameplayChars.size}",
+                            "群聊 ${groupChats.size}"
+                        ),
+                        selectedIndex = TemplateKinds.ALL.indexOf(activeTab).coerceAtLeast(0),
+                        onSelect = { tab = TemplateKinds.ALL[it] },
+                        dense = true
                     )
                     Spacer(Modifier.weight(1f))
                     val addPress = remember { MutableInteractionSource() }
@@ -223,15 +237,19 @@ fun HomeScreen(
                             .background(Ink.Gold.copy(alpha = 0.12f))
                             .border(1.dp, Ink.Gold.copy(alpha = 0.42f), RoundedCornerShape(999.dp))
                             .clickable(interactionSource = addPress, indication = null) {
-                                if (tab == "characters") onNewCharacter() else onNewGroup()
+                                when (activeTab) {
+                                    TemplateKinds.SINGLE -> onNewCharacter()
+                                    TemplateKinds.GAMEPLAY -> onOpenTemplates(TemplateKinds.GAMEPLAY)
+                                    else -> onNewGroup()
+                                }
                             }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            "＋ 新建",
+                            if (activeTab == TemplateKinds.GAMEPLAY) "找玩法" else "＋ 新建",
                             style = TextStyle(
                                 fontFamily = Body,
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Ink.Gold
                             )
@@ -241,9 +259,19 @@ fun HomeScreen(
                 Spacer(Modifier.height(JingSpace.md))
             }
 
-            // ── 4. 角色列表 / 多人房间列表 ──
-            if (tab == "characters") {
-                itemsIndexed(data.characters, key = { _, c -> c.id }) { i, c ->
+            // ── 4. 按 单人 / 双人 / 玩法 / 群聊 分区列表，四种不混排 ──
+            val showChars = when (activeTab) {
+                TemplateKinds.SINGLE -> singleChars
+                TemplateKinds.GAMEPLAY -> gameplayChars
+                else -> emptyList()
+            }
+            val showGroups = when (activeTab) {
+                TemplateKinds.DUO -> duoGroups
+                TemplateKinds.GROUP -> groupChats
+                else -> emptyList()
+            }
+            if (activeTab == TemplateKinds.SINGLE || activeTab == TemplateKinds.GAMEPLAY) {
+                itemsIndexed(showChars, key = { _, c -> c.id }) { i, c ->
                     StaggerIn(i) {
                         val latest = data.saves.filter { it.ownerId == c.id }.maxByOrNull { it.updatedAt }
                         CharacterRow(c, latest?.state, onClick = { onOpenCharacter(c.id) })
@@ -252,10 +280,16 @@ fun HomeScreen(
                 }
                 item {
                     Spacer(Modifier.height(2.dp))
-                    DashedAdd("新建角色", "从模板开始，或者从一张白纸") { onNewCharacter() }
+                    if (activeTab == TemplateKinds.SINGLE) {
+                        DashedAdd("新建角色", "从模板开始，或者从一张白纸") { onNewCharacter() }
+                    } else {
+                        DashedAdd("从玩法模板开始", "去模板页的「玩法」栏挑一个带任务的角色") {
+                            onOpenTemplates(TemplateKinds.GAMEPLAY)
+                        }
+                    }
                 }
             } else {
-                itemsIndexed(data.groups, key = { _, g -> g.id }) { i, g ->
+                itemsIndexed(showGroups, key = { _, g -> g.id }) { i, g ->
                     StaggerIn(i) {
                         GroupRow(vm, g, onClick = { onOpenGroup(g.id) })
                     }
@@ -263,7 +297,11 @@ fun HomeScreen(
                 }
                 item {
                     Spacer(Modifier.height(2.dp))
-                    DashedAdd("新建多人", "把几个角色放进同一个房间") { onNewGroup() }
+                    if (activeTab == TemplateKinds.DUO) {
+                        DashedAdd("新建双人", "你 + 两个 AI 角色同场") { onNewGroup() }
+                    } else {
+                        DashedAdd("新建群聊", "把三个以上角色放进同一个房间") { onNewGroup() }
+                    }
                 }
             }
 
@@ -459,6 +497,20 @@ private fun CharacterRow(c: Character, played: CharState?, onClick: () -> Unit) 
                     if (c.builtIn) {
                         Spacer(Modifier.width(6.dp))
                         Text("◈", style = TextStyle(fontSize = 9.5.sp, color = Ink.Gold))
+                    }
+                    if (c.gameplay != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Ink.Gold.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                "玩法",
+                                style = TextStyle(fontFamily = Body, fontSize = 9.sp, color = Ink.Gold)
+                            )
+                        }
                     }
                     if (played == null) {
                         Spacer(Modifier.width(8.dp))

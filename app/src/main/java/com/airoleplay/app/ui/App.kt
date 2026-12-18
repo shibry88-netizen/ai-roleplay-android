@@ -76,7 +76,7 @@ sealed interface Route {
     data object Home : Route
     data object Chats : Route
     data object Worlds : Route
-    data object Template : Route
+    data class Template(val kind: String = "") : Route
     data class Settings(val tab: Int = 0) : Route
     data object Auth : Route
     data object Theme : Route
@@ -243,7 +243,8 @@ private fun RouteHost(route: Route, vm: AppViewModel, nav: AppNavigator) {
                 if (vm.cloud.loggedIn) nav.root(Route.Settings(2)) else nav.push(Route.Auth)
             },
             onNewCharacter = { nav.push(Route.CharacterEdit("new")) },
-            onNewGroup = { nav.push(Route.GroupEdit(null)) }
+            onNewGroup = { nav.push(Route.GroupEdit(null)) },
+            onOpenTemplates = { kind -> nav.root(Route.Template(kind)) }
         )
 
         is Route.Chats -> ChatsScreen(
@@ -264,7 +265,8 @@ private fun RouteHost(route: Route, vm: AppViewModel, nav: AppNavigator) {
             vm = vm,
             onOpenCharacter = { nav.push(Route.Character(it)) },
             onOpenAuth = { nav.push(Route.Auth) },
-            onOpenGroup = { nav.push(Route.Group(it)) }
+            onOpenGroup = { nav.push(Route.Group(it)) },
+            initialKind = route.kind
         )
 
         is Route.Settings -> SettingsScreen(

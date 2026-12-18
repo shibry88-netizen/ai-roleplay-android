@@ -3,6 +3,7 @@ package com.airoleplay.app.domain
 import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.Fact
+import com.airoleplay.app.data.Gameplay
 import com.airoleplay.app.data.MemoryNode
 import com.airoleplay.app.data.Plan
 import com.airoleplay.app.data.PlayerProfile
@@ -207,6 +208,8 @@ object Prompt {
          * 「按她的性格不会这么做」的默认倾向。
          */
         event: String? = null,
+        /** 玩法模板带来的任务：有值时每轮注入【任务玩法】，引导剧情围绕目标推进。 */
+        gameplay: Gameplay? = null,
         /**
          * 双人模式的成员，顺序即发言顺序。空表示不是双人模式。
          *
@@ -517,6 +520,19 @@ object Prompt {
         if (isGroup && duo.size != 2 && supplements.isNotEmpty()) {
             appendLine("【各人补充设定】（优先级高于上面各自的描述）")
             supplements.forEach { (who, s) -> appendLine("《$who》：${s.trim()}") }
+            appendLine()
+        }
+
+        // 玩法任务：模板自带的长期目标，不是单轮事件。放在输出格式与表演要求之前，
+        // 每轮都要参与，模型才不会聊着聊着忘记还在做任务。
+        if (gameplay != null && gameplay.valid()) {
+            val g = gameplay.clean()
+            appendLine("【任务玩法】（这一局的核心任务，每轮都要围绕它推进；不得忘记，也不得自行宣布完成）")
+            if (g.title.isNotBlank()) appendLine("任务：${g.title}")
+            appendLine("目标：${g.goal}")
+            if (g.rules.isNotBlank()) appendLine("规则：${g.rules}")
+            if (g.intro.isNotBlank()) appendLine("开局提示：${g.intro}")
+            appendLine("每轮至少让局势朝目标推进一步或体现阻力；不要替玩家直接完成任务，也不要跳出任务去写无关日常。")
             appendLine()
         }
 

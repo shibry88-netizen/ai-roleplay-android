@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,9 +48,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.airoleplay.app.AppViewModel
+import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.GroupChat
 import com.airoleplay.app.data.newId
+import com.airoleplay.app.domain.DuoPayload
+import com.airoleplay.app.domain.GameplayPayload
+import com.airoleplay.app.domain.GroupPayload
+import com.airoleplay.app.domain.TemplateKinds
 import com.airoleplay.app.net.CloudClient
 import com.airoleplay.app.net.EventItem
 import com.airoleplay.app.net.TemplateItem
@@ -58,6 +64,7 @@ import com.airoleplay.app.ui.components.EmptyState
 import com.airoleplay.app.ui.components.GlassCard
 import com.airoleplay.app.ui.components.HLine
 import com.airoleplay.app.ui.components.JingField
+import com.airoleplay.app.ui.components.JingSegmentedControl
 import com.airoleplay.app.ui.components.Label
 import com.airoleplay.app.ui.components.PrimaryButton
 import com.airoleplay.app.ui.components.StateBars
@@ -70,14 +77,6 @@ import kotlinx.serialization.json.Json
 import androidx.compose.foundation.layout.navigationBarsPadding
 
 private val tplJson = Json { ignoreUnknownKeys = true; isLenient = true }
-
-/** 双人模板的 payload：正好两个角色，导入后建成群聊。 */
-@Serializable
-private data class DuoPayload(
-    val duo: List<Character> = emptyList(),
-    /** 两人之间的关系，导入后写进群聊简介，每轮都注入提示词。 */
-    val relation: String = ""
-)
 
 /**
  * 模板页。
@@ -94,12 +93,15 @@ fun TemplatesScreen(
     onOpenAuth: () -> Unit = {},
     /** 导入双人模板后跳到群聊。 */
     onOpenGroup: (String) -> Unit = {},
-    preview: List<TemplateItem>? = null
+    preview: List<TemplateItem>? = null,
+    /** 从首页「玩法」入口进来时直接落在对应 tab。 */
+    initialKind: String = ""
 ) {
     var items by remember { mutableStateOf(preview.orEmpty()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var q by remember { mutableStateOf("") }
+    var kindTab by rememberSaveable { mutableStateOf(TemplateKinds.normalize(initialKind)) }
     var detail by remember { mutableStateOf<TemplateItem?>(null) }
     var detailLoading by remember { mutableStateOf(false) }
     var detailErr by remember { mutableStateOf<String?>(null) }
@@ -113,6 +115,8 @@ fun TemplatesScreen(
     val isAdmin = vm.cloud.me?.isAdmin == true
     val loggedIn = vm.cloud.loggedIn
     val scope = rememberCoroutineScope()
+    val counts = TemplateKinds.ALL.associateWith { k -> items.count { TemplateKinds.kindOf(it) == k } }
+    val shown = items.filter { TemplateKinds.kindOf(it) == kindTab }
 
     // 列表接口只给摘要，正文要在点开时单独拉一次；不然 payload 为空，按钮永远是灰的。
     fun openDetail(item: TemplateItem, force: Boolean = false) {
@@ -177,7 +181,16 @@ fun TemplatesScreen(
                     )
                 }
                 if (loggedIn) {
-                    Spacer(Modifier.height(14.dp))
+                    // 模板列表按类型分区：双人卡不再和单人卡混在一起
+                    Spacer(Modifier.height(12.dp))
+                    JingSegmentedControl(
+                        items = TemplateKinds.ALL.map { "${TemplateKinds.label(it)} ${counts[it] ?: 0}" },
+                        selectedIndex = TemplateKinds.ALL.indexOf(kindTab).coerceAtLeast(0),
+                        onSelect = { kindTab = TemplateKinds.ALL[it] },
+                        modifier = Modifier.fillMaxWidth(),
+                        fillWidth = true
+                    )
+                    Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             JingField("", q, { q = it }, placeholder = "搜名字、简介或标签", singleLine = true)
@@ -216,9 +229,9 @@ fun TemplatesScreen(
                     desc = error ?: "",
                     action = "重试"
                 ) { tick++ }
-                items.isEmpty() -> EmptyState(
-                    title = "还没有模板",
-                    desc = "管理员可以在设置 → 云端里，把角色发布到这里",
+                shown.isEmpty() -> EmptyState(
+                    title = "还没有${TemplateKinds.label(kindTab)}模板",
+                    desc = "管理员可以在设置 → 云端里，把${TemplateKinds.label(kindTab)}模板发布到这里",
                     action = "刷新"
                 ) { tick++ }
                 else -> LazyColumn(
@@ -226,7 +239,7 @@ fun TemplatesScreen(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp, 4.dp, 20.dp, 100.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(items, key = { it.id }) { t ->
+                    items(shown, key = { it.id }) { t ->
                         TemplateCard(
                             t = t,
                             onClick = { openDetail(t) },
@@ -252,55 +265,109 @@ fun TemplatesScreen(
             },
             onOpenEvents = if (isAdmin) ({ eventTarget = t }) else null,
             onUse = {
-                if (t.kind == "duo") {
-                    val duoPayload = runCatching {
-                        tplJson.decodeFromString(DuoPayload.serializer(), t.payload)
-                    }.getOrNull()
-                    val pair = duoPayload?.duo
-                    if (pair == null || pair.size != 2) {
-                        toast = "这个双人模板的内容读不出来"
-                    } else {
-                        val now = System.currentTimeMillis()
-                        // 两个角色都记下来源模板：概率事件对两个人都生效
-                        val a = pair[0].copy(id = newId("c"), builtIn = false, createdAt = now, tplId = t.id)
-                        val b = pair[1].copy(id = newId("c"), builtIn = false, createdAt = now, tplId = t.id)
-                        vm.store.upsertCharacter(a)
-                        vm.store.upsertCharacter(b)
-                        val g = GroupChat(
-                            id = newId("g"),
-                            name = t.title,
-                            memberIds = listOf(a.id, b.id),
-                            // 关系写在群聊简介里：双人的提示词每轮都要用它
-                            desc = duoPayload.relation.ifBlank { t.summary },
-                            createdAt = now
-                        )
-                        vm.saveGroup(g)
-                        items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
-                        detail = null
-                        toast = "已加入双人场景：${a.name} 与 ${b.name}"
-                        scope.launch { vm.cloud.takeTemplate(t.id) }
-                        onOpenGroup(g.id)
+                val kind = TemplateKinds.kindOf(t)
+                when (kind) {
+                    TemplateKinds.DUO -> {
+                        val duoPayload = runCatching {
+                            tplJson.decodeFromString(DuoPayload.serializer(), t.payload)
+                        }.getOrNull()
+                        val pair = duoPayload?.duo
+                        if (pair == null || pair.size != 2) {
+                            toast = "这个双人模板的内容读不出来"
+                        } else {
+                            val now = System.currentTimeMillis()
+                            // 两个角色都记下来源模板：概率事件对两个人都生效
+                            val a = pair[0].forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id)
+                            val b = pair[1].forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id)
+                            vm.store.upsertCharacter(a)
+                            vm.store.upsertCharacter(b)
+                            val g = GroupChat(
+                                id = newId("g"),
+                                name = t.title,
+                                memberIds = listOf(a.id, b.id),
+                                // 关系写在群聊简介里：双人的提示词每轮都要用它
+                                desc = duoPayload.relation.ifBlank { t.summary },
+                                createdAt = now
+                            )
+                            vm.saveGroup(g)
+                            items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
+                            detail = null
+                            toast = "已加入双人场景：${a.name} 与 ${b.name}"
+                            scope.launch { vm.cloud.takeTemplate(t.id) }
+                            onOpenGroup(g.id)
+                        }
                     }
-                } else {
-                val c = runCatching { tplJson.decodeFromString(Character.serializer(), t.payload) }.getOrNull()
-                if (c == null) {
-                    toast = "这个模板的内容读不出来"
-                } else {
-                    // 记下来源模板：这个角色以后每轮都要凭它向服务端掷概率事件的骰子
-                    val copy = c.copy(
-                        id = newId("c"),
-                        builtIn = false,
-                        createdAt = System.currentTimeMillis(),
-                        tplId = t.id
-                    )
-                    vm.store.upsertCharacter(copy)
-                    items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
-                    detail = null
-                    toast = "已加入人物：${copy.name}"
-                    // 计数是锦上添花，失败也不该挡着用户用
-                    scope.launch { vm.cloud.takeTemplate(t.id) }
-                    onOpenCharacter(copy.id)
-                }
+                    TemplateKinds.GAMEPLAY -> {
+                        val p = runCatching {
+                            tplJson.decodeFromString(GameplayPayload.serializer(), t.payload)
+                        }.getOrNull()
+                        val base = p?.character
+                        val task = p?.gameplay?.clean()
+                        if (base == null || task == null || !task.valid()) {
+                            toast = "这个玩法模板的内容读不出来"
+                        } else {
+                            val copy = base.forTemplate().copy(
+                                id = newId("c"),
+                                createdAt = System.currentTimeMillis(),
+                                tplId = t.id,
+                                gameplay = task
+                            )
+                            vm.store.upsertCharacter(copy)
+                            items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
+                            detail = null
+                            toast = "已加入玩法：${copy.name}"
+                            scope.launch { vm.cloud.takeTemplate(t.id) }
+                            onOpenCharacter(copy.id)
+                        }
+                    }
+                    TemplateKinds.GROUP -> {
+                        val p = runCatching {
+                            tplJson.decodeFromString(GroupPayload.serializer(), t.payload)
+                        }.getOrNull()
+                        val members = p?.members.orEmpty()
+                        if (members.size < 3) {
+                            toast = "这个群聊模板的内容读不出来"
+                        } else {
+                            val now = System.currentTimeMillis()
+                            val created = members.map { m ->
+                                m.forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id)
+                            }
+                            created.forEach { vm.store.upsertCharacter(it) }
+                            val g = GroupChat(
+                                id = newId("g"),
+                                name = t.title,
+                                memberIds = created.map { it.id },
+                                desc = p?.desc?.ifBlank { t.summary }.orEmpty(),
+                                createdAt = now
+                            )
+                            vm.saveGroup(g)
+                            items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
+                            detail = null
+                            toast = "已加入群聊：${t.title}（${created.size} 人）"
+                            scope.launch { vm.cloud.takeTemplate(t.id) }
+                            onOpenGroup(g.id)
+                        }
+                    }
+                    else -> {
+                        val c = runCatching { tplJson.decodeFromString(Character.serializer(), t.payload) }.getOrNull()
+                        if (c == null) {
+                            toast = "这个模板的内容读不出来"
+                        } else {
+                            // 记下来源模板：这个角色以后每轮都要凭它向服务端掷概率事件的骰子
+                            val copy = c.forTemplate().copy(
+                                id = newId("c"),
+                                createdAt = System.currentTimeMillis(),
+                                tplId = t.id
+                            )
+                            vm.store.upsertCharacter(copy)
+                            items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
+                            detail = null
+                            toast = "已加入人物：${copy.name}"
+                            // 计数是锦上添花，失败也不该挡着用户用
+                            scope.launch { vm.cloud.takeTemplate(t.id) }
+                            onOpenCharacter(copy.id)
+                        }
+                    }
                 }
             }
         )
@@ -408,7 +475,17 @@ private fun TemplateCard(t: TemplateItem, onClick: () -> Unit, onLongClick: (() 
                 }
                 Spacer(Modifier.height(7.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (t.tag.isNotBlank()) {
+                    val kindLabel = TemplateKinds.label(TemplateKinds.kindOf(t))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Ink.Gold.copy(alpha = 0.14f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(kindLabel, style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
+                    }
+                    if (t.tag.isNotBlank() && t.tag.trim() != kindLabel) {
+                        Spacer(Modifier.width(6.dp))
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -417,8 +494,8 @@ private fun TemplateCard(t: TemplateItem, onClick: () -> Unit, onLongClick: (() 
                         ) {
                             Text(t.tag, style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextDim))
                         }
-                        Spacer(Modifier.width(8.dp))
                     }
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         "${t.downloads} 次取用 · ${t.author}",
                         style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.TextFaint),
@@ -519,20 +596,37 @@ internal fun TemplateDetailCard(
     onUse: () -> Unit,
     onOpenEvents: (() -> Unit)? = null
 ) {
-    // 单人与双人的 payload 形状完全不同：单人是一个角色对象，双人是 {"duo":[A,B],"relation":…}。
-    // 3.30.0 只在「取用」分支里认双人，详情页还按单人解析，于是所有双人模板
-    // 都显示「内容读不出来」且按钮是灰的。
-    val isDuo = t.kind == "duo"
-    val c = remember(t.id, t.payload) {
-        if (t.payload.isBlank() || isDuo) null
-        else runCatching { tplJson.decodeFromString(Character.serializer(), t.payload) }.getOrNull()
-    }
-    val duo = remember(t.id, t.payload) {
+    // 四种模板的 payload 形状不同：单人=Character，双人={"duo":[...]}，玩法={"character":…,"gameplay":…}，
+    // 群聊={"members":[...],"desc":…}。按模板类型分派解析，界面上的 tab 和按钮文案也统一走同一口径。
+    val kind = remember(t.id, t.kind, t.payload) { TemplateKinds.kindOf(t) }
+    val isDuo = kind == TemplateKinds.DUO
+    val isGameplay = kind == TemplateKinds.GAMEPLAY
+    val isGroup = kind == TemplateKinds.GROUP
+    val duo = remember(t.id, t.payload, isDuo) {
         if (t.payload.isBlank() || !isDuo) null
         else runCatching { tplJson.decodeFromString(DuoPayload.serializer(), t.payload) }.getOrNull()
             ?.takeIf { it.duo.size == 2 }
     }
-    val usable = (c != null || duo != null) && !loading
+    val play = remember(t.id, t.payload, isGameplay) {
+        if (t.payload.isBlank() || !isGameplay) null
+        else runCatching { tplJson.decodeFromString(GameplayPayload.serializer(), t.payload) }.getOrNull()
+    }
+    val group = remember(t.id, t.payload, isGroup) {
+        if (t.payload.isBlank() || !isGroup) null
+        else runCatching { tplJson.decodeFromString(GroupPayload.serializer(), t.payload) }.getOrNull()
+            ?.takeIf { it.members.size >= 3 }
+    }
+    val c = remember(t.id, t.payload, kind) {
+        if (t.payload.isBlank() || isDuo || isGroup) null
+        else if (isGameplay) play?.character
+        else runCatching { tplJson.decodeFromString(Character.serializer(), t.payload) }.getOrNull()
+    }
+    val usable = when (kind) {
+        TemplateKinds.DUO -> duo != null
+        TemplateKinds.GAMEPLAY -> c != null && play?.gameplay?.valid() == true
+        TemplateKinds.GROUP -> group != null
+        else -> c != null
+    } && !loading
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.84f).dp
 
     Column(
@@ -664,6 +758,27 @@ internal fun TemplateDetailCard(
                         StateBars(c.state, showScene = false)
                     }
 
+                    // 玩法模板：任务目标与规则显示在人物设定之后，取用前就能看清要玩什么
+                    play?.gameplay?.clean()?.takeIf { it.valid() }?.let { g ->
+                        Spacer(Modifier.height(14.dp))
+                        HLine()
+                        Spacer(Modifier.height(12.dp))
+                        Label("任务玩法")
+                        if (g.title.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                g.title,
+                                style = TextStyle(
+                                    fontFamily = Display, fontSize = 15.sp,
+                                    color = Ink.Text, fontWeight = FontWeight.Medium
+                                )
+                            )
+                        }
+                        DetailBlock("任务目标", g.goal)
+                        DetailBlock("规则", g.rules)
+                        DetailBlock("开局提示", g.intro)
+                    }
+
                     Spacer(Modifier.height(6.dp))
                 }
                 duo != null -> {
@@ -725,6 +840,57 @@ internal fun TemplateDetailCard(
                     }
                     Spacer(Modifier.height(6.dp))
                 }
+                group != null -> {
+                    Text(
+                        "你和下面 ${group.members.size} 个人同场。每个人各有自己的设定，群聊是同一间屋子里的共同剧情。",
+                        style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint, lineHeight = 18.sp)
+                    )
+                    if (group.desc.isNotBlank()) {
+                        DetailBlock("群聊简介", group.desc)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    group.members.forEachIndexed { i, m ->
+                        if (i > 0) {
+                            Spacer(Modifier.height(12.dp))
+                            HLine()
+                            Spacer(Modifier.height(12.dp))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .width(46.dp)
+                                    .height(58.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Ink.SurfaceMax),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(m.emoji, fontSize = 22.sp)
+                            }
+                            Spacer(Modifier.width(11.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    m.name,
+                                    style = TextStyle(fontFamily = Display, fontSize = 16.sp, color = Ink.Text)
+                                )
+                                if (m.tagline.isNotBlank()) {
+                                    Text(
+                                        m.tagline,
+                                        style = TextStyle(
+                                            fontFamily = Body, fontSize = 10.5.sp,
+                                            color = Ink.TextFaint, lineHeight = 16.sp
+                                        ),
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        DetailBlock("简介", m.desc)
+                        DetailBlock("性格", m.persona)
+                        DetailBlock("开场白", m.greeting, quote = true)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
                 else -> {
                     Text(
                         t.summary,
@@ -748,7 +914,12 @@ internal fun TemplateDetailCard(
             }
             Box(Modifier.weight(1.3f)) {
                 com.airoleplay.app.ui.components.PrimaryButton(
-                    if (isDuo) "加入双人场景" else "取用这个角色",
+                    when (kind) {
+                        TemplateKinds.DUO -> "加入双人场景"
+                        TemplateKinds.GAMEPLAY -> "开始任务玩法"
+                        TemplateKinds.GROUP -> "创建群聊"
+                        else -> "取用这个角色"
+                    },
                     enabled = usable
                 ) { onUse() }
             }

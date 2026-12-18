@@ -50,7 +50,8 @@ fun JingSegmentedControl(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    fillWidth: Boolean = false
+    fillWidth: Boolean = false,
+    dense: Boolean = false
 ) {
     Row(
         modifier
@@ -80,14 +81,14 @@ fun JingSegmentedControl(
                     .clip(RoundedCornerShape(999.dp))
                     .background(bg)
                     .clickable(interactionSource = press, indication = null) { onSelect(idx) }
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                    .padding(horizontal = if (dense) 8.dp else 14.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     label,
                     style = TextStyle(
                         fontFamily = Body,
-                        fontSize = 12.5.sp,
+                        fontSize = if (dense) 11.5.sp else 12.5.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         color = fg
                     ),

@@ -188,6 +188,14 @@ data class Character(
      * 上限 [Fact.MAX] 条不是技术限制，是注意力限制。
      */
     val facts: List<Fact> = emptyList(),
+    /**
+     * 玩法任务：从「玩法模板」取用时带来的任务目标与规则。
+     *
+     * 只属于这一张角色卡，每轮原样注入提示词，让模型围绕任务推进剧情；
+     * 普通角色为空。发布单人模板时会被 [forTemplate] 抹掉，玩法模板把任务放在
+     * 独立的模板 payload 里，而不是混进角色卡。
+     */
+    val gameplay: Gameplay? = null,
     val worldRefs: List<String> = emptyList(),
     val quickReplies: List<String> = emptyList(),
     /**
@@ -220,9 +228,41 @@ data class Character(
         avatar = null,
         worldRefs = emptyList(),
         facts = emptyList(),
+        gameplay = null,
         tplId = 0L,
         builtIn = false
     )
+}
+
+/**
+ * 玩法模板里的任务说明。
+ *
+ * [goal] 必填；[rules] 写失败条件或限制，[intro] 写开局提示。
+ * 这些文本每轮注入在【任务玩法】段里，是模板真正的「玩法」部分。
+ */
+@Serializable
+data class Gameplay(
+    val title: String = "",
+    val goal: String = "",
+    val rules: String = "",
+    val intro: String = ""
+) {
+    fun clean(): Gameplay = Gameplay(
+        title = title.trim().take(TITLE_MAX),
+        goal = goal.trim().take(GOAL_MAX),
+        rules = rules.trim().take(RULES_MAX),
+        intro = intro.trim().take(INTRO_MAX)
+    )
+
+    /** 目标为空就不成立：只写一个标题的模板没法指导模型推进剧情。 */
+    fun valid(): Boolean = clean().goal.isNotEmpty()
+
+    companion object {
+        const val TITLE_MAX = 40
+        const val GOAL_MAX = 300
+        const val RULES_MAX = 800
+        const val INTRO_MAX = 300
+    }
 }
 
 /**

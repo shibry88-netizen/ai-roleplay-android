@@ -79,7 +79,7 @@ data class TemplateItem(
     val payload: String = "",
     /** 官方模板才会掷概率事件。只是个角标，概率本身不随模板下发。 */
     val official: Boolean = false,
-    /** single = 单个角色；duo = 一个玩家 + AI 扮演两个角色，payload 是 {"duo":[A,B]}。 */
+    /** single = 单人角色；duo = 双人（{"duo":[A,B]}）；gameplay = 玩法任务；group = 群聊（≥3 人）。 */
     val kind: String = "single"
 )
 
@@ -510,8 +510,19 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
 
     // ---------- 模板 ----------
 
-    suspend fun templates(q: String = ""): Result<List<TemplateItem>> = io {
-        val text = execAuth(build("GET", "/api/v1/templates?q=" + java.net.URLEncoder.encode(q, "UTF-8")))
+    /**
+     * 模板列表。默认拉全部（客户端按 tab 分类），传 [kind] 时由服务端按类型过滤。
+     */
+    suspend fun templates(q: String = "", kind: String = ""): Result<List<TemplateItem>> = io {
+        val url = buildString {
+            append("/api/v1/templates?q=")
+            append(java.net.URLEncoder.encode(q, "UTF-8"))
+            if (kind.isNotBlank()) {
+                append("&kind=")
+                append(java.net.URLEncoder.encode(kind, "UTF-8"))
+            }
+        }
+        val text = execAuth(build("GET", url))
         json.decodeFromString(TemplateList.serializer(), text).items
     }
 

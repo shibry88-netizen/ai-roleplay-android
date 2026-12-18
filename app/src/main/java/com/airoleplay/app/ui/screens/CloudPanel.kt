@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,8 +48,13 @@ import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.Character
+import com.airoleplay.app.data.Gameplay
 import com.airoleplay.app.data.ImageStore
+import com.airoleplay.app.domain.DuoPayload
+import com.airoleplay.app.domain.GameplayPayload
+import com.airoleplay.app.domain.GroupPayload
 import com.airoleplay.app.domain.SkillZip
+import com.airoleplay.app.domain.TemplateKinds
 import com.airoleplay.app.net.AdminUser
 import com.airoleplay.app.net.InviteItem
 import com.airoleplay.app.net.TemplateItem
@@ -552,15 +558,17 @@ internal fun UploadTemplateSheet(
             Text("上传", style = TextStyle(fontFamily = Display, fontSize = 19.sp, color = Ink.Text))
             Spacer(Modifier.height(4.dp))
             Text(
-                "角色模板发布到「册」页；双人模板是「你 + 两个 AI 角色」；技能存到云端，在对话页按会话启用。",
+                "角色模板发布到「册」页，按 单人 / 双人 / 玩法 / 群聊 分栏展示；技能存到云端，在对话页按会话启用。",
                 style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
             )
 
             Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 UploadTab("单人模板", tab == 0) { tab = 0 }
                 UploadTab("双人模板", tab == 1) { tab = 1 }
-                UploadTab("技能", tab == 2) { tab = 2 }
+                UploadTab("玩法模板", tab == 2) { tab = 2 }
+                UploadTab("群聊模板", tab == 3) { tab = 3 }
+                UploadTab("技能", tab == 4) { tab = 4 }
             }
             Spacer(Modifier.height(16.dp))
             if (tab == 0) {
@@ -717,6 +725,10 @@ internal fun UploadTemplateSheet(
             }
             } else if (tab == 1) {
                 DuoUploadPane(vm, onDismiss, onResult)
+            } else if (tab == 2) {
+                GameplayUploadPane(vm, onDismiss, onResult)
+            } else if (tab == 3) {
+                GroupUploadPane(vm, onDismiss, onResult)
             } else {
                 SkillUploadPane(vm, onDismiss, onResult)
             }
@@ -745,7 +757,7 @@ private fun UploadTab(text: String, on: Boolean, onClick: () -> Unit) {
             .background(if (on) Ink.SurfaceMax else Ink.Surface)
             .border(1.dp, if (on) Ink.Gold.copy(alpha = 0.5f) else Ink.Line, RoundedCornerShape(999.dp))
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
     ) {
         Text(
             text,
@@ -757,13 +769,6 @@ private fun UploadTab(text: String, on: Boolean, onClick: () -> Unit) {
         )
     }
 }
-
-/** 双人模板的 payload。和服务端约定的形状：正好两个角色 + 一段关系说明。 */
-@Serializable
-private data class DuoUploadPayload(
-    val duo: List<Character> = emptyList(),
-    val relation: String = ""
-)
 
 /**
  * 双人模板上传表单。
@@ -824,7 +829,7 @@ private fun DuoUploadPane(
         if (source != 1 || cloud.isNotEmpty()) return@LaunchedEffect
         cloudLoading = true
         vm.cloud.templates()
-            .onSuccess { cloud = it.filter { t -> t.kind != "duo" } }
+            .onSuccess { cloud = it.filter { t -> TemplateKinds.kindOf(t) == TemplateKinds.SINGLE } }
             .onFailure { cloudErr = it.message ?: "模板列表读不出来" }
         cloudLoading = false
     }
@@ -1033,13 +1038,501 @@ private fun DuoUploadPane(
                             return@launch
                         }
                         val payload = tplJson.encodeToString(
-                            DuoUploadPayload.serializer(),
-                            DuoUploadPayload(listOf(a.forTemplate(), b.forTemplate()), relation.trim())
+                            DuoPayload.serializer(),
+                            DuoPayload(listOf(a.forTemplate(), b.forTemplate()), relation.trim())
                         )
                         vm.cloud.uploadTemplate(
                             title.trim(), summary.trim(), tag.trim(), payload, coverBytes, kind = "duo"
                         )
                             .onSuccess { onResult(true, "双人模板已发布，模板页可以看到") }
+                            .onFailure { err = it.message; busy = false }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 玩法模板上传表单。
+ *
+ * 选一个角色当主角，再写清任务目标、规则与开局提示；发布后模板页「玩法」栏单独展示。
+ * 取用时任务会挂到角色卡上，每轮注入【任务玩法】段。
+ */
+@Composable
+private fun GameplayUploadPane(
+    vm: AppViewModel,
+    onDismiss: () -> Unit,
+    onResult: (Boolean, String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val chars = vm.data.value.characters.filterNot { it.builtIn }
+
+    var source by remember { mutableStateOf(if (chars.isEmpty()) 1 else 0) }
+    var cloud by remember { mutableStateOf<List<TemplateItem>>(emptyList()) }
+    var cloudLoading by remember { mutableStateOf(false) }
+    var cloudErr by remember { mutableStateOf<String?>(null) }
+    var pickedKey by remember { mutableStateOf<String?>(null) }
+
+    var taskTitle by remember { mutableStateOf("") }
+    var goal by remember { mutableStateOf("") }
+    var rules by remember { mutableStateOf("") }
+    var intro by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var summary by remember { mutableStateOf("") }
+    var tag by remember { mutableStateOf("玩法") }
+
+    var coverPath by remember { mutableStateOf<String?>(null) }
+    var coverBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        picking = true
+        val path = ImageStore.import(context, uri)
+        val bytes = path?.let { runCatching { File(it).readBytes() }.getOrNull() }
+        when {
+            path == null || bytes == null -> err = "这张图读不出来，换一张试试"
+            bytes.size > 2 * 1024 * 1024 -> err = "照片超过 2 MB，换一张小一点的"
+            else -> { coverPath = path; coverBytes = bytes; err = null }
+        }
+        picking = false
+    }
+
+    androidx.compose.runtime.LaunchedEffect(source) {
+        if (source != 1 || cloud.isNotEmpty()) return@LaunchedEffect
+        cloudLoading = true
+        vm.cloud.templates(kind = TemplateKinds.SINGLE)
+            .onSuccess { cloud = it.filter { t -> TemplateKinds.kindOf(t) == TemplateKinds.SINGLE } }
+            .onFailure { cloudErr = it.message ?: "模板列表读不出来" }
+        cloudLoading = false
+    }
+
+    val ready = pickedKey != null && goal.isNotBlank() && title.isNotBlank()
+
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallPill("本机角色") { source = 0; pickedKey = null; err = null }
+            SmallPill("云端模板") { source = 1; pickedKey = null; err = null }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (source == 0) "从本机自建角色里挑一个当主角" else "从云端单人模板里挑一个，不用重新写设定",
+            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+        )
+
+        Spacer(Modifier.height(10.dp))
+        if (source == 0 && chars.isEmpty()) {
+            Text("本机还没有自建角色", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim))
+        } else if (source == 1 && cloudLoading) {
+            Text("正在取回模板列表…", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint))
+        } else if (source == 1 && cloudErr != null) {
+            Text(cloudErr!!, style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Rose))
+        } else if (source == 1 && cloud.isEmpty()) {
+            Text("云端还没有单人模板", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim))
+        } else {
+            val list = if (source == 0) {
+                chars.map { Triple("c:${it.id}", it.name, it.tagline) }
+            } else {
+                cloud.map { Triple("t:${it.id}", it.title, it.summary) }
+            }
+            list.forEach { (key, name, sub) ->
+                val on = pickedKey == key
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (on) Ink.SurfaceMax else Ink.SurfaceHi)
+                        .border(1.dp, if (on) Ink.Gold else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(10.dp))
+                        .clickable {
+                            err = null
+                            pickedKey = if (on) null else key
+                            if (!on && title.isBlank()) title = name
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            name,
+                            style = TextStyle(
+                                fontFamily = Body, fontSize = 13.sp,
+                                color = if (on) Ink.Gold else Ink.Text,
+                                fontWeight = if (on) FontWeight.Medium else FontWeight.Normal
+                            )
+                        )
+                        if (sub.isNotBlank()) {
+                            Text(
+                                sub,
+                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (on) Text("已选", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
+                }
+                Spacer(Modifier.height(5.dp))
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        JingField("任务名称", taskTitle, { taskTitle = it }, singleLine = true, hint = "例如：七天内让她说出真相")
+        Spacer(Modifier.height(10.dp))
+        JingField(
+            "任务目标", goal, { goal = it },
+            hint = "必填。这一局要达成什么，模型每轮都会照着推进"
+        )
+        Spacer(Modifier.height(10.dp))
+        JingField("规则 / 失败条件", rules, { rules = it }, hint = "可选。写限制、倒计时或失败条件")
+        Spacer(Modifier.height(10.dp))
+        JingField("开局提示", intro, { intro = it }, hint = "可选。开局给玩家的第一条线索或指引")
+
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(58.dp)
+                    .height(74.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Ink.SurfaceMax)
+                    .clickable {
+                        err = null
+                        runCatching { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val cp = coverPath
+                if (cp != null) {
+                    AsyncImage(
+                        model = File(cp),
+                        contentDescription = "模板封面",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text("玩", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.GoldDeep))
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("封面", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallPill(if (picking) "读取中…" else if (coverPath == null) "选照片" else "换一张") {
+                        if (!picking) {
+                            err = null
+                            runCatching { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                        }
+                    }
+                    if (coverPath != null) SmallPill("去掉") { coverPath = null; coverBytes = null }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        JingField("标题", title, { title = it }, singleLine = true, hint = "最多 40 字")
+        Spacer(Modifier.height(10.dp))
+        JingField("一句话简介", summary, { summary = it }, singleLine = true)
+        Spacer(Modifier.height(10.dp))
+        JingField("标签", tag, { tag = it }, singleLine = true)
+
+        if (err != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(err!!, style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose))
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) { GhostButton("取消") { onDismiss() } }
+            Box(Modifier.weight(1.2f)) {
+                PrimaryButton(
+                    text = when {
+                        busy -> "上传中…"
+                        picking -> "读取照片…"
+                        else -> "发布"
+                    },
+                    enabled = !busy && !picking && ready
+                ) {
+                    val key = pickedKey ?: return@PrimaryButton
+                    busy = true
+                    err = null
+                    scope.launch {
+                        val resolve: suspend (String) -> Character? = { k ->
+                            if (k.startsWith("c:")) {
+                                chars.firstOrNull { it.id == k.removePrefix("c:") }
+                            } else {
+                                val id = k.removePrefix("t:").toLongOrNull()
+                                if (id == null) null else vm.cloud.template(id).getOrNull()?.let { full ->
+                                    runCatching {
+                                        tplJson.decodeFromString(Character.serializer(), full.payload)
+                                    }.getOrNull()
+                                }
+                            }
+                        }
+                        val who = resolve(key)
+                        if (who == null) {
+                            err = "角色内容读不出来，可能模板已下架"
+                            busy = false
+                            return@launch
+                        }
+                        val gameplay = Gameplay(taskTitle.trim(), goal.trim(), rules.trim(), intro.trim())
+                        val payload = tplJson.encodeToString(
+                            GameplayPayload.serializer(),
+                            GameplayPayload(who.forTemplate(), gameplay)
+                        )
+                        vm.cloud.uploadTemplate(
+                            title.trim(), summary.trim(), tag.trim(), payload, coverBytes,
+                            kind = TemplateKinds.GAMEPLAY
+                        )
+                            .onSuccess { onResult(true, "玩法模板已发布，模板页「玩法」可以看到") }
+                            .onFailure { err = it.message; busy = false }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 群聊模板上传表单。
+ *
+ * 至少挑三个角色（两个是双人模板的事），可本机或云端单人模板混选；
+ * 选中的顺序就是群聊成员顺序。
+ */
+@Composable
+private fun GroupUploadPane(
+    vm: AppViewModel,
+    onDismiss: () -> Unit,
+    onResult: (Boolean, String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val chars = vm.data.value.characters.filterNot { it.builtIn }
+
+    var source by remember { mutableStateOf(if (chars.isEmpty()) 1 else 0) }
+    var cloud by remember { mutableStateOf<List<TemplateItem>>(emptyList()) }
+    var cloudLoading by remember { mutableStateOf(false) }
+    var cloudErr by remember { mutableStateOf<String?>(null) }
+    val picked = remember { mutableStateListOf<String>() }
+
+    var desc by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var summary by remember { mutableStateOf("") }
+    var tag by remember { mutableStateOf("群聊") }
+    var coverPath by remember { mutableStateOf<String?>(null) }
+    var coverBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        picking = true
+        val path = ImageStore.import(context, uri)
+        val bytes = path?.let { runCatching { File(it).readBytes() }.getOrNull() }
+        when {
+            path == null || bytes == null -> err = "这张图读不出来，换一张试试"
+            bytes.size > 2 * 1024 * 1024 -> err = "照片超过 2 MB，换一张小一点的"
+            else -> { coverPath = path; coverBytes = bytes; err = null }
+        }
+        picking = false
+    }
+
+    androidx.compose.runtime.LaunchedEffect(source) {
+        if (source != 1 || cloud.isNotEmpty()) return@LaunchedEffect
+        cloudLoading = true
+        vm.cloud.templates(kind = TemplateKinds.SINGLE)
+            .onSuccess { cloud = it.filter { t -> TemplateKinds.kindOf(t) == TemplateKinds.SINGLE } }
+            .onFailure { cloudErr = it.message ?: "模板列表读不出来" }
+        cloudLoading = false
+    }
+
+    val ready = picked.size >= 3 && desc.isNotBlank() && title.isNotBlank()
+
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallPill("本机角色") { source = 0; err = null }
+            SmallPill("云端模板") { source = 1; err = null }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (source == 0) "从本机自建角色里挑至少三个" else "从云端单人模板里挑至少三个",
+            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+        )
+
+        Spacer(Modifier.height(10.dp))
+        if (source == 0 && chars.isEmpty()) {
+            Text("本机还没有自建角色", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim))
+        } else if (source == 1 && cloudLoading) {
+            Text("正在取回模板列表…", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextFaint))
+        } else if (source == 1 && cloudErr != null) {
+            Text(cloudErr!!, style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.Rose))
+        } else if (source == 1 && cloud.isEmpty()) {
+            Text("云端还没有单人模板", style = TextStyle(fontFamily = Body, fontSize = 12.sp, color = Ink.TextDim))
+        } else {
+            val list = if (source == 0) {
+                chars.map { Triple("c:${it.id}", it.name, it.tagline) }
+            } else {
+                cloud.map { Triple("t:${it.id}", it.title, it.summary) }
+            }
+            list.forEach { (key, name, sub) ->
+                val order = picked.indexOf(key)
+                val on = order >= 0
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (on) Ink.SurfaceMax else Ink.SurfaceHi)
+                        .border(1.dp, if (on) Ink.Gold else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(10.dp))
+                        .clickable {
+                            err = null
+                            if (on) picked.remove(key)
+                            else if (picked.size < 8) picked.add(key)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            name,
+                            style = TextStyle(
+                                fontFamily = Body, fontSize = 13.sp,
+                                color = if (on) Ink.Gold else Ink.Text,
+                                fontWeight = if (on) FontWeight.Medium else FontWeight.Normal
+                            )
+                        )
+                        if (sub.isNotBlank()) {
+                            Text(
+                                sub,
+                                style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (on) {
+                        Text("第 ${order + 1} 个", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
+                    }
+                }
+                Spacer(Modifier.height(5.dp))
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                when {
+                    picked.size < 3 -> "已选 ${picked.size} 个，至少再选 ${3 - picked.size} 个"
+                    else -> "已选 ${picked.size} 个，顺序就是成员顺序"
+                },
+                style = TextStyle(
+                    fontFamily = Body, fontSize = 10.5.sp,
+                    color = if (picked.size < 3) Ink.TextFaint else Ink.Gold
+                )
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        JingField(
+            "群聊简介", desc, { desc = it },
+            hint = "必填。这是什么地方、大家为什么凑在一起"
+        )
+        Spacer(Modifier.height(10.dp))
+        JingField("标题", title, { title = it }, singleLine = true, hint = "最多 40 字")
+        Spacer(Modifier.height(10.dp))
+        JingField("一句话简介", summary, { summary = it }, singleLine = true)
+        Spacer(Modifier.height(10.dp))
+        JingField("标签", tag, { tag = it }, singleLine = true)
+
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(58.dp)
+                    .height(74.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Ink.SurfaceMax)
+                    .clickable {
+                        err = null
+                        runCatching { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val cp = coverPath
+                if (cp != null) {
+                    AsyncImage(
+                        model = File(cp),
+                        contentDescription = "模板封面",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text("群", style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.GoldDeep))
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("封面", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallPill(if (picking) "读取中…" else if (coverPath == null) "选照片" else "换一张") {
+                        if (!picking) {
+                            err = null
+                            runCatching { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                        }
+                    }
+                    if (coverPath != null) SmallPill("去掉") { coverPath = null; coverBytes = null }
+                }
+            }
+        }
+
+        if (err != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(err!!, style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Rose))
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) { GhostButton("取消") { onDismiss() } }
+            Box(Modifier.weight(1.2f)) {
+                PrimaryButton(
+                    text = when {
+                        busy -> "上传中…"
+                        picking -> "读取照片…"
+                        else -> "发布"
+                    },
+                    enabled = !busy && !picking && ready
+                ) {
+                    busy = true
+                    err = null
+                    val keys = picked.toList()
+                    scope.launch {
+                        val resolve: suspend (String) -> Character? = { k ->
+                            if (k.startsWith("c:")) {
+                                chars.firstOrNull { it.id == k.removePrefix("c:") }
+                            } else {
+                                val id = k.removePrefix("t:").toLongOrNull()
+                                if (id == null) null else vm.cloud.template(id).getOrNull()?.let { full ->
+                                    runCatching {
+                                        tplJson.decodeFromString(Character.serializer(), full.payload)
+                                    }.getOrNull()
+                                }
+                            }
+                        }
+                        val members = keys.mapNotNull { resolve(it) }
+                        if (members.size != keys.size || members.size < 3) {
+                            err = "角色内容读不出来，可能模板已下架"
+                            busy = false
+                            return@launch
+                        }
+                        val payload = tplJson.encodeToString(
+                            GroupPayload.serializer(),
+                            GroupPayload(members.map { it.forTemplate() }, desc.trim())
+                        )
+                        vm.cloud.uploadTemplate(
+                            title.trim(), summary.trim(), tag.trim(), payload, coverBytes,
+                            kind = TemplateKinds.GROUP
+                        )
+                            .onSuccess { onResult(true, "群聊模板已发布，模板页「群聊」可以看到") }
                             .onFailure { err = it.message; busy = false }
                     }
                 }

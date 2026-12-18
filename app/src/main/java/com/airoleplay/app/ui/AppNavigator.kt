@@ -67,7 +67,7 @@ class AppNavigator(private val vm: AppViewModel) {
                 NavKind.Home -> Route.Home
                 NavKind.Chat -> Route.Chats
                 NavKind.World -> Route.Worlds
-                NavKind.Template -> Route.Template
+                NavKind.Template -> Route.Template()
                 NavKind.Settings -> Route.Settings()
             }
         )

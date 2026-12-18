@@ -1142,6 +1142,7 @@ class AppViewModel @JvmOverloads constructor(
             calendarStart = save?.calendarStart,
             plans = save?.plans.orEmpty(),
             event = event,
+            gameplay = character?.gameplay,
             duo = duo,
             duoRelation = group?.desc.orEmpty(),
             members = groupMembers,

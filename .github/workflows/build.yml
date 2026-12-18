@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
       VERSION_NAME: '3.45.0'

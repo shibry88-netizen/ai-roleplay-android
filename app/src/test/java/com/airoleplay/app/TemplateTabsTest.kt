@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.airoleplay.app.net.CloudClient
+import com.airoleplay.app.net.TemplateItem
 import com.airoleplay.app.ui.screens.TemplatesScreen
 import com.airoleplay.app.ui.theme.Ink
 import com.airoleplay.app.ui.theme.JingTheme
@@ -93,15 +94,28 @@ class TemplateTabsTest {
         runBlocking { client.login("a@qq.com", "pw").getOrThrow() }
         val vm = AppViewModel(app, client, quiet = true)
 
+        // 直接喂列表：列表接口的 kind 过滤由服务端测试覆盖，这里只验界面分栏不串。
+        val items = listOf(
+            TemplateItem(1, "单人甲", "单人的简介", "人物", 0, "", "a@qq.com", kind = "single"),
+            TemplateItem(2, "双人乙", "双人的简介", "双人", 0, "", "a@qq.com", kind = "duo"),
+            TemplateItem(3, "玩法丙", "玩法的简介", "玩法", 0, "", "a@qq.com", kind = "gameplay"),
+            TemplateItem(4, "群聊丁", "群聊的简介", "群聊", 0, "", "a@qq.com", kind = "group")
+        )
         rule.setContent {
             JingTheme {
                 Box(Modifier.fillMaxSize()) {
-                    TemplatesScreen(vm = vm, onOpenCharacter = {}, onOpenGroup = {})
+                    TemplatesScreen(
+                        vm = vm,
+                        onOpenCharacter = {},
+                        onOpenGroup = {},
+                        preview = items
+                    )
                 }
             }
         }
+        rule.waitForIdle()
 
-        rule.waitUntil(8_000) {
+        rule.waitUntil(5_000) {
             rule.onAllNodesWithText("单人甲").fetchSemanticsNodes().isNotEmpty()
         }
         // 四个 tab 都在，且数量各自统计

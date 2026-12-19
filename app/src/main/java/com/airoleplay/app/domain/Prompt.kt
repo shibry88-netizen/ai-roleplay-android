@@ -173,13 +173,6 @@ object Prompt {
         /** 角色卡自定义数值的定义表。空表示这张卡没定义，整段不出现。 */
         stats: List<StatDef> = emptyList(),
         /**
-         * 本轮生效的角色状态机（单人 / 玩法专用）。
-         *
-         * 只注入当前数值所在状态的行为方式与下一阶段门槛；后续状态的行为不会提前
-         * 出现在提示词里，避免模型提前演出还没到的关系阶段。双人与普通群聊传空。
-         */
-        machines: List<MachineSlot> = emptyList(),
-        /**
          * 事实卡：已确立、不得改写的关系事实（称呼、喜好、禁忌）。
          *
          * 空表示这张卡没写事实卡，整段不出现。位置刻意放在记忆之后、补充设定之前：
@@ -245,7 +238,6 @@ object Prompt {
         val gp = gameplay?.clean()?.takeIf { it.valid() }
         val stagedGp = gp?.takeIf { it.stages.isNotEmpty() }
         val stageIdx = if (stagedGp == null) 0 else gameplayStage.coerceIn(0, stagedGp.stages.size)
-        val machineViews = StateMachineFlow.views(machines, state.vars)
         val speakerNames = if (isGroup) {
             val fromCards = members.map { it.name.trim() }.filter { it.isNotEmpty() }
             if (fromCards.isNotEmpty()) fromCards.distinct()
@@ -615,29 +607,6 @@ object Prompt {
             appendLine()
         }
 
-        // 状态机：每个角色按当前数值所在的阶段切换行为方式。
-        // 只注入当前阶段的行为；下一阶段只给名字、门槛与剧情前提，不提前给行为，
-        // 防止模型在陌生阶段就演出恋人台词，也防止它为了跨阶段硬刷数值。
-        if (machineViews.isNotEmpty()) {
-            appendLine("【状态机】（当前阶段由驱动数值所在区间决定；只按当前阶段的行为方式演出，不得提前表现后续阶段，也不得自行宣布进入下一阶段）")
-            machineViews.forEach { mv ->
-                val m = mv.machine
-                val st = mv.stage
-                val who = if (mv.ownerName.isBlank()) "" else "《${mv.ownerName}》"
-                appendLine("$who「${m.name}」· 驱动数值 [${mv.varKey}] ${m.stat.name} ${mv.value}/${m.stat.max}（单轮最多 ±${m.stat.pace}）")
-                appendLine("  当前阶段：${st.name}（第 ${mv.stageIndex + 1}/${m.stages.size} 阶段）—— ${st.behavior}")
-                val next = mv.next
-                if (next != null) {
-                    val trigger = if (next.trigger.isNotBlank()) "；剧情前提：${next.trigger}" else ""
-                    appendLine("  下一阶段：${next.name}（${m.stat.name}达到 ${next.min} 时进入$trigger）。数值没到之前不要提前表现下一阶段的态度，也不要自称已经进入下一阶段。")
-                } else {
-                    appendLine("  已是最终阶段：保持「${st.name}」的行为方式；只有严重冲突让数值回落，才会退回上一阶段。")
-                }
-                appendLine("  变化写进状态块 v，例如 \"v\":{\"${mv.varKey}\":2}；没有变化就不要写这个键。数值只认这里列出的英文 key，中文键名会被丢弃；数值回落到当前阶段门槛以下会自动退回上一阶段，按退回后的阶段演。")
-            }
-            appendLine()
-        }
-
         // 双人模式：把「谁说话、谁的状态、谁的心里话」钉死在一起。
         // 放在表演要求之前，是因为它是本轮的结构约束，比文风规则更硬。
         if (duoNames.size == 2) {
@@ -666,10 +635,6 @@ object Prompt {
         appendLine("4. m 低时冷淡、句子变短；d 高时会主动靠近、追问；de 高时允许更近的身体距离；shame 高时口是心非、被戳穿会恼。")
         appendLine("5. 玩家的言行必须先被「感受」，再被回应；被冒犯时不要立刻原谅。")
         var rule = 5
-        if (machineViews.isNotEmpty()) {
-            rule++
-            appendLine("$rule. 角色此刻处在【状态机】标明的阶段：台词、动作与边界必须符合当前阶段的行为方式，不要用上一阶段或下一阶段的语气；数值增减按玩家这一轮的实际言行来判，不要为了讨好玩家或推进关系硬加。")
-        }
         if (appearance.isNotBlank()) {
             rule++
             appendLine("$rule. 描写可以落在具体的身体细节上——发梢、指尖、衣料、鞋跟的声音，但不要整段复述外貌设定。")
@@ -690,9 +655,8 @@ object Prompt {
         appendLine()
 
         appendLine("【输出格式】")
-        // 有自定义数值或状态机时把 v 写进示例：只写在说明里，模型经常整轮都不带这个键。
-        val firstVarKey = stats.firstOrNull()?.key ?: machineViews.firstOrNull()?.varKey
-        val vDemo = if (firstVarKey == null) "" else ",\"v\":{\"$firstVarKey\":0}"
+        // 有自定义数值时把 v 写进示例：只写在说明里，模型经常整轮都不带这个键。
+        val vDemo = if (stats.isEmpty()) "" else ",\"v\":{\"${stats.first().key}\":0}"
         val stageActive = stagedGp != null && stageIdx < stagedGp.stages.size
         val stageDemo = if (stageActive) ",\"stageDone\":false" else ""
         val stateExample = "<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"t\":0,\"at\":null,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null$stageDemo$vDemo}</state>"

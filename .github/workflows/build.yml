@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 15
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.48.0'
+      VERSION_NAME: '3.47.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -69,8 +69,7 @@ jobs:
             --tests "com.airoleplay.app.TemplateKindsTest" \
             --tests "com.airoleplay.app.TemplateTabsTest" \
             --tests "com.airoleplay.app.TemplateCreateTest" \
-            --tests "com.airoleplay.app.GameplayStageTest" \
-            --tests "com.airoleplay.app.StateMachineTest"
+            --tests "com.airoleplay.app.GameplayStageTest"
 
       - name: Decode signing keystore
         env:
@@ -133,7 +132,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.48.0：单人模板与玩法模板支持角色状态机。用一个数值（如好感 / 信任）驱动多个行为阶段，每个阶段单独写明行为方式与进入条件；AI 只看到当前数值所在阶段的行为规则与下一阶段门槛，未解锁阶段的行为不会提前泄露，单轮最多跨一个阶段，数值回落也会退回上一阶段。状态机可在新建模板页与角色编辑页配置，玩法模板里每个登场角色各有独立状态机，未登场角色的状态机不参与；聊天顶栏实时显示当前阶段，数值随存档与回溯一起保存。双人与普通群聊不加。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.47.0：玩法模板支持循序渐进。玩法模板可以添加配角并划分多个阶段：每个阶段写清阶段目标、本阶段新登场/新认识的角色与最多轮数；未登场的角色整张卡不会进提示词，聊满阶段轮数或模型判定目标达成后进入下一幕，才解锁 B、C、D 并强制新角色初次登场；角色表与阶段进度随存档隔离，聊天顶栏显示当前阶段。新建模板页与管理员上传面板都可编辑阶段，模板详情展示阶段与后续登场角色，首页「玩法」栏单独收纳渐进玩法。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

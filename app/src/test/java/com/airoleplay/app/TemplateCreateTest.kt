@@ -86,7 +86,6 @@ class TemplateCreateTest {
         rule.waitForIdle()
         rule.onNodeWithText("角色 B 提示词").assertExists()
         rule.onNodeWithText("角色描述").assertExists()
-        rule.onNodeWithText("＋ 添加状态机").assertDoesNotExist()
         rule.onRoot().captureRoboImage("build/shots/56-template-create-duo.png")
     }
 
@@ -132,29 +131,5 @@ class TemplateCreateTest {
         rule.onNodeWithText("阶段标题").assertExists()
         rule.onNodeWithText("本阶段最多轮数").assertExists()
         rule.onRoot().captureRoboImage("build/shots/58-template-create-gameplay-stages.png")
-    }
-
-    /** 单人模板与玩法模板有状态机编辑区：添加后可配置驱动数值与各阶段行为。 */
-    @Test
-    fun singleFormSupportsStateMachine() {
-        Ink.apply(app, Palettes[0])
-        val model = vm()
-        rule.setContent {
-            JingTheme {
-                Box(Modifier.fillMaxSize()) {
-                    TemplateCreateScreen(vm = model, initialKind = "single", onBack = {})
-                }
-            }
-        }
-        rule.waitForIdle()
-        rule.onNodeWithText("＋ 添加状态机").performScrollTo().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("状态机名称").performScrollTo().assertExists()
-        rule.onNodeWithText("驱动数值名称").assertExists()
-        rule.onNodeWithText("状态 1").assertExists()
-        rule.onNodeWithText("行为方式（必填）").assertExists()
-        rule.onNodeWithText("进入条件 / 剧情提示").assertExists()
-        rule.onNodeWithText("＋ 添加状态").assertExists()
-        rule.onRoot().captureRoboImage("build/shots/59-template-create-state-machine.png")
     }
 }

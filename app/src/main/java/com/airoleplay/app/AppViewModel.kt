@@ -7,8 +7,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.airoleplay.app.data.StatDef
-import com.airoleplay.app.domain.MachineSlot
-import com.airoleplay.app.domain.StateMachineFlow
 import com.airoleplay.app.data.ApiConfig
 import com.airoleplay.app.data.AppData
 import com.airoleplay.app.data.BackupReport
@@ -1083,12 +1081,6 @@ class AppViewModel @JvmOverloads constructor(
         // 群聊成员每人带整张卡：3.30.0 只给双人传了人设，三人以上一直只有名字，
         // 模型只能凭名字瞎编，玩家写的性格、口吻、禁忌全部失效，也更容易写错说话人。
         // 渐进玩法只带当前阶段已登场的人，未解锁角色不出现。
-        // 状态机只在单聊与渐进玩法生效；双人与普通群聊即使角色带着状态机也忽略。
-        val machineSlots = machineSlotsFor(save, character, group, ownerIsGroup, if (ownerIsGroup) voice else null)
-        // 与状态机驱动键同名的自定义数值会让状态块 v 的键打架，过滤掉自定义那份。
-        val customStats = character?.stats.orEmpty().filter { def ->
-            machineSlots.none { it.varKey == def.key }
-        }
         val groupMembers = if (ownerIsGroup) {
             activeMembers.map { c ->
                 DuoMember(
@@ -1168,8 +1160,7 @@ class AppViewModel @JvmOverloads constructor(
             plansTomorrow = PlanBook.tomorrow(save?.plans.orEmpty(), promptDay).take(3).map { it.text },
             // 技能原文放在系统提示最前面：用户要的是「AI 先读技能再说话」。
             skills = enabledSkillsOf(chat.id).map { it.name to SkillText.full(it) },
-            stats = customStats,
-            machines = machineSlots,
+            stats = character?.stats.orEmpty(),
             // 事实卡跟存档快照里的那份角色走（上面 character 已经是 save 优先），
             // 所以回溯旧存档时，称呼、约定也会跟着回到当时的样子。
             facts = character?.facts.orEmpty(),
@@ -1914,9 +1905,6 @@ class AppViewModel @JvmOverloads constructor(
             }
         }
         val character = save?.character(ownerId) ?: store.character(ownerId)
-        // 状态机：单聊取角色自己的那条；渐进玩法取当前已登场角色各自的条目。
-        // 双人/普通群聊走不到这里生效（machineSlotsFor 返回空）。
-        val machineSlots = machineSlotsFor(save, character, group, isGroup, if (isGroup) voice else null)
         // 群聊先按协议/名字前缀切好：后面时间、约定、记忆、消息都只吃去掉标签的纯正文，
         // 避免 <turn>、名字前缀漏进记忆或干扰正则。渐进玩法只认当前已登场的角色，
         // 未解锁角色即使被模型写出来也会被当作名单外的人拦下重试。
@@ -1935,44 +1923,8 @@ class AppViewModel @JvmOverloads constructor(
             ?.takeIf { it.isNotBlank() } ?: visible
         val state = save?.state ?: character?.state ?: group?.state ?: CharState()
         val delta = parsed ?: Prompt.fallbackDelta(userText, state)
-        val customStats = (if (isGroup) emptyList() else character?.stats.orEmpty()).filter { def ->
-            machineSlots.none { it.varKey == def.key }
-        }
-        val applyStats = customStats + StateMachineFlow.statDefs(machineSlots)
-        var newState = Prompt.apply(state, delta, applyStats)
+        var newState = Prompt.apply(state, delta, character?.stats.orEmpty())
         var shameDelta = delta.shame
-        // 状态机防跳级：单轮最多跨一个状态；顺便把状态卡里的 v 增量改成实际落盘值，
-        // 并记下本轮的阶段切换，稍后给顶栏一句提示。
-        var effectiveDvars = delta.vars
-        val machineChanges = mutableListOf<String>()
-        if (machineSlots.isNotEmpty()) {
-            val varsBefore = state.vars
-            val varsAfter = newState.vars.toMutableMap()
-            val dvars = delta.vars.toMutableMap()
-            var clamped = false
-            machineSlots.forEach { slot ->
-                val beforeVal = slot.machine.valueOf(varsBefore, slot.varKey)
-                val rawAfter = slot.machine.valueOf(varsAfter, slot.varKey)
-                val settled = StateMachineFlow.settledValue(slot, beforeVal, rawAfter)
-                if (settled != rawAfter) {
-                    varsAfter[slot.varKey] = settled
-                    clamped = true
-                }
-                val diff = settled - beforeVal
-                if (diff != 0 || slot.varKey in dvars) dvars[slot.varKey] = diff
-                val from = slot.machine.stageIndex(beforeVal)
-                val to = slot.machine.stageIndex(settled)
-                if (to != from) {
-                    val st = slot.machine.stages.getOrNull(to)
-                    if (st != null) {
-                        val who = if (isGroup && slot.ownerName.isNotBlank()) "${slot.ownerName}：" else ""
-                        machineChanges += "${who}进入「${st.name}」阶段"
-                    }
-                }
-            }
-            if (clamped) newState = newState.copy(vars = varsAfter)
-            effectiveDvars = dvars
-        }
 
         val dayBefore = save?.day ?: 1
         val minuteBefore = StoryClock.minute(save?.minuteOfDay ?: StoryClock.UNKNOWN)
@@ -2150,19 +2102,14 @@ class AppViewModel @JvmOverloads constructor(
                 gameplayStageUserId = if (stageGp != null) nextStageUserId else null
             )
         }
-        if (chat.id == activeChatId) {
-            val cues = mutableListOf<String>()
-            if (stageAdvancedTo != null && stageGp != null) {
-                val st = stageGp.stages.getOrNull(stageAdvancedTo)
-                val stageTitle = st?.title.orEmpty()
-                cues += when {
-                    stageAdvancedTo >= stageGp.stages.size -> "全部 ${stageGp.stages.size} 个阶段已完成"
-                    stageTitle.isNotBlank() -> "进入第 ${stageAdvancedTo + 1} 阶段 · $stageTitle"
-                    else -> "进入第 ${stageAdvancedTo + 1} 阶段"
-                }
+        if (stageAdvancedTo != null && stageGp != null && chat.id == activeChatId) {
+            val st = stageGp.stages.getOrNull(stageAdvancedTo)
+            val stageTitle = st?.title.orEmpty()
+            banner = when {
+                stageAdvancedTo >= stageGp.stages.size -> "全部 ${stageGp.stages.size} 个阶段已完成"
+                stageTitle.isNotBlank() -> "进入第 ${stageAdvancedTo + 1} 阶段 · $stageTitle"
+                else -> "进入第 ${stageAdvancedTo + 1} 阶段"
             }
-            machineChanges.firstOrNull()?.let { cues += it }
-            if (cues.isNotEmpty()) banner = cues.joinToString(" · ")
         }
 
         val now = System.currentTimeMillis()
@@ -2176,7 +2123,7 @@ class AppViewModel @JvmOverloads constructor(
             // 趋势图读这份快照。存当轮结束值，不是增量 —— 增量只够解释「这一轮为什么变了」，
             // 画曲线要的是「那时她多少」。
             vars = newState.vars,
-            dvars = effectiveDvars
+            dvars = delta.vars
         )
 
         val newMessages = mutableListOf<ChatMessage>()
@@ -2866,49 +2813,6 @@ class AppViewModel @JvmOverloads constructor(
     fun resetSaveState(saveId: String) {
         val s = store.save(saveId) ?: return
         store.updateSaveState(saveId, s.state.copy(m = 50, d = 20, de = 10, shame = 40))
-    }
-
-    /**
-     * 这一局生效的状态机槽位。
-     *
-     * - 单聊（含单任务玩法）：角色自己的状态机，驱动键沿用作者定义；
-     * - 多角色渐进玩法：完整名单里带状态机的角色各自一条，按完整名单编号保证
-     *   阶段解锁后已有角色的键不变，再过滤到当前已登场的人；
-     * - 双人与普通群聊：明确不支持，直接返回空表。
-     */
-    private fun machineSlotsFor(
-        save: SaveSlot?,
-        character: Character?,
-        group: GroupChat?,
-        ownerIsGroup: Boolean,
-        voice: GroupVoice? = null
-    ): List<MachineSlot> {
-        if (!ownerIsGroup) {
-            val c = character ?: return emptyList()
-            val m = c.stateMachine ?: return emptyList()
-            return StateMachineFlow.slots(listOf(Triple(c.id, "", m)))
-        }
-        if (group?.gameplay?.stages.isNullOrEmpty()) return emptyList()
-        val all = voice?.allMembers
-            ?: group.memberIds.mapNotNull { save?.character(it) ?: store.character(it) }
-        val entries = all.mapNotNull { c ->
-            val m = c.stateMachine ?: return@mapNotNull null
-            Triple(c.id, c.name, m)
-        }
-        val slots = StateMachineFlow.slots(entries)
-        if (slots.isEmpty()) return emptyList()
-        val activeIds = voice?.activeMembers?.map { it.id }?.toSet()
-        return if (activeIds == null) slots else slots.filter { it.ownerId in activeIds }
-    }
-
-    /** 聊天顶栏的状态机摘要；不生效的聊天返回空串。 */
-    fun machineSummary(save: SaveSlot?, character: Character?, group: GroupChat?): String {
-        val ownerIsGroup = save?.isGroup == true || (character == null && group != null)
-        val voice = if (ownerIsGroup && group != null) groupVoice(save, group) else null
-        val slots = machineSlotsFor(save, character, group, ownerIsGroup, voice)
-        if (slots.isEmpty()) return ""
-        val state = save?.state ?: character?.state ?: group?.state ?: CharState()
-        return StateMachineFlow.summary(StateMachineFlow.views(slots, state.vars))
     }
 
     /**

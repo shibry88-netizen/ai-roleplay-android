@@ -1044,14 +1044,7 @@ private fun DuoUploadPane(
                         }
                         val payload = tplJson.encodeToString(
                             DuoPayload.serializer(),
-                            // 双人不支持状态机：角色自带的也剥离掉，避免带到不生效的场景
-                            DuoPayload(
-                                listOf(
-                                    a.forTemplate().copy(stateMachine = null),
-                                    b.forTemplate().copy(stateMachine = null)
-                                ),
-                                relation.trim()
-                            )
+                            DuoPayload(listOf(a.forTemplate(), b.forTemplate()), relation.trim())
                         )
                         vm.cloud.uploadTemplate(
                             title.trim(), summary.trim(), tag.trim(), payload, coverBytes, kind = "duo"
@@ -1582,10 +1575,7 @@ private fun GroupUploadPane(
                         }
                         val payload = tplJson.encodeToString(
                             GroupPayload.serializer(),
-                            GroupPayload(
-                                members.map { it.forTemplate().copy(stateMachine = null) },
-                                desc.trim()
-                            )
+                            GroupPayload(members.map { it.forTemplate() }, desc.trim())
                         )
                         vm.cloud.uploadTemplate(
                             title.trim(), summary.trim(), tag.trim(), payload, coverBytes,

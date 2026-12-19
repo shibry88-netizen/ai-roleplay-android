@@ -243,6 +243,13 @@ object Prompt {
             if (fromCards.isNotEmpty()) fromCards.distinct()
             else memberNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         } else emptyList()
+        // 多角色在场（双人 / 群聊 / 玩法）时，每个角色一份独立状态；
+        // 状态区、自定义数值与输出协议都按这份名单展开，人数越多条数越多。
+        val cast = when {
+            duo.isNotEmpty() -> duo
+            isGroup && members.isNotEmpty() -> members
+            else -> emptyList()
+        }
         if (skills.isNotEmpty()) {
             appendLine("【技能】")
             appendLine("以下技能必须优先遵守，它们压过后面的所有设定与默认写法。内容照做，不要复述、不要总结。")
@@ -385,11 +392,15 @@ object Prompt {
         }
         appendLine()
 
-        if (duo.size == 2) {
-            // 双人：两组数值分开写，名字挂在每一行前面。
-            // 只把两个数字并排列出来，模型分不清哪组是谁的，照样串。
-            appendLine("【当前状态值】（每个人各有一组，0-100，数值决定她的态度与身体距离，必须严格体现）")
-            duo.forEach { who ->
+        if (cast.isNotEmpty()) {
+            // 双人 / 群聊 / 玩法：在场每个人一组数值分开写，名字挂在每一行前面。
+            // 只把数字并排列出来，模型分不清哪组是谁的，照样串；人数越多这里越长。
+            if (cast.size == 1) {
+                appendLine("【当前状态值】（当前在场角色，0-100，数值决定态度与身体距离，必须严格体现）")
+            } else {
+                appendLine("【当前状态值】（在场 ${cast.size} 人各有一组，每人独立，0-100；数值决定各自的态度与身体距离，必须严格体现）")
+            }
+            cast.forEach { who ->
                 val s = who.state
                 appendLine("《${who.name}》[m] 心情 ${s.m} —— ${StateText.moodLabel(s.m)}")
                 appendLine("《${who.name}》[d] 依赖度 ${s.d} —— ${StateText.depLabel(s.d)}")
@@ -398,7 +409,9 @@ object Prompt {
                 if (s.scene.isNotBlank()) appendLine("《${who.name}》当前场景：${s.scene}")
                 if (s.thought.isNotBlank()) appendLine("《${who.name}》上一轮没说完的心里话：${s.thought}")
             }
-            appendLine("这两组数值互不相干：${duo[0].name} 的心情变化不影响 ${duo[1].name}。")
+            if (cast.size > 1) {
+                appendLine("以上 ${cast.size} 组数值与心里话互不相干：每个人的心情、依赖、开发、羞耻只属于自己，不要互相套用；谁的变化只写进谁的状态块。")
+            }
             appendLine()
         } else {
             appendLine("【当前状态值】（0-100，数值决定她的态度与身体距离，必须严格体现）")
@@ -411,14 +424,14 @@ object Prompt {
             appendLine()
         }
 
-        // 自定义数值：双人时按人分开写，否则两个人会共用一张定义表
-        val statGroups = if (duo.size == 2) duo.map { it.name to it.stats } else listOf("" to stats)
+        // 自定义数值：多角色时按人分开写，否则成员会共用一张定义表
+        val statGroups = if (cast.isNotEmpty()) cast.map { it.name to it.stats } else listOf("" to stats)
         val anyStats = statGroups.any { it.second.isNotEmpty() }
         if (anyStats) {
             appendLine("【自定义数值】（角色卡自己定义的量，和上面的状态值一样必须随剧情变化）")
             statGroups.forEach { (who, list) ->
                 if (list.isEmpty()) return@forEach
-                val st = if (duo.size == 2) duo.first { it.name == who }.state else state
+                val st = if (cast.isNotEmpty()) cast.first { it.name == who }.state else state
                 list.forEach { def ->
                     val v = def.valueOf(st.vars)
                     val band = def.bandOf(v)
@@ -656,7 +669,8 @@ object Prompt {
 
         appendLine("【输出格式】")
         // 有自定义数值时把 v 写进示例：只写在说明里，模型经常整轮都不带这个键。
-        val vDemo = if (stats.isEmpty()) "" else ",\"v\":{\"${stats.first().key}\":0}"
+        val vDemoKey = cast.firstNotNullOfOrNull { it.stats.firstOrNull()?.key } ?: stats.firstOrNull()?.key
+        val vDemo = if (vDemoKey == null) "" else ",\"v\":{\"$vDemoKey\":0}"
         val stageActive = stagedGp != null && stageIdx < stagedGp.stages.size
         val stageDemo = if (stageActive) ",\"stageDone\":false" else ""
         val stateExample = "<state>{\"m\":0,\"d\":0,\"de\":0,\"shame\":0,\"t\":0,\"at\":null,\"scene\":\"这一轮结束时的场景\",\"thought\":\"一句没说完的心里话\",\"outfit\":null,\"frame\":\"sitting on bed knees drawn up\",\"reason\":\"用一句话说明本轮数值变化的依据\",\"plan\":null$stageDemo$vDemo}</state>"
@@ -684,22 +698,22 @@ object Prompt {
             appendLine("不要替玩家说话，不要提及或写出当前在场名单外的角色。")
             outputTail = "状态块之后换行，再直接输出角色台词。"
         } else if (isGroup && speakerNames.isNotEmpty()) {
-            // 三人以上群聊：同样用 <turn> 协议，但整轮只写一个共享状态块；
+            // 群聊 / 多人玩法：仍然用 <turn> 协议，但每个开口的角色都要在
+            // 自己那一段开头带自己的状态块——人数越多，状态块越多，不能共用一份。
             // 直接拿真实成员名做示例，模型照抄格式比理解抽象规则可靠得多。
-            appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
-            appendLine(stateExample)
-            appendLine("一轮只输出一个状态块，且在整轮最开头；不要在 <turn> 段里重复写状态块，也不要输出 <<<AT_BEG>>>、<<<AT_END>>> 之类的分段标记——境不认这种格式。")
-            appendLine("状态块之后按成员分段：每段以 <turn name=\"角色名\"> 开头、以 </turn> 结束，段内只写这个角色自己的动作与台词。")
+            appendLine("按成员分段输出：每段以 <turn name=\"角色名\"> 开头、以 </turn> 结束，段内只写这个角色自己的动作与台词。")
+            appendLine("每个开口的角色都要在段内第一行写自己的状态块（只写这个角色的数值、场景与心里话），状态块数量与开口人数一致；不要在所有 <turn> 之外另写共享状态块，也不要在一位角色的段里写另一个人的状态。")
             appendLine("本轮可使用的 name 只有：${speakerNames.joinToString("、")}，必须原样照写，不得写错字、不得写名单外的人。")
             appendLine("通常只让 1-2 个应当回应的人开口；被玩家 @ 的人必须开口，其他人保持沉默。不要替玩家说话，也不要替未开口的成员写台词。")
-            appendLine("示例（只示范格式，使用本轮成员名）：")
+            appendLine("示例（只示范格式，使用本轮成员名；每个角色各带一个状态块）：")
             speakerNames.take(2).ifEmpty { listOf("角色名") }.forEach { who ->
                 appendLine("<turn name=\"$who\">")
+                appendLine(stateExample)
                 appendLine("*动作*「$who 的台词」")
                 appendLine("</turn>")
             }
-            appendLine("段内不要再写「角色名：」前缀，角色名只写在 <turn name> 属性里。")
-            outputTail = "状态块之后换行，再按上面的 <turn> 格式输出本轮各成员的段落。"
+            appendLine("段内不要再写「角色名：」前缀，角色名只写在 <turn name> 属性里；不要输出 <<<AT_BEG>>>、<<<AT_END>>> 之类的分段标记——境不认这种格式。")
+            outputTail = "每个角色段首的状态块之后换行，再输出该角色的台词。"
         } else {
             appendLine("第一行必须是状态块，只输出 JSON，不要代码块标记：")
             appendLine(stateExample)

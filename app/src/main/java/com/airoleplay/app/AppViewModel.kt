@@ -1371,7 +1371,7 @@ class AppViewModel @JvmOverloads constructor(
                     val retryRule = if (voice.duoMode && duoNames.size == 2) {
                         "请重写这一轮，严格按【输出格式】给出两个人各自的 <turn> 段，不要解释。"
                     } else {
-                        "请重写这一轮，严格按【输出格式】用 <turn name=\"角色名\"> 分段写出各成员的段落，不要解释。"
+                        "请重写这一轮，严格按【输出格式】用 <turn name=\"角色名\"> 分段写出各成员的段落，每个角色段首带该角色自己的 <state> 状态块，不要解释。"
                     }
                     runCatching {
                         llm.stream(
@@ -1886,6 +1886,15 @@ class AppViewModel @JvmOverloads constructor(
             appendSysNote(chatId, "模型这次一个字都没返回（多半是网关截断或额度问题），点这条重试。")
             return false
         }
+        // 多角色模式（双人 / 群聊 / 渐进玩法）统一走这里：每个在场角色各自解析状态、各自记账。
+        if (isGroup) {
+            val save0 = store.save(chat.saveId)
+            val group0 = save0?.group ?: store.group(chat.ownerId)
+            if (group0 != null) {
+                val voice0 = groupVoice(save0, group0)
+                return commitGroup(chat, save0, group0, voice0, userText, raw, partial)
+            }
+        }
         val (visible, parsed) = Prompt.splitState(raw)
         if (visible.isBlank()) {
             appendSysNote(chatId, "模型这轮只返回了状态数据，没有正文。把「回复长度」调大再试一次。")
@@ -1896,14 +1905,6 @@ class AppViewModel @JvmOverloads constructor(
         val save = store.save(chat.saveId)
         val group = save?.group ?: store.group(ownerId)
         val voice = groupVoice(save, group)
-        // 双人模式：输出是 <turn> 分段结构，和单聊的一整段完全不是一回事，单独走一条路。
-        // 模型没写 <turn> 标记时按普通群聊处理，至少还能显示出来。
-        // 渐进玩法即使场上只有两个人也走群聊协议，阶段推进时协议不来回切换。
-        if (isGroup) {
-            if (group != null && voice.duoMode && Prompt.splitTurns(raw).isNotEmpty()) {
-                return commitDuo(chat, save, voice.allMembers, userText, raw, partial)
-            }
-        }
         val character = save?.character(ownerId) ?: store.character(ownerId)
         // 群聊先按协议/名字前缀切好：后面时间、约定、记忆、消息都只吃去掉标签的纯正文，
         // 避免 <turn>、名字前缀漏进记忆或干扰正则。渐进玩法只认当前已登场的角色，
@@ -2167,80 +2168,93 @@ class AppViewModel @JvmOverloads constructor(
     }
 
     /**
-     * 双人模式的一轮：每个角色一段，各带自己的状态块。
+     * 多角色模式的一轮：双人、群聊与渐进玩法共用。
      *
-     * 和单聊最大的不同是状态隔离 —— 两个人各读各的 [SaveSlot.memberStates]，
-     * 各写各的，谁也碰不到对方的数值和心里话。名字对不上成员的那一段直接丢弃：
-     * 模型写错名字的内容落到谁头上都会串台，宁可少一段也不能错一段。
+     * 每个在场角色各有一份 [SaveSlot.memberStates]，各自解析自己的状态块、
+     * 各自更新、各自出一张状态卡（人数越多卡越多；没开口的成员保留原值并标注
+     * 「本轮未开口」）。时间、跨日结算、约定与渐进玩法阶段推进仍与单聊同一口径。
      */
-    private fun commitDuo(
+    private fun commitGroup(
         chat: ChatSession,
         save: SaveSlot?,
-        members: List<Character>,
+        group: GroupChat,
+        voice: GroupVoice,
         userText: String,
         raw: String,
         partial: Boolean
     ): Boolean {
-        val matched = Prompt.splitTurns(raw).mapNotNull { t ->
-            val m = members.firstOrNull { it.name == t.name } ?: return@mapNotNull null
-            m to t
+        if (raw.isBlank()) {
+            appendSysNote(chat.id, "模型这次一个字都没返回（多半是网关截断或额度问题），点这条重试。")
+            return false
         }
-        if (matched.isEmpty()) return false
+        val members = voice.activeMembers.ifEmpty { voice.allMembers }
+        if (members.isEmpty()) {
+            appendSysNote(chat.id, "群里现在没有可发言的角色。")
+            return false
+        }
+        val names = members.map { it.name }
+        val playerName = store.profile.value.name
 
-        val now = System.currentTimeMillis()
+        // 每段 <turn> 自己的状态块优先；老格式在 <turn> 外整轮写一个共享状态块时，
+        // 用 topDelta 兜底，保证升级前的回复与模型偶尔漏写时仍可正常落库。
+        val turns = Prompt.splitTurns(raw)
+        val firstTurnAt = Regex("""(?i)<turn\b""").find(raw)?.range?.first ?: raw.length
+        val topDelta = Prompt.splitState(raw.substring(0, firstTurnAt)).second
+        val turnDeltas = mutableMapOf<String, StateDelta>()
+        var firstTurnDelta: StateDelta? = null
+        turns.forEach { t ->
+            val who = members.firstOrNull { it.name == t.name.trim() } ?: return@forEach
+            val d = Prompt.splitState(t.raw).second ?: return@forEach
+            turnDeltas[who.id] = d
+            if (firstTurnDelta == null) firstTurnDelta = d
+        }
+        val parsedSplit = GroupSplit.parse(raw, names, playerName)
+        val split = if (members.size == 1 && parsedSplit.segments.isNotEmpty() &&
+            parsedSplit.segments.all { it.speaker == null } && parsedSplit.unknownSpeakers.isEmpty()
+        ) {
+            parsedSplit.copy(segments = parsedSplit.segments.map { it.copy(speaker = members[0].name) })
+        } else parsedSplit
+        val segments = split.segments.filter { it.text.isNotBlank() }
+        val replyText = segments.joinToString("\n") { it.text.trim() }
+        if (replyText.isBlank()) {
+            appendSysNote(chat.id, "模型这轮只返回了状态数据，没有正文。把「回复长度」调大再试一次。")
+            return false
+        }
+        val metaDelta = topDelta ?: firstTurnDelta ?: StateDelta()
+        val speakerNames = segments.mapNotNull { it.speaker }.toSet()
         val baseStates = members.associate { it.id to (save?.stateOf(it.id) ?: it.state) }
-        val newStates = baseStates.toMutableMap()
-        val newMessages = mutableListOf<ChatMessage>()
-        // 时间只跟剧情走一轮，两个人的钟点必须一致，所以统一取第一个开口的人给的值
-        var firstDelta: StateDelta? = null
-
-        matched.forEachIndexed { idx, (m, turn) ->
-            val (body, delta) = Prompt.splitState(turn.raw)
-            if (body.isBlank()) return@forEachIndexed
-            val before = baseStates[m.id] ?: CharState()
-            val d = delta ?: Prompt.fallbackDelta(userText, before)
-            if (idx == 0) firstDelta = d
-            val after = Prompt.apply(before, d, m.stats)
-            newStates[m.id] = after
-            newMessages += ChatMessage(
-                id = newId("m_"), role = "ai", text = body,
-                speakerId = m.id, speakerName = m.name,
-                card = StateCard(
-                    m = after.m, d = after.d, de = after.de, shame = after.shame,
-                    dm = d.m, dd = d.d, dde = d.de, dshame = d.shame,
-                    reason = d.reason.ifBlank { Prompt.FALLBACK_REASON },
-                    scene = after.scene, thought = after.thought,
-                    frame = d.frame.orEmpty(), vars = after.vars, dvars = d.vars
-                ),
-                ts = now + idx, partial = partial
-            )
+        val deltas = members.associate { c ->
+            val d = if (c.name in speakerNames) {
+                turnDeltas[c.id] ?: topDelta ?: Prompt.fallbackDelta(userText, baseStates[c.id] ?: c.state)
+            } else StateDelta()
+            c.id to d
         }
-        if (newMessages.isEmpty()) return false
+        val newStates = baseStates.toMutableMap()
+        members.forEach { c ->
+            val before = baseStates[c.id] ?: CharState()
+            val d = deltas[c.id] ?: StateDelta()
+            newStates[c.id] = Prompt.apply(before, d, c.stats)
+        }
 
-        val delta = firstDelta ?: Prompt.fallbackDelta(userText, baseStates.values.first())
-        val visible = newMessages.joinToString("\n") { it.text }
         val dayBefore = save?.day ?: 1
         val minuteBefore = StoryClock.minute(save?.minuteOfDay ?: StoryClock.UNKNOWN)
-        val rounds = chat.messages.count { it.role == "user" }
+        var plans = save?.plans.orEmpty()
+        val rounds = chat.messages.count { it.role == "user" && !it.hidden }
         val last = daySettledAt[chat.id]
         val already = last != null && rounds <= last
         val byUser = DaySkip.hit(userText)
         val crossedByText =
-            !already && (byUser || (DaySkip.hit(visible) && DaySkip.shouldSettle(rounds, last)))
-        // 口径与单人分支一致：玩家说的钟点最优先，模型给的 at 次之；钟点与流逝量不叠加。
+            !already && (byUser || (DaySkip.hit(replyText) && DaySkip.shouldSettle(rounds, last)))
+        val promptDay = if (!already && byUser) dayBefore + 1 else dayBefore
         val statedMinute = StoryClock.parseClockMinute(userText)
-            ?: StoryClock.parseClockMinute(delta.at.orEmpty())
-        // 玩家的话完整解析（他说「三天后」就是三天）；模型的台词只认分钟/小时，
-        // 且封顶 12 小时 —— 「整整一天」「三天后」这类是它在推进剧情，
-        // 不是时间真的过去了，日期推进权只属于玩家。
-        val advance = delta.t.takeIf { it > 0 }?.coerceAtMost(StoryClock.MAX_MODEL_STEP_MINUTES)
+            ?: StoryClock.parseClockMinute(metaDelta.at.orEmpty())
+        val advance = metaDelta.t.takeIf { it > 0 }?.coerceAtMost(StoryClock.MAX_MODEL_STEP_MINUTES)
             ?: StoryClock.parseDuration(userText)
             ?: StoryClock.parseDuration(
-                visible,
+                replyText,
                 allowDays = false,
                 capMinutes = StoryClock.MAX_MODEL_STEP_MINUTES
             )
-
         var day = dayBefore
         var minuteOfDay = minuteBefore
         if (crossedByText) {
@@ -2254,27 +2268,171 @@ class AppViewModel @JvmOverloads constructor(
         val settledClock = StoryClock.forwardOnly(dayBefore, minuteBefore, day, minuteOfDay)
         day = settledClock.first
         minuteOfDay = settledClock.second
-        // 跨日结算：两个人的羞耻度各自减半，不能只给一个人算
+        val settleExtra = mutableMapOf<String, Int>()
         if (day > dayBefore && !already) {
-            members.forEach { m ->
-                newStates[m.id]?.let { s -> newStates[m.id] = DaySkip.settle(s).first }
+            members.forEach { c ->
+                val cur = newStates[c.id] ?: CharState()
+                val (settledState, change) = DaySkip.settle(cur)
+                newStates[c.id] = settledState
+                settleExtra[c.id] = change
             }
             daySettledAt[chat.id] = rounds
+        }
+        // 玩家旁白明确换地方、模型没给新场景时，所有人一起挪过去
+        val moveTo = LocationPick.from(userText)
+        if (moveTo != null) {
+            members.forEach { c ->
+                val base = baseStates[c.id] ?: CharState()
+                val d = deltas[c.id]
+                if (d?.scene.isNullOrBlank() || d.scene == base.scene) {
+                    val cur = newStates[c.id] ?: CharState()
+                    if (cur.scene != moveTo) newStates[c.id] = cur.copy(scene = moveTo)
+                }
+            }
+        }
+
+        val found = planFrom(metaDelta) ?: PlanBook.extract(userText) ?: PlanBook.extract(replyText)
+        if (found != null) {
+            plans = PlanBook.add(
+                plans,
+                Plan(
+                    id = newId("plan_"), text = found.what, dueDay = day + found.offset,
+                    createdDay = day, createdAt = System.currentTimeMillis()
+                )
+            )
+        }
+        val doneWhat = metaDelta.planDone?.takeIf { it.isNotBlank() }
+            ?: PlanBook.doneFrom(userText, plans)?.text
+        if (doneWhat != null) {
+            val (rest, done) = PlanBook.complete(plans, doneWhat)
+            if (done.isNotEmpty()) {
+                plans = rest
+                val nowTs = System.currentTimeMillis()
+                done.forEach { p ->
+                    store.addMemory(
+                        MemoryNode(
+                            id = newId("mem_"), ownerId = chat.ownerId, chatId = chat.id, saveId = chat.saveId,
+                            text = "你们一起把「${p.text}」这件事做完了。",
+                            day = day, ts = nowTs
+                        )
+                    )
+                }
+            }
+        }
+        val (afterTick, missed) = PlanBook.tick(plans, day)
+        plans = afterTick
+        missed.forEach { p ->
+            store.addMemory(
+                MemoryNode(
+                    id = newId("mem_"), ownerId = chat.ownerId, chatId = chat.id, saveId = chat.saveId,
+                    text = PlanBook.missedMemory(p), day = day, ts = System.currentTimeMillis()
+                )
+            )
+        }
+        val strong = PlanBook.strongToday(plans, promptDay)
+        if (strong.isNotEmpty()) {
+            val ids = strong.map { it.id }.toHashSet()
+            plans = plans.map { if (it.id in ids) it.copy(noticedDay = promptDay) else it }
+        }
+
+        // 渐进玩法阶段推进（口径同单聊）：按玩家消息 id 去重，不连跳两阶段
+        var nextStage = save?.gameplayStage ?: 0
+        var nextStageRounds = save?.gameplayStageRounds ?: 0
+        var nextStageUserId = save?.gameplayStageUserId ?: ""
+        var stageAdvancedTo: Int? = null
+        val stageGp = group.gameplay?.takeIf { it.stages.isNotEmpty() }
+        val stageDone = metaDelta.stageDone ||
+            turns.any { Prompt.splitState(it.raw).second?.stageDone == true }
+        if (save != null && stageGp != null && nextStage < stageGp.stages.size) {
+            val lastUserId = chat.messages.lastOrNull { it.role == "user" && !it.hidden }?.id.orEmpty()
+            if (lastUserId.isNotEmpty() && lastUserId != nextStageUserId) {
+                val roundsNow = nextStageRounds + 1
+                val next = GameplayFlow.nextStageIndex(
+                    stageGp.stages, nextStage, roundsNow, stageDone
+                )
+                nextStageUserId = lastUserId
+                if (next > nextStage) {
+                    nextStage = next
+                    nextStageRounds = 0
+                    stageAdvancedTo = next
+                } else {
+                    nextStageRounds = roundsNow
+                }
+            }
         }
 
         val primary = newStates[members.first().id] ?: CharState()
         if (save != null) {
-            store.updateSaveProgress(save.id, primary, day, save.plans, minuteOfDay, newStates)
+            // 只把本轮在场的人写回；未解锁成员原有的记录要保留，不能被覆盖掉
+            val mergedStates = save.memberStates + newStates
+            store.updateSaveProgress(
+                save.id, primary, day, plans, minuteOfDay,
+                memberStates = mergedStates,
+                gameplayStage = if (stageGp != null) nextStage else null,
+                gameplayStageRounds = if (stageGp != null) nextStageRounds else null,
+                gameplayStageUserId = if (stageGp != null) nextStageUserId else null
+            )
         }
-        // 时间在这一轮结算完才确定，把最终游戏日补到消息上（历史日期戳靠它）
-        val stampedMessages = newMessages.map { if (it.day == 0) it.copy(day = day) else it }
-        val updated = chat.copy(messages = chat.messages + stampedMessages, updatedAt = now)
+        if (stageAdvancedTo != null && stageGp != null && chat.id == activeChatId) {
+            val st = stageGp.stages.getOrNull(stageAdvancedTo)
+            val stageTitle = st?.title.orEmpty()
+            banner = when {
+                stageAdvancedTo >= stageGp.stages.size -> "全部 ${stageGp.stages.size} 个阶段已完成"
+                stageTitle.isNotBlank() -> "进入第 ${stageAdvancedTo + 1} 阶段 · $stageTitle"
+                else -> "进入第 ${stageAdvancedTo + 1} 阶段"
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val cardsByMember = members.associate { c ->
+            val after = newStates[c.id] ?: baseStates[c.id] ?: CharState()
+            val d = deltas[c.id] ?: StateDelta()
+            val spoke = c.name in speakerNames
+            val card = StateCard(
+                m = after.m, d = after.d, de = after.de, shame = after.shame,
+                dm = if (spoke) d.m else 0,
+                dd = if (spoke) d.d else 0,
+                dde = if (spoke) d.de else 0,
+                dshame = (if (spoke) d.shame else 0) + (settleExtra[c.id] ?: 0),
+                reason = if (!spoke) "本轮未开口" else d.reason.ifBlank { Prompt.FALLBACK_REASON },
+                scene = after.scene,
+                thought = if (spoke) after.thought else "",
+                frame = if (spoke) d.frame.orEmpty() else "",
+                vars = after.vars,
+                dvars = if (spoke) d.vars else emptyMap(),
+                ownerId = c.id,
+                ownerName = c.name
+            )
+            c.id to card
+        }
+        val rosterCards = members.mapNotNull { cardsByMember[it.id] }
+        val byName = members.associateBy { it.name }
+        val segs = segments.map { seg -> byName[seg.speaker] to seg.text.trim() }
+            .filter { it.second.isNotBlank() }
+        val newMessages = mutableListOf<ChatMessage>()
+        segs.forEachIndexed { idx, (speaker, body) ->
+            val lastMsg = idx == segs.lastIndex
+            val ownCard = speaker?.let { cardsByMember[it.id] } ?: rosterCards.firstOrNull()
+            newMessages += ChatMessage(
+                id = newId("m_"), role = "ai", text = body,
+                speakerId = speaker?.id, speakerName = speaker?.name ?: "旁白",
+                card = if (lastMsg) ownCard else null,
+                cards = if (lastMsg) rosterCards else emptyList(),
+                ts = now + idx, partial = partial, day = day
+            )
+        }
+        if (newMessages.isEmpty()) {
+            appendSysNote(chat.id, "模型这轮没有可显示的回复，点这条重试。")
+            return false
+        }
+        val updated = chat.copy(messages = chat.messages + newMessages, updatedAt = now)
         store.upsertChat(updated)
 
         if (!partial && chat.id == activeChatId && store.ttsConfig.value.auto) {
-            stampedMessages.lastOrNull { it.text.isNotBlank() }?.let { speakMessage(it) }
+            newMessages.lastOrNull { it.text.isNotBlank() && it.speakerId != null }
+                ?.let { speakMessage(it) }
         }
-        maybeRemember(updated, userText, visible, primary)
+        maybeRemember(updated, userText, replyText, primary)
         return true
     }
 

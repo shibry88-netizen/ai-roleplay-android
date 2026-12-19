@@ -257,4 +257,55 @@ class ScreenshotTest {
         }
         rule.onRoot().captureRoboImage("build/shots/11-edit-lower.png")
     }
+
+    /** 多角色状态卡：双人 / 群聊 / 玩法里每个在场角色各一张，人数越多卡越多。 */
+    @Test
+    fun groupStateCardsPerMember() {
+        val model = vm()
+        val chatId = model.startChat("g_nightboat", "夜航船")
+        val chat = model.store.chat(chatId)!!
+        val cards = listOf(
+            StateCard(
+                65, 27, 13, 45, dm = 3, dd = 1, dde = 0, dshame = -1,
+                reason = "你递来干毛巾", thought = "雨真大。", ownerId = "c_livia", ownerName = "莉薇娅"
+            ),
+            StateCard(
+                42, 18, 9, 38, dm = -2, dd = 0, dde = 0, dshame = 1,
+                reason = "被打断了话", thought = "水快开了。", ownerId = "c_shenye", ownerName = "沈夜"
+            ),
+            StateCard(
+                55, 15, 8, 40, reason = "本轮未开口", scene = "夜航船 · 客舱",
+                ownerId = "c_alan", ownerName = "阿岚"
+            )
+        )
+        val withMore = chat.copy(
+            messages = chat.messages + listOf(
+                ChatMessage(id = newId(), role = "user", text = "外面雨太大了，先躲一会儿。", ts = System.currentTimeMillis()),
+                ChatMessage(
+                    id = newId(), role = "ai",
+                    text = "*把外套递过来*「先进来。」",
+                    speakerId = "c_livia", speakerName = "莉薇娅",
+                    ts = System.currentTimeMillis()
+                ),
+                ChatMessage(
+                    id = newId(), role = "ai",
+                    text = "「热水在炉子上。」",
+                    speakerId = "c_shenye", speakerName = "沈夜",
+                    card = cards[1], cards = cards,
+                    ts = System.currentTimeMillis()
+                )
+            )
+        )
+        model.store.upsertChat(withMore)
+        rule.setContent {
+            JingTheme {
+                com.airoleplay.app.ui.screens.ChatScreen(model, chatId, {}, {})
+            }
+        }
+        rule.waitForIdle()
+        rule.onAllNodesWithText("莉薇娅 · 状态变化").assertCountEquals(1)
+        rule.onAllNodesWithText("沈夜 · 状态变化").assertCountEquals(1)
+        rule.onAllNodesWithText("阿岚 · 状态变化").assertCountEquals(1)
+        rule.onRoot().captureRoboImage("build/shots/63-group-state-cards.png")
+    }
 }

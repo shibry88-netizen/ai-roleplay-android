@@ -411,7 +411,15 @@ data class StateCard(
      * 状态卡要显示 +3 / -2，光有快照得拿上一条消息去比，跨分支、跨存档都对不上。
      * 老消息没有这个字段，反序列化成空 map —— 自定义那一行不显示，内置四项照常。
      */
-    val dvars: Map<String, Int> = emptyMap()
+    val dvars: Map<String, Int> = emptyMap(),
+    /**
+     * 这张状态卡属于哪位角色。
+     *
+     * 单聊可以留空（就是会话主角）；双人 / 群聊 / 玩法里每个在场角色各有一张卡，
+     * 靠它区分名字、头像与自定义数值定义表。老消息默认空串，按消息说话人兜底。
+     */
+    val ownerId: String = "",
+    val ownerName: String = ""
 )
 
 /**
@@ -546,8 +554,19 @@ data class SaveSlot(
     val primary: Character? get() = characters.firstOrNull()
     val isGroup: Boolean get() = group != null
 
-    /** 取某个角色当前的状态值：双人模式读 [memberStates]，其余回落到 [state]。 */
-    fun stateOf(characterId: String): CharState = memberStates[characterId] ?: state
+    /**
+     * 取某个角色当前的状态值。
+     *
+     * 多角色（双人 / 群聊 / 玩法）每人一份，存在 [memberStates]；
+     * 还没写过的新存档按该角色自己的初始状态起步（不能用群聊共用默认值，
+     * 否则所有人一开始都是同一组数）。
+     * 老的多人群聊存档没有 memberStates，仍回落到共享的 [state]，不丢已玩进度。
+     */
+    fun stateOf(characterId: String): CharState {
+        memberStates[characterId]?.let { return it }
+        if (group != null && memberStates.isEmpty()) return state
+        return characters.find { it.id == characterId }?.state ?: state
+    }
 }
 
 @Serializable
@@ -558,6 +577,13 @@ data class ChatMessage(
     val speakerId: String? = null,
     val speakerName: String? = null,
     val card: StateCard? = null,
+    /**
+     * 多角色模式（双人 / 群聊 / 玩法）一轮结束时，在场每个角色各一张状态卡。
+     *
+     * 顺序与当前在场角色一致，人数越多卡越多。单聊与老消息为空列表，
+     * 界面回落到 [card] 的单卡展示。
+     */
+    val cards: List<StateCard> = emptyList(),
     val ts: Long = 0L,
     /**
      * 这条消息发生在游戏内第几天（口径同 [SaveSlot.day]）。

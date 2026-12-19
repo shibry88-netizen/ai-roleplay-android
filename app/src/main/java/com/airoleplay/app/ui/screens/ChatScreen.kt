@@ -861,12 +861,20 @@ private fun MessageRow(
                         }
                     }
                     MessageFlags(m)
-                    if (m.card != null) {
-                        Spacer(Modifier.height(9.dp))
-                        // 自定义数值的名字只在角色卡上，状态卡自己不知道 key 叫什么。
-                        // 群聊里说话的人可能不是会话主角，优先按这条消息的说话人取。
-                        val speaker = m.speakerId?.let { vm.store.character(it) } ?: character
-                        StateCardView(m.card, speaker?.stats.orEmpty())
+                    if (m.cards.isNotEmpty() || m.card != null) {
+                        // 多角色模式一轮会有多张卡（每人一张）；老消息只有单张 card。
+                        // 自定义数值的名字只在角色卡上，按卡片的 ownerId 取，兜底用消息说话人。
+                        val cards = if (m.cards.isNotEmpty()) m.cards else listOfNotNull(m.card)
+                        val fallbackSpeaker = speaker
+                        cards.forEachIndexed { i, c ->
+                            Spacer(Modifier.height(if (i == 0) 9.dp else 6.dp))
+                            val owner = c.ownerId.takeIf { it.isNotBlank() }
+                                ?.let { vm.store.character(it) } ?: fallbackSpeaker
+                            val ownerName = c.ownerName.ifBlank {
+                                if (m.cards.isNotEmpty()) m.speakerName.orEmpty() else ""
+                            }
+                            StateCardView(c, owner?.stats.orEmpty(), ownerName)
+                        }
                     }
                 }
             }
@@ -1047,13 +1055,13 @@ internal fun DevelopingRow(
 }
 
 @Composable
-private fun StateCardView(card: StateCard, stats: List<StatDef> = emptyList()) {
+private fun StateCardView(card: StateCard, stats: List<StatDef> = emptyList(), ownerName: String = "") {
     GlassCard(Modifier.fillMaxWidth(), color = Ink.Card, corner = 18, borderColor = Ink.LineSoft) {
         Column(Modifier.padding(13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(5.dp).clip(CircleShape).background(Ink.Gold))
                 Spacer(Modifier.width(6.dp))
-                Label("状态变化", Ink.Gold)
+                Label(if (ownerName.isBlank()) "状态变化" else "$ownerName · 状态变化", Ink.Gold)
                 Spacer(Modifier.weight(1f))
                 if (card.reason.isNotBlank()) {
                     Text(
@@ -1108,7 +1116,7 @@ private fun StateCardView(card: StateCard, stats: List<StatDef> = emptyList()) {
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "她没说出口：${card.thought}",
+                        "${if (ownerName.isBlank()) "她" else ownerName}没说出口：${card.thought}",
                         style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextDim, lineHeight = 16.sp)
                     )
                 }

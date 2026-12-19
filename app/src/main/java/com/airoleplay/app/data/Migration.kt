@@ -135,12 +135,15 @@ object Migration {
             )
         }
         val g = d.groups.find { it.id == ownerId } ?: return null
+        val members = g.memberIds.mapNotNull { id -> d.characters.find { it.id == id } }
         return SaveSlot(
             id = newId("sv_"),
             ownerId = ownerId,
             title = title,
             state = g.state,
-            characters = g.memberIds.mapNotNull { id -> d.characters.find { it.id == id } },
+            // 多角色从第一轮起就各用各自的初始状态，不能都拿群聊共享的默认值。
+            memberStates = members.associate { it.id to it.state },
+            characters = members,
             group = g,
             createdAt = now,
             updatedAt = now

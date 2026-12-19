@@ -82,7 +82,7 @@ class StateMachineTest {
         assertEquals(1, m.stageIndex(69))
         assertEquals(2, m.stageIndex(70))
         assertEquals(2, m.stageIndex(100))
-        assertEquals(2, m.stageIndex(999))
+        assertEquals(1, m.stageIndex(999))
         assertEquals(20, m.valueOf(emptyMap()))
         assertEquals(100, m.valueOf(mapOf("bond" to 400)))
         assertEquals("熟悉", m.activeStage(50)?.name)

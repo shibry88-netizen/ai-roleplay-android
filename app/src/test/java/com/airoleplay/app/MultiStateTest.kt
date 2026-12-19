@@ -168,11 +168,23 @@ class MultiStateTest {
         assertEquals(shenBefore.m - 2, save.stateOf("c_shenye").m)
         assertEquals("没有开口的人状态不能被带着一起改", alanBefore, save.stateOf("c_alan"))
 
-        // 下一轮提示词里三个人的数值各是各的
-        val req = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
-        assertTrue(req.contains("《莉薇娅》[m] 心情 ${liviaBefore.m + 5}"))
-        assertTrue(req.contains("《沈夜》[m] 心情 ${shenBefore.m - 2}"))
-        assertTrue(req.contains("《阿岚》[m] 心情 ${alanBefore.m}"))
+        // 本轮请求的提示词里三个人各有一组初始数值
+        val req1 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertTrue(req1.contains("《莉薇娅》[m] 心情 ${liviaBefore.m}"))
+        assertTrue(req1.contains("《沈夜》[m] 心情 ${shenBefore.m}"))
+        assertTrue(req1.contains("《阿岚》[m] 心情 ${alanBefore.m}"))
+
+        // 下一轮提示词里三个人的数值各是各的（按各自更新后的值）
+        val reply2 = turn("阿岚", """{"m":1,"d":0,"de":0,"shame":0,"reason":"被安慰"}""", "「我没事。」")
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf(reply2)))
+        vm.sendMessage("阿岚你呢")
+        assertTrue(pumpUntil { !vm.generating })
+        val req2 = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertTrue(req2.contains("《莉薇娅》[m] 心情 ${liviaBefore.m + 5}"))
+        assertTrue(req2.contains("《沈夜》[m] 心情 ${shenBefore.m - 2}"))
+        assertTrue(req2.contains("《阿岚》[m] 心情 ${alanBefore.m}"))
+        val save2 = vm.store.save(vm.store.chat(chatId)!!.saveId!!)!!
+        assertEquals("没开口的人第二轮的数值按 0 增量走自己的状态块，不被别人带偏", alanBefore.m + 1, save2.stateOf("c_alan").m)
     }
 
     /** 双人：存档从开局就按两人各自的初始状态起步，一轮出两张卡且互不串值。 */

@@ -110,6 +110,12 @@ fun TemplatesScreen(
     var tick by remember { mutableStateOf(0) }
     var toast by remember { mutableStateOf<String?>(null) }
     var delTarget by remember { mutableStateOf<TemplateItem?>(null) }
+    /** 长按模板弹出的三项操作（置顶 / 编辑 / 删除）作用对象。 */
+    var actionTarget by remember { mutableStateOf<TemplateItem?>(null) }
+    /** 置顶请求或编辑前拉取正文时的忙碌态，防连点。 */
+    var actionBusy by remember { mutableStateOf(false) }
+    /** 正在编辑的模板（已拉取完整正文）；非 null 时整页切成编辑表单。 */
+    var editTarget by remember { mutableStateOf<TemplateItem?>(null) }
     /** 管理员正在配置概率事件的模板。普通用户永远为 null。 */
     var eventTarget by remember { mutableStateOf<TemplateItem?>(null) }
     var deleting by remember { mutableStateOf(false) }
@@ -119,6 +125,7 @@ fun TemplatesScreen(
     val scope = rememberCoroutineScope()
     val counts = TemplateKinds.ALL.associateWith { k -> items.count { TemplateKinds.kindOf(it) == k } }
     val shown = items.filter { TemplateKinds.kindOf(it) == kindTab }
+        .sortedWith(compareByDescending<TemplateItem> { it.pinned }.thenByDescending { it.createdAt })
 
     // 列表接口只给摘要，正文要在点开时单独拉一次；不然 payload 为空，按钮永远是灰的。
     fun openDetail(item: TemplateItem, force: Boolean = false) {
@@ -168,6 +175,24 @@ fun TemplatesScreen(
             error = it.message
             loading = false
         }
+    }
+
+    val editing = editTarget
+    if (editing != null) {
+        TemplateCreateScreen(
+            vm = vm,
+            initialKind = TemplateKinds.kindOf(editing),
+            onBack = { editTarget = null },
+            onPublished = {
+                editTarget = null
+                detail = null
+                detailErr = null
+                tick++
+                toast = "已保存修改，云端模板已更新"
+            },
+            editing = editing
+        )
+        return
     }
 
     Backdrop {
@@ -233,7 +258,7 @@ fun TemplatesScreen(
                 if (loggedIn && isAdmin) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "管理员：长按任意模板可删除",
+                        "管理员：长按任意模板可置顶、编辑或删除",
                         style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
                     )
                 }
@@ -264,7 +289,7 @@ fun TemplatesScreen(
                             t = t,
                             onClick = { openDetail(t) },
                             onLongClick = if (isAdmin) {
-                                { delTarget = t }
+                                { actionTarget = t }
                             } else null
                         )
                     }
@@ -421,6 +446,48 @@ fun TemplatesScreen(
         )
     }
 
+    actionTarget?.let { t ->
+        TemplateActionsDialog(
+            t = t,
+            busy = actionBusy,
+            onDismiss = { if (!actionBusy) actionTarget = null },
+            onPin = {
+                if (!actionBusy) {
+                    actionBusy = true
+                    val next = !t.pinned
+                    scope.launch {
+                        vm.cloud.setTemplatePinned(t.id, next)
+                            .onSuccess {
+                                items = items.map { if (it.id == t.id) it.copy(pinned = next) else it }
+                                toast = if (next) "已置顶《${t.title}》" else "已取消置顶《${t.title}》"
+                                actionTarget = null
+                            }
+                            .onFailure { toast = it.message ?: if (next) "置顶失败" else "取消置顶失败" }
+                        actionBusy = false
+                    }
+                }
+            },
+            onEdit = {
+                if (!actionBusy) {
+                    actionBusy = true
+                    scope.launch {
+                        vm.cloud.template(t.id)
+                            .onSuccess {
+                                actionTarget = null
+                                editTarget = it
+                            }
+                            .onFailure { toast = it.message ?: "读取模板失败" }
+                        actionBusy = false
+                    }
+                }
+            },
+            onDelete = {
+                actionTarget = null
+                delTarget = t
+            }
+        )
+    }
+
     delTarget?.let { t ->
         DeleteTemplateDialog(
             t = t,
@@ -532,6 +599,17 @@ private fun TemplateCard(t: TemplateItem, onClick: () -> Unit, onLongClick: (() 
                     ) {
                         Text(kindLabel, style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
                     }
+                    if (t.pinned) {
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Ink.Gold.copy(alpha = 0.24f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text("置顶", style = TextStyle(fontFamily = Body, fontSize = 9.5.sp, color = Ink.Gold))
+                        }
+                    }
                     if (t.tag.isNotBlank() && t.tag.trim() != kindLabel) {
                         Spacer(Modifier.width(6.dp))
                         Box(
@@ -552,6 +630,77 @@ private fun TemplateCard(t: TemplateItem, onClick: () -> Unit, onLongClick: (() 
                 }
             }
         }
+    }
+}
+
+/**
+ * 管理员长按模板弹出的三个操作：置顶（已置顶时为取消置顶）、编辑、删除。
+ */
+@Composable
+private fun TemplateActionsDialog(
+    t: TemplateItem,
+    busy: Boolean,
+    onDismiss: () -> Unit,
+    onPin: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .testTag("template-action-dialog")
+                .clip(RoundedCornerShape(24.dp))
+                .background(Ink.Surface)
+                .border(1.dp, Ink.Line, RoundedCornerShape(24.dp))
+                .padding(22.dp)
+        ) {
+            Text(
+                "《${t.title}》",
+                style = TextStyle(fontFamily = Display, fontSize = 19.sp, color = Ink.Text),
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (busy) "处理中…" else "选择操作",
+                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextFaint)
+            )
+            Spacer(Modifier.height(14.dp))
+            TemplateActionRow(if (t.pinned) "取消置顶" else "置顶", Ink.Gold, enabled = !busy, onClick = onPin)
+            Spacer(Modifier.height(8.dp))
+            TemplateActionRow("编辑", Ink.Text, enabled = !busy, onClick = onEdit)
+            Spacer(Modifier.height(8.dp))
+            TemplateActionRow("删除", Ink.Rose, enabled = !busy, onClick = onDelete)
+            Spacer(Modifier.height(14.dp))
+            com.airoleplay.app.ui.components.GhostButton("取消") { if (!busy) onDismiss() }
+        }
+    }
+}
+
+@Composable
+private fun TemplateActionRow(
+    text: String,
+    color: Color,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Ink.SurfaceHi)
+            .border(1.dp, Ink.LineSoft, RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled) { onClick() }
+            .padding(vertical = 13.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text,
+            style = TextStyle(
+                fontFamily = Body, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                color = if (enabled) color else Ink.TextFaint, letterSpacing = 1.sp
+            )
+        )
     }
 }
 

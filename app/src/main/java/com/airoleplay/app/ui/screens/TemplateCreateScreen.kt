@@ -47,10 +47,14 @@ import com.airoleplay.app.AppViewModel
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.Gameplay
 import com.airoleplay.app.data.ImageStore
+import com.airoleplay.app.data.StatDef
 import com.airoleplay.app.data.newId
 import com.airoleplay.app.domain.DuoPayload
 import com.airoleplay.app.domain.GameplayPayload
+import com.airoleplay.app.domain.GroupPayload
 import com.airoleplay.app.domain.TemplateKinds
+import com.airoleplay.app.net.CloudClient
+import com.airoleplay.app.net.TemplateItem
 import com.airoleplay.app.ui.components.Backdrop
 import com.airoleplay.app.ui.components.GameplayStageEditor
 import com.airoleplay.app.ui.components.GhostButton
@@ -88,6 +92,7 @@ private fun defaultTagOf(kind: String): String = when (kind) {
 private fun markOf(kind: String): String = when (kind) {
     TemplateKinds.DUO -> "双"
     TemplateKinds.GAMEPLAY -> "玩"
+    TemplateKinds.GROUP -> "群"
     else -> "单"
 }
 
@@ -112,7 +117,12 @@ internal data class PromptDraft(
     val greeting: String = "",
     val altText: String = "",
     val example: String = "",
-    val supplement: String = ""
+    val supplement: String = "",
+    // 下面这些字段不在提示词表单里露出，但编辑云端模板时要原样保留，不能保存一次就丢。
+    val emoji: String = "🌙",
+    val accent: Int = 0,
+    val stats: List<StatDef> = emptyList(),
+    val quickReplies: List<String> = emptyList()
 ) {
     fun toCharacter(): Character = Character(
         id = newId("c"),
@@ -127,6 +137,10 @@ internal data class PromptDraft(
         altGreetings = splitAlt(altText),
         example = example.trim(),
         supplement = supplement.trim(),
+        emoji = emoji,
+        accent = accent,
+        stats = stats,
+        quickReplies = quickReplies,
         createdAt = System.currentTimeMillis()
     )
 
@@ -142,7 +156,11 @@ internal data class PromptDraft(
             greeting = c.greeting,
             altText = c.altGreetings.joinToString("\n---\n"),
             example = c.example,
-            supplement = c.supplement
+            supplement = c.supplement,
+            emoji = c.emoji,
+            accent = c.accent,
+            stats = c.stats,
+            quickReplies = c.quickReplies
         )
     }
 }
@@ -163,34 +181,97 @@ fun TemplateCreateScreen(
     vm: AppViewModel,
     initialKind: String = "",
     onBack: () -> Unit,
-    onPublished: () -> Unit = {}
+    onPublished: () -> Unit = {},
+    /** 传入云端模板时进入编辑模式：表单全量回填，保存时覆盖原模板（含封面）。 */
+    editing: TemplateItem? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val chars = vm.data.value.characters.filterNot { it.builtIn }
+    val edit = editing
+    val editKind = edit?.let { TemplateKinds.kindOf(it) }.orEmpty()
+    val startKind = if (edit != null) editKind else createKindOf(initialKind)
 
-    var kind by remember(initialKind) { mutableStateOf(createKindOf(initialKind)) }
+    val editSingle = remember(edit?.id, edit?.payload, startKind) {
+        if (edit != null && startKind == TemplateKinds.SINGLE) {
+            runCatching { createJson.decodeFromString(Character.serializer(), edit.payload) }.getOrNull()
+        } else null
+    }
+    val editDuo = remember(edit?.id, edit?.payload, startKind) {
+        if (edit != null && startKind == TemplateKinds.DUO) {
+            runCatching { createJson.decodeFromString(DuoPayload.serializer(), edit.payload) }.getOrNull()
+        } else null
+    }
+    val editGameplay = remember(edit?.id, edit?.payload, startKind) {
+        if (edit != null && startKind == TemplateKinds.GAMEPLAY) {
+            runCatching { createJson.decodeFromString(GameplayPayload.serializer(), edit.payload) }.getOrNull()
+        } else null
+    }
+    val editGroup = remember(edit?.id, edit?.payload, startKind) {
+        if (edit != null && startKind == TemplateKinds.GROUP) {
+            runCatching { createJson.decodeFromString(GroupPayload.serializer(), edit.payload) }.getOrNull()
+        } else null
+    }
+    val editStages = remember(editGameplay) {
+        val gp = editGameplay ?: return@remember emptyList<StageDraft>()
+        // 阶段里存的是角色名，编辑表单的勾选按角色表序号走（与新建页一致）。
+        val roster = listOfNotNull(gp.character) + gp.cast
+        gp.gameplay.stages.map { st ->
+            StageDraft(
+                title = st.title,
+                goal = st.goal,
+                rules = st.rules,
+                intro = st.intro,
+                cast = st.cast.mapNotNull { n ->
+                    roster.indexOfFirst { it.name == n }.takeIf { it >= 0 }?.toString()
+                }.distinct(),
+                rounds = st.rounds
+            )
+        }
+    }
 
-    var solo by remember { mutableStateOf(PromptDraft()) }
-    var duoA by remember { mutableStateOf(PromptDraft()) }
-    var duoB by remember { mutableStateOf(PromptDraft()) }
-    var relation by remember { mutableStateOf("") }
+    var kind by remember(edit?.id, initialKind) { mutableStateOf(startKind) }
+
+    var solo by remember(edit?.id, edit?.payload) {
+        mutableStateOf(
+            editSingle?.let { PromptDraft.from(it) }
+                ?: editGameplay?.character?.let { PromptDraft.from(it) }
+                ?: PromptDraft()
+        )
+    }
+    var duoA by remember(edit?.id, edit?.payload) {
+        mutableStateOf(editDuo?.duo?.getOrNull(0)?.let { PromptDraft.from(it) } ?: PromptDraft())
+    }
+    var duoB by remember(edit?.id, edit?.payload) {
+        mutableStateOf(editDuo?.duo?.getOrNull(1)?.let { PromptDraft.from(it) } ?: PromptDraft())
+    }
+    var relation by remember(edit?.id, edit?.payload) { mutableStateOf(editDuo?.relation.orEmpty()) }
     var charIdx by remember { mutableStateOf(0) }
 
-    var taskTitle by remember { mutableStateOf("") }
-    var goal by remember { mutableStateOf("") }
-    var rules by remember { mutableStateOf("") }
-    var intro by remember { mutableStateOf("") }
+    var taskTitle by remember(edit?.id, edit?.payload) { mutableStateOf(editGameplay?.gameplay?.title.orEmpty()) }
+    var goal by remember(edit?.id, edit?.payload) { mutableStateOf(editGameplay?.gameplay?.goal.orEmpty()) }
+    var rules by remember(edit?.id, edit?.payload) { mutableStateOf(editGameplay?.gameplay?.rules.orEmpty()) }
+    var intro by remember(edit?.id, edit?.payload) { mutableStateOf(editGameplay?.gameplay?.intro.orEmpty()) }
     // 玩法模板的其他登场角色（solo 是主角，extras 是后续陆续认识的配角）与阶段草稿。
-    var extras by remember { mutableStateOf(listOf<PromptDraft>()) }
+    var extras by remember(edit?.id, edit?.payload) {
+        mutableStateOf(editGameplay?.cast?.map { PromptDraft.from(it) }.orEmpty())
+    }
     var castIdx by remember { mutableStateOf(0) }
-    var stages by remember { mutableStateOf(listOf<StageDraft>()) }
+    var stages by remember(edit?.id, edit?.payload) { mutableStateOf(editStages) }
 
-    var title by remember(kind) { mutableStateOf("") }
-    var summary by remember(kind) { mutableStateOf("") }
-    var tag by remember(kind) { mutableStateOf(defaultTagOf(kind)) }
-    var coverPath by remember { mutableStateOf<String?>(null) }
-    var coverBytes by remember { mutableStateOf<ByteArray?>(null) }
+    // 群聊模板只在编辑模式进入（新建页仍只开放单/双/玩法三栏）。
+    var groupMembers by remember(edit?.id, edit?.payload) {
+        mutableStateOf(editGroup?.members?.map { PromptDraft.from(it) }.orEmpty())
+    }
+    var groupDesc by remember(edit?.id, edit?.payload) { mutableStateOf(editGroup?.desc.orEmpty()) }
+    var groupIdx by remember { mutableStateOf(0) }
+
+    var title by remember(kind, edit?.id) { mutableStateOf(edit?.title.orEmpty()) }
+    var summary by remember(kind, edit?.id) { mutableStateOf(edit?.summary.orEmpty()) }
+    var tag by remember(kind, edit?.id) { mutableStateOf(edit?.tag ?: defaultTagOf(kind)) }
+    var coverPath by remember(edit?.id) { mutableStateOf<String?>(null) }
+    var coverBytes by remember(edit?.id) { mutableStateOf<ByteArray?>(null) }
+    var coverCleared by remember(edit?.id) { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
@@ -206,6 +287,7 @@ fun TemplateCreateScreen(
             else -> {
                 coverPath = path
                 coverBytes = bytes
+                coverCleared = false
                 err = null
             }
         }
@@ -251,6 +333,16 @@ fun TemplateCreateScreen(
         extras.mapIndexed { i, d -> "${i + 1}" to d.name })
         .filter { it.second.isNotBlank() }
 
+    fun addGroupMember() {
+        groupMembers = groupMembers + PromptDraft()
+        groupIdx = groupMembers.size - 1
+    }
+    fun removeGroupMemberAt(index: Int) {
+        if (groupMembers.size <= 3 || index !in groupMembers.indices) return
+        groupMembers = groupMembers.filterIndexed { i, _ -> i != index }
+        groupIdx = groupIdx.coerceAtMost(groupMembers.size - 1)
+    }
+
     val ready = title.isNotBlank() && when (kind) {
         TemplateKinds.SINGLE -> solo.name.isNotBlank()
         TemplateKinds.DUO -> duoA.name.isNotBlank() && duoB.name.isNotBlank() && relation.isNotBlank()
@@ -259,6 +351,10 @@ fun TemplateCreateScreen(
             gameCast.map { it.name.trim() }.distinct().size == gameCast.size &&
             stageDraftsValid(stages) &&
             (goal.isNotBlank() || stages.isNotEmpty())
+        TemplateKinds.GROUP -> groupDesc.isNotBlank() &&
+            groupMembers.size >= 3 &&
+            groupMembers.all { it.name.isNotBlank() } &&
+            groupMembers.map { it.name.trim() }.distinct().size == groupMembers.size
         else -> false
     }
 
@@ -275,6 +371,10 @@ fun TemplateCreateScreen(
             kind == TemplateKinds.GAMEPLAY && gameCast.map { it.name.trim() }.distinct().size < gameCast.size -> "角色昵称不能重复"
             kind == TemplateKinds.GAMEPLAY && stages.any { it.goal.isBlank() } -> "每个阶段都要写阶段目标"
             kind == TemplateKinds.GAMEPLAY && goal.isBlank() && stages.isEmpty() -> "玩法模板必须写任务目标"
+            kind == TemplateKinds.GROUP && groupMembers.size < 3 -> "群聊模板至少需要 3 个成员"
+            kind == TemplateKinds.GROUP && groupMembers.any { it.name.isBlank() } -> "每个成员都要有昵称"
+            kind == TemplateKinds.GROUP && groupMembers.map { it.name.trim() }.distinct().size < groupMembers.size -> "成员昵称不能重复"
+            kind == TemplateKinds.GROUP && groupDesc.isBlank() -> "写一句群聊简介"
             else -> null
         }
         if (bad != null) {
@@ -302,12 +402,19 @@ fun TemplateCreateScreen(
                     relation = relation.trim()
                 )
             )
-            else -> createJson.encodeToString(
+            TemplateKinds.GAMEPLAY -> createJson.encodeToString(
                 GameplayPayload.serializer(),
                 GameplayPayload(
                     character = roster.first(),
                     gameplay = builtGameplay,
                     cast = roster.drop(1)
+                )
+            )
+            else -> createJson.encodeToString(
+                GroupPayload.serializer(),
+                GroupPayload(
+                    members = groupMembers.map { it.toCharacter().forTemplate() },
+                    desc = groupDesc.trim()
                 )
             )
         }
@@ -318,31 +425,55 @@ fun TemplateCreateScreen(
         busy = true
         err = null
         scope.launch {
-            vm.cloud.uploadTemplate(
-                title = cleanTitle,
-                summary = summary.trim(),
-                tag = tag.trim(),
-                payload = payload,
-                cover = coverBytes,
-                kind = kind
-            ).onSuccess {
-                val label = TemplateKinds.label(kind)
-                vm.say("${label}模板已发布，模板页「${label}」可以看到")
-                busy = false
-                onPublished()
-            }.onFailure {
-                err = it.message ?: "发布失败"
-                busy = false
+            if (edit != null) {
+                vm.cloud.updateTemplate(
+                    id = edit.id,
+                    title = cleanTitle,
+                    summary = summary.trim(),
+                    tag = tag.trim(),
+                    payload = payload,
+                    cover = coverBytes,
+                    removeCover = coverCleared && coverBytes == null,
+                    kind = kind
+                ).onSuccess {
+                    vm.say("模板已保存，云端列表已更新")
+                    busy = false
+                    onPublished()
+                }.onFailure {
+                    err = it.message ?: "保存失败"
+                    busy = false
+                }
+            } else {
+                vm.cloud.uploadTemplate(
+                    title = cleanTitle,
+                    summary = summary.trim(),
+                    tag = tag.trim(),
+                    payload = payload,
+                    cover = coverBytes,
+                    kind = kind
+                ).onSuccess {
+                    val label = TemplateKinds.label(kind)
+                    vm.say("${label}模板已发布，模板页「${label}」可以看到")
+                    busy = false
+                    onPublished()
+                }.onFailure {
+                    err = it.message ?: "发布失败"
+                    busy = false
+                }
             }
         }
     }
 
-    val headerTitle = when (kind) {
-        TemplateKinds.SINGLE -> "新建单人模板"
-        TemplateKinds.DUO -> "新建双人模板"
-        TemplateKinds.GAMEPLAY -> "新建玩法模板"
+    val headerTitle = when {
+        edit != null -> "编辑${TemplateKinds.label(kind)}模板"
+        kind == TemplateKinds.SINGLE -> "新建单人模板"
+        kind == TemplateKinds.DUO -> "新建双人模板"
+        kind == TemplateKinds.GAMEPLAY -> "新建玩法模板"
         else -> "新建模板"
     }
+    val existingCover = edit?.cover.orEmpty()
+    val hasRemoteCover = existingCover.isNotBlank() && !coverCleared
+    val hasCover = coverPath != null || hasRemoteCover
 
     Backdrop {
         Column(
@@ -354,10 +485,14 @@ fun TemplateCreateScreen(
         ) {
             ScreenHeader(
                 title = headerTitle,
-                subtitle = if (kind.isEmpty()) "先选类型，再照提示词写设定" else "发布后取用者可以直接开聊",
+                subtitle = when {
+                    edit != null -> "可修改标题、全部内容与封面，保存后覆盖云端原模板"
+                    kind.isEmpty() -> "先选类型，再照提示词写设定"
+                    else -> "发布后取用者可以直接开聊"
+                },
                 onBack = onBack,
                 trailing = {
-                    if (kind.isNotEmpty()) {
+                    if (kind.isNotEmpty() && edit == null) {
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(999.dp))
@@ -437,6 +572,7 @@ fun TemplateCreateScreen(
                         when (kind) {
                             TemplateKinds.SINGLE -> "给这个角色写一套完整设定，发布后别人在「单人」栏取用。"
                             TemplateKinds.DUO -> "两份角色设定 + 一段关系，发布后别人在「双人」栏取用。"
+                            TemplateKinds.GROUP -> "群聊简介 + 每位成员的完整设定，保存后在「群聊」栏更新。"
                             else -> "主角设定 + 任务玩法，发布后别人在「玩法」栏取用。"
                         },
                         style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextFaint, lineHeight = 18.sp)
@@ -456,15 +592,20 @@ fun TemplateCreateScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             val cp = coverPath
-                            if (cp != null) {
-                                AsyncImage(
+                            when {
+                                cp != null -> AsyncImage(
                                     model = File(cp),
                                     contentDescription = "模板封面",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
-                            } else {
-                                Text(
+                                hasRemoteCover -> AsyncImage(
+                                    model = CloudClient.BASE + existingCover,
+                                    contentDescription = "模板封面",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                else -> Text(
                                     markOf(kind),
                                     style = TextStyle(fontFamily = Display, fontSize = 20.sp, color = Ink.GoldDeep)
                                 )
@@ -485,18 +626,26 @@ fun TemplateCreateScreen(
                             Text("封面", style = TextStyle(fontFamily = Body, fontSize = 12.5.sp, color = Ink.Text))
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                if (coverPath == null) "可以传一张图，不传就用左边的字" else "已选好，发布后显示在模板左侧",
+                                when {
+                                    edit == null && coverPath == null -> "可以传一张图，不传就用左边的字"
+                                    edit == null -> "已选好，发布后显示在模板左侧"
+                                    coverBytes != null -> "已选新封面，保存后替换模板左侧封面"
+                                    coverCleared -> "保存后会移除当前封面"
+                                    existingCover.isNotBlank() -> "当前云端封面，可换一张或去掉"
+                                    else -> "还没有封面，可以选一张"
+                                },
                                 style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint, lineHeight = 15.sp)
                             )
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ActionPill(if (picking) "读取中…" else if (coverPath == null) "选照片" else "换一张") {
+                                ActionPill(if (picking) "读取中…" else if (hasCover) "换一张" else "选照片") {
                                     openPicker()
                                 }
-                                if (coverPath != null) {
+                                if (hasCover) {
                                     ActionPill("去掉") {
                                         coverPath = null
                                         coverBytes = null
+                                        coverCleared = true
                                     }
                                 }
                             }
@@ -551,7 +700,7 @@ fun TemplateCreateScreen(
                                 nameHint = if (charIdx == 0) "第一个开口的角色" else "第二个开口的角色"
                             )
                         }
-                        else -> {
+                        TemplateKinds.GAMEPLAY -> {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Label("登场角色")
                                 Spacer(Modifier.weight(1f))
@@ -609,6 +758,57 @@ fun TemplateCreateScreen(
                             Spacer(Modifier.height(20.dp))
                             GameplayStageEditor(stages = stages, onChange = { stages = it }, castChoices = gameCastChoices)
                         }
+                        else -> {
+                            JingField(
+                                "群聊简介",
+                                groupDesc,
+                                { groupDesc = it },
+                                minHeight = 80,
+                                hint = "必填。这是什么地方、大家为什么凑在一起"
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Label("群聊成员（至少 3 个）")
+                                Spacer(Modifier.weight(1f))
+                                ActionPill("＋ 添加成员") { addGroupMember() }
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                "每个成员都有完整人设，顺序就是群成员顺序；少于 3 人的群聊模板不能保存。",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 16.sp)
+                            )
+                            if (groupMembers.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    groupMembers.forEachIndexed { i, d ->
+                                        ChoicePill(
+                                            "成员 ${i + 1}" + (if (d.name.isNotBlank()) " · ${d.name}" else ""),
+                                            selected = groupIdx == i
+                                        ) { groupIdx = i }
+                                    }
+                                    if (groupIdx in groupMembers.indices && groupMembers.size > 3) {
+                                        ActionPill("移除这个成员") { removeGroupMemberAt(groupIdx) }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            val gm = groupMembers.getOrElse(groupIdx) { PromptDraft() }
+                            CharacterPromptForm(
+                                draft = gm,
+                                onChange = { next ->
+                                    if (groupIdx in groupMembers.indices) {
+                                        groupMembers = groupMembers.mapIndexed { i, d -> if (i == groupIdx) next else d }
+                                    }
+                                },
+                                candidates = chars,
+                                sectionLabel = "成员 ${groupIdx + 1} 提示词",
+                                nameHint = "群里的一位成员"
+                            )
+                        }
                     }
 
                     if (err != null) {
@@ -622,8 +822,9 @@ fun TemplateCreateScreen(
                         Box(Modifier.weight(1.2f)) {
                             PrimaryButton(
                                 text = when {
-                                    busy -> "发布中…"
+                                    busy -> if (edit != null) "保存中…" else "发布中…"
                                     picking -> "读取照片…"
+                                    edit != null -> "保存修改"
                                     else -> "发布到云端"
                                 },
                                 enabled = !busy && !picking && ready

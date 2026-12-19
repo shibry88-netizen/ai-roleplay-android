@@ -80,7 +80,9 @@ data class TemplateItem(
     /** 官方模板才会掷概率事件。只是个角标，概率本身不随模板下发。 */
     val official: Boolean = false,
     /** single = 单人角色；duo = 双人（{"duo":[A,B]}）；gameplay = 玩法任务；group = 群聊（≥3 人）。 */
-    val kind: String = "single"
+    val kind: String = "single",
+    /** 管理员置顶标记：置顶模板排在模板列表最前。 */
+    val pinned: Boolean = false
 )
 
 /** 概率事件池里的一条。 */
@@ -605,6 +607,47 @@ class CloudClient(private val ctx: Context, private val base: String = BASE) {
         }
         val text = execAuth(build("POST", "/api/v1/admin/templates", mb.build()))
         runCatching { text.substringAfter("\"id\":").substringBefore("}").trim().toLong() }.getOrElse { 0L }
+    }
+
+    /**
+     * 管理员编辑任意云端模板：标题、简介、标签、类型、内容全量覆盖，封面可换可去。
+     *
+     * 与服务端上传接口用同一套 multipart 字段；[cover] 非空时替换封面，
+     * [removeCover] 为 true 且没有新封面时去掉旧封面，两者都没有则保持原封面不动。
+     */
+    suspend fun updateTemplate(
+        id: Long,
+        title: String,
+        summary: String,
+        tag: String,
+        payload: String,
+        cover: ByteArray? = null,
+        removeCover: Boolean = false,
+        kind: String = "single"
+    ): Result<Unit> = io {
+        val meta = buildString {
+            append("{\"title\":").append(json.encodeToString(String.serializer(), title))
+            append(",\"summary\":").append(json.encodeToString(String.serializer(), summary))
+            append(",\"tag\":").append(json.encodeToString(String.serializer(), tag))
+            append(",\"kind\":").append(json.encodeToString(String.serializer(), kind))
+            append("}")
+        }
+        val mb = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("meta", meta)
+            .addFormDataPart("payload", payload)
+        if (removeCover) mb.addFormDataPart("remove_cover", "1")
+        if (cover != null && cover.isNotEmpty()) {
+            mb.addFormDataPart("cover", "cover.jpg", cover.toRequestBody("image/jpeg".toMediaType()))
+        }
+        execAuth(build("PUT", "/api/v1/admin/templates/$id", mb.build()))
+        Unit
+    }
+
+    /** 管理员置顶 / 取消置顶云端模板。 */
+    suspend fun setTemplatePinned(id: Long, pinned: Boolean): Result<Unit> = io {
+        val body = """{"pinned":$pinned}""".toRequestBody("application/json".toMediaType())
+        execAuth(build("PUT", "/api/v1/admin/templates/$id/pin", body))
+        Unit
     }
 
     suspend fun deleteTemplate(id: Long): Result<Unit> = io {

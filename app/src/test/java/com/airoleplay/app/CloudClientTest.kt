@@ -229,7 +229,7 @@ class CloudClientTest {
         server.enqueue(
             MockResponse().setBody(
                 """{"items":[{"id":3,"title":"引航员莉薇娅","summary":"夜航","tag":"剧情","downloads":12,
-                    "cover":"/api/v1/templates/3/cover","author":"白露","created_at":1796400000}]}"""
+                    "cover":"/api/v1/templates/3/cover","author":"白露","created_at":1796400000,"pinned":true}]}"""
             )
         )
         val list = client.templates().getOrThrow()
@@ -237,6 +237,70 @@ class CloudClientTest {
         assertEquals("引航员莉薇娅", list[0].title)
         assertEquals(12L, list[0].downloads)
         assertTrue(list[0].cover.startsWith("/api/v1/templates/"))
+        assertTrue(list[0].pinned)
+    }
+
+    @Test
+    fun updateTemplateSendsMultipartWithCover() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        server.enqueue(MockResponse().setBody("""{"ok":true,"id":13}"""))
+        val r = client.updateTemplate(
+            id = 13,
+            title = "新标题",
+            summary = "新简介",
+            tag = "人物",
+            payload = "{\"id\":\"c1\",\"name\":\"甲\"}",
+            cover = byteArrayOf(1, 2, 3),
+            kind = "single"
+        )
+        assertTrue(r.isSuccess)
+
+        server.takeRequest() // login
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        assertEquals("/api/v1/admin/templates/13", req.path)
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("name=\"meta\""))
+        assertTrue(body.contains("新标题"))
+        assertTrue(body.contains("name=\"payload\""))
+        assertTrue(body.contains("name=\"cover\""))
+        assertFalse(body.contains("remove_cover"))
+    }
+
+    @Test
+    fun updateTemplateCanRemoveCover() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        server.enqueue(MockResponse().setBody("""{"ok":true,"id":13}"""))
+        client.updateTemplate(
+            id = 13, title = "无封面", summary = "", tag = "", payload = "{}",
+            cover = null, removeCover = true, kind = "group"
+        ).getOrThrow()
+
+        server.takeRequest() // login
+        val req = server.takeRequest()
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("remove_cover"))
+        assertTrue(body.contains("group"))
+        assertFalse(body.contains("name=\"cover\""))
+    }
+
+    @Test
+    fun setTemplatePinnedSendsBoolean() = runBlocking {
+        server.enqueue(MockResponse().setBody(sessionJson))
+        client.login("a@qq.com", "pass12345").getOrThrow()
+
+        server.enqueue(MockResponse().setBody("""{"ok":true,"pinned":true}"""))
+        client.setTemplatePinned(13, true).getOrThrow()
+
+        server.takeRequest() // login
+        val req = server.takeRequest()
+        assertEquals("PUT", req.method)
+        assertEquals("/api/v1/admin/templates/13/pin", req.path)
+        assertTrue(req.body.readUtf8().contains("\"pinned\":true"))
     }
 
     @Test

@@ -135,8 +135,13 @@ class TemplateDeleteTest {
             rule.onAllNodesWithText("朱玉莹").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // 长按 → 出确认框
+        // 长按 → 三项操作菜单 → 删除 → 出确认框
         rule.onAllNodesWithText("朱玉莹")[0].performTouchInput { longClick() }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("置顶").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty()
+        rule.onAllNodesWithText("删除")[0].performClick()
         rule.waitUntil(5_000) {
             rule.onAllNodesWithText("删除模板").fetchSemanticsNodes().isNotEmpty()
         }
@@ -165,6 +170,10 @@ class TemplateDeleteTest {
             rule.onAllNodesWithText("朱玉莹").fetchSemanticsNodes().isNotEmpty()
         }
         rule.onAllNodesWithText("朱玉莹")[0].performTouchInput { longClick() }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("置顶").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onAllNodesWithText("删除")[0].performClick()
         rule.waitUntil(5_000) {
             rule.onAllNodesWithText("删除模板").fetchSemanticsNodes().isNotEmpty()
         }
@@ -195,8 +204,10 @@ class TemplateDeleteTest {
         rule.waitForIdle()
 
         assertTrue(
-            "普通用户长按不该出现删除入口",
-            rule.onAllNodesWithText("删除模板").fetchSemanticsNodes().isEmpty()
+            "普通用户长按不该出现操作菜单",
+            rule.onAllNodesWithText("置顶").fetchSemanticsNodes().isEmpty() &&
+                rule.onAllNodesWithText("编辑").fetchSemanticsNodes().isEmpty() &&
+                rule.onAllNodesWithText("删除模板").fetchSemanticsNodes().isEmpty()
         )
         assertEquals(0, deleteHits.get())
     }
@@ -231,6 +242,12 @@ class TemplateDeleteTest {
             rule.onAllNodesWithText("朱玉莹").fetchSemanticsNodes().isNotEmpty()
         }
         rule.onAllNodesWithText("朱玉莹")[0].performTouchInput { longClick() }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("置顶").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("template-action-dialog").captureRoboImage("build/shots/52a-template-actions.png")
+        rule.onAllNodesWithText("删除")[0].performClick()
         rule.waitUntil(5_000) {
             rule.onAllNodesWithText("删除模板").fetchSemanticsNodes().isNotEmpty()
         }

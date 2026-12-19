@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 15
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.48.1'
+      VERSION_NAME: '3.48.2'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -51,6 +51,8 @@ jobs:
             --tests "com.airoleplay.app.StoryCalendarUiTest" \
             --tests "com.airoleplay.app.TimelineDateTest" \
             --tests "com.airoleplay.app.TemplateTakeTest" \
+            --tests "com.airoleplay.app.TemplateDeleteTest" \
+            --tests "com.airoleplay.app.TemplateEditTest" \
             --tests "com.airoleplay.app.UpdateSpeedTest" \
             --tests "com.airoleplay.app.MemoryPickTest" \
             --tests "com.airoleplay.app.MemoryPinTest" \
@@ -132,7 +134,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.48.1：移除状态机功能，回退到 3.47.0 的模板与玩法能力（单人 / 双人 / 玩法 / 群聊四类模板，新建模板按类型填写，玩法模板分阶段循序渐进、角色逐步登场）。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.48.2：云端模板支持管理员长按操作——置顶 / 取消置顶、编辑、删除；编辑可改四类模板（单人 / 双人 / 玩法 / 群聊）的标题、简介、标签与全部内容，并可更换或去掉封面。同步升级服务端 1.6.4。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

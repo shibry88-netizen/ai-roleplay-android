@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 15
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.49.0'
+      VERSION_NAME: '3.49.1'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,6 +49,8 @@ jobs:
             --tests "com.airoleplay.app.StoryClockTest" \
             --tests "com.airoleplay.app.StoryCalendarTest" \
             --tests "com.airoleplay.app.StoryCalendarUiTest" \
+            --tests "com.airoleplay.app.CharacterDedupeTest" \
+            --tests "com.airoleplay.app.DuoTemplateReuseTest" \
             --tests "com.airoleplay.app.TimelineDateTest" \
             --tests "com.airoleplay.app.TemplateTakeTest" \
             --tests "com.airoleplay.app.TemplateDeleteTest" \
@@ -135,7 +137,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.49.0：双人 / 群聊 / 玩法模式改为每个在场角色各自一份独立状态与内心话，每轮每人一张状态变化卡（角色越多卡越多）；提示词按角色分别列出状态与自定义数值，每人只写自己的状态块；没开口的成员保留原值并标「本轮未开口」。单聊保持原样。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.49.1：修掉模板重复取用导致人物列表里出现同名同设定副本的问题。单聊、双人、玩法、群聊四类模板再点取用会直接复用已有角色和房间，不再新建；升级后首次启动会自动合并已有的重复角色，并把群聊、存档、对话、记忆里的引用一并改到保留的那一份。3.49.0 的多角色独立状态与状态卡不变。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

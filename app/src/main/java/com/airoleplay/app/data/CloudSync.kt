@@ -227,7 +227,9 @@ class CloudSync(
                 memories.forEach { m ->
                     if (nd.memories.none { it.id == m.id }) nd = nd.copy(memories = nd.memories + m)
                 }
-                nd
+                // 云端可能还留着以前的重复角色对象；拉回来后先合并引用，
+                // 下一次推送会把本地清单里已经没有的副本对象从云端删掉。
+                CharacterDedupe.dedupe(nd)
             }
             cfg?.let { c ->
                 val cur = store.config.value

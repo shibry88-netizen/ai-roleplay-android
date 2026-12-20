@@ -311,6 +311,19 @@ fun TemplatesScreen(
             onOpenEvents = if (isAdmin) ({ eventTarget = t }) else null,
             onUse = {
                 val kind = TemplateKinds.kindOf(t)
+                val now = System.currentTimeMillis()
+                // 同一个模板重复点取用不该再复制一份人：本机已经有来自这个模板的同名角色就复用它，
+                // 已经建过的房间（成员完全一致）也直接打开，不重复计数。
+                fun existingOf(src: Character): Character? = vm.store.data.value.characters.firstOrNull {
+                    !it.builtIn && it.tplId == t.id && it.name.trim() == src.name.trim()
+                }
+                fun existingGroupOf(ids: List<String>): GroupChat? =
+                    vm.store.data.value.groups.firstOrNull { it.memberIds.toSet() == ids.toSet() }
+                fun markTaken() {
+                    items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
+                    // 计数是锦上添花，失败也不该挡着用户用
+                    scope.launch { vm.cloud.takeTemplate(t.id) }
+                }
                 when (kind) {
                     TemplateKinds.DUO -> {
                         val duoPayload = runCatching {
@@ -320,25 +333,29 @@ fun TemplatesScreen(
                         if (pair == null || pair.size != 2) {
                             toast = "这个双人模板的内容读不出来"
                         } else {
-                            val now = System.currentTimeMillis()
                             // 两个角色都记下来源模板：概率事件对两个人都生效
-                            val a = pair[0].forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id)
-                            val b = pair[1].forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id)
-                            vm.store.upsertCharacter(a)
-                            vm.store.upsertCharacter(b)
-                            val g = GroupChat(
+                            val oldA = existingOf(pair[0])
+                            val oldB = existingOf(pair[1])
+                            val a = oldA ?: pair[0].forTemplate()
+                                .copy(id = newId("c"), createdAt = now, tplId = t.id)
+                                .also { vm.store.upsertCharacter(it) }
+                            val b = oldB ?: pair[1].forTemplate()
+                                .copy(id = newId("c"), createdAt = now, tplId = t.id)
+                                .also { vm.store.upsertCharacter(it) }
+                            val existingGroup = existingGroupOf(listOf(a.id, b.id))
+                            val g = existingGroup ?: GroupChat(
                                 id = newId("g"),
                                 name = t.title,
                                 memberIds = listOf(a.id, b.id),
                                 // 关系写在群聊简介里：双人的提示词每轮都要用它
                                 desc = duoPayload.relation.ifBlank { t.summary },
                                 createdAt = now
-                            )
-                            vm.saveGroup(g)
-                            items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
+                            ).also { vm.saveGroup(it) }
+                            val fresh = oldA == null || oldB == null || existingGroup == null
+                            if (fresh) markTaken()
                             detail = null
-                            toast = "已加入双人场景：${a.name} 与 ${b.name}"
-                            scope.launch { vm.cloud.takeTemplate(t.id) }
+                            toast = if (fresh) "已加入双人场景：${a.name} 与 ${b.name}"
+                            else "已在这个双人场景里：${a.name} 与 ${b.name}"
                             onOpenGroup(g.id)
                         }
                     }
@@ -358,39 +375,48 @@ fun TemplatesScreen(
                             if (all.isEmpty() || missing.isNotEmpty()) {
                                 toast = "玩法模板的阶段角色对不上，内容读不出来"
                             } else {
-                                val now = System.currentTimeMillis()
-                                val created = all.map { c ->
-                                    c.forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id)
+                                val olds = all.map { existingOf(it) }
+                                val created = all.mapIndexed { i, c ->
+                                    olds[i] ?: c.forTemplate()
+                                        .copy(id = newId("c"), createdAt = now, tplId = t.id)
+                                        .also { vm.store.upsertCharacter(it) }
                                 }
-                                created.forEach { vm.store.upsertCharacter(it) }
-                                val g = GroupChat(
+                                val ids = created.map { it.id }
+                                val existingGroup = existingGroupOf(ids)
+                                val g = existingGroup ?: GroupChat(
                                     id = newId("g"),
                                     name = t.title,
-                                    memberIds = created.map { it.id },
+                                    memberIds = ids,
                                     desc = task.intro.ifBlank { t.summary },
                                     gameplay = task,
                                     createdAt = now
-                                )
-                                vm.saveGroup(g)
-                                items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
+                                ).also { vm.saveGroup(it) }
+                                val fresh = olds.any { it == null } || existingGroup == null
+                                if (fresh) markTaken()
                                 detail = null
-                                toast = "已加入渐进玩法：${t.title}（${task.stages.size} 个阶段）"
-                                scope.launch { vm.cloud.takeTemplate(t.id) }
+                                toast = if (fresh) "已加入渐进玩法：${t.title}（${task.stages.size} 个阶段）"
+                                else "已在这个渐进玩法里：${t.title}（${task.stages.size} 个阶段）"
                                 onOpenGroup(g.id)
                             }
                         } else {
-                            val copy = base.forTemplate().copy(
-                                id = newId("c"),
-                                createdAt = System.currentTimeMillis(),
-                                tplId = t.id,
-                                gameplay = task
-                            )
-                            vm.store.upsertCharacter(copy)
-                            items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
-                            detail = null
-                            toast = "已加入玩法：${copy.name}"
-                            scope.launch { vm.cloud.takeTemplate(t.id) }
-                            onOpenCharacter(copy.id)
+                            val existing = existingOf(base)
+                            if (existing != null) {
+                                detail = null
+                                toast = "已在人物里：${existing.name}"
+                                onOpenCharacter(existing.id)
+                            } else {
+                                val copy = base.forTemplate().copy(
+                                    id = newId("c"),
+                                    createdAt = now,
+                                    tplId = t.id,
+                                    gameplay = task
+                                )
+                                vm.store.upsertCharacter(copy)
+                                markTaken()
+                                detail = null
+                                toast = "已加入玩法：${copy.name}"
+                                onOpenCharacter(copy.id)
+                            }
                         }
                     }
                     TemplateKinds.GROUP -> {
@@ -401,23 +427,26 @@ fun TemplatesScreen(
                         if (members.size < 3) {
                             toast = "这个群聊模板的内容读不出来"
                         } else {
-                            val now = System.currentTimeMillis()
-                            val created = members.map { m ->
-                                m.forTemplate().copy(id = newId("c"), createdAt = now, tplId = t.id)
+                            val olds = members.map { existingOf(it) }
+                            val created = members.mapIndexed { i, m ->
+                                olds[i] ?: m.forTemplate()
+                                    .copy(id = newId("c"), createdAt = now, tplId = t.id)
+                                    .also { vm.store.upsertCharacter(it) }
                             }
-                            created.forEach { vm.store.upsertCharacter(it) }
-                            val g = GroupChat(
+                            val ids = created.map { it.id }
+                            val existingGroup = existingGroupOf(ids)
+                            val g = existingGroup ?: GroupChat(
                                 id = newId("g"),
                                 name = t.title,
-                                memberIds = created.map { it.id },
+                                memberIds = ids,
                                 desc = p?.desc?.ifBlank { t.summary }.orEmpty(),
                                 createdAt = now
-                            )
-                            vm.saveGroup(g)
-                            items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
+                            ).also { vm.saveGroup(it) }
+                            val fresh = olds.any { it == null } || existingGroup == null
+                            if (fresh) markTaken()
                             detail = null
-                            toast = "已加入群聊：${t.title}（${created.size} 人）"
-                            scope.launch { vm.cloud.takeTemplate(t.id) }
+                            toast = if (fresh) "已加入群聊：${t.title}（${created.size} 人）"
+                            else "已在这个群聊里：${t.title}（${created.size} 人）"
                             onOpenGroup(g.id)
                         }
                     }
@@ -426,19 +455,25 @@ fun TemplatesScreen(
                         if (c == null) {
                             toast = "这个模板的内容读不出来"
                         } else {
-                            // 记下来源模板：这个角色以后每轮都要凭它向服务端掷概率事件的骰子
-                            val copy = c.forTemplate().copy(
-                                id = newId("c"),
-                                createdAt = System.currentTimeMillis(),
-                                tplId = t.id
-                            )
-                            vm.store.upsertCharacter(copy)
-                            items = items.map { if (it.id == t.id) it.copy(downloads = it.downloads + 1) else it }
-                            detail = null
-                            toast = "已加入人物：${copy.name}"
-                            // 计数是锦上添花，失败也不该挡着用户用
-                            scope.launch { vm.cloud.takeTemplate(t.id) }
-                            onOpenCharacter(copy.id)
+                            val existing = existingOf(c)
+                            if (existing != null) {
+                                // 已经取过这个模板了：直接打开原来那个，不再新建同名副本
+                                detail = null
+                                toast = "已在人物里：${existing.name}"
+                                onOpenCharacter(existing.id)
+                            } else {
+                                // 记下来源模板：这个角色以后每轮都要凭它向服务端掷概率事件的骰子
+                                val copy = c.forTemplate().copy(
+                                    id = newId("c"),
+                                    createdAt = now,
+                                    tplId = t.id
+                                )
+                                vm.store.upsertCharacter(copy)
+                                markTaken()
+                                detail = null
+                                toast = "已加入人物：${copy.name}"
+                                onOpenCharacter(copy.id)
+                            }
                         }
                     }
                 }

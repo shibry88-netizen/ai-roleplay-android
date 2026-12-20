@@ -158,6 +158,63 @@ class TemplateTakeTest {
         assertEquals(1, takeHits.get())
     }
 
+    /**
+     * 同一个模板重复点「取用」：第二次直接复用已有角色，不再堆出同名副本，也不重复计取用次数。
+     * 这就是人物列表里出现一长串同名同设定角色的来源。
+     */
+    @Test
+    fun takingSameTemplateTwiceReusesExistingCharacter() {
+        Ink.apply(app, Palettes[0])
+        val client = CloudClient(app, server.url("/").toString().trimEnd('/'))
+        runBlocking { client.login("153999885@qq.com", "pw").getOrThrow() }
+        val vm = AppViewModel(app, client, quiet = true)
+        var opened: String? = null
+
+        rule.setContent {
+            JingTheme {
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                    TemplatesScreen(vm = vm, onOpenCharacter = { opened = it })
+                }
+            }
+        }
+
+        rule.waitUntil(8_000) {
+            rule.onAllNodesWithText("朱玉莹").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onAllNodesWithText("朱玉莹")[0].performClick()
+        rule.waitUntil(8_000) {
+            runCatching {
+                rule.onNodeWithText("取用这个角色").assertIsEnabled()
+                true
+            }.getOrDefault(false)
+        }
+        rule.onNodeWithText("取用这个角色").performClick()
+        rule.waitUntil(8_000) { opened != null }
+        val firstId = opened!!
+        assertEquals(1, vm.store.data.value.characters.count { !it.builtIn })
+
+        // 列表还在，再点一次同一个模板取用
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithText("朱玉莹").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onAllNodesWithText("朱玉莹")[0].performClick()
+        rule.waitUntil(8_000) {
+            runCatching {
+                rule.onNodeWithText("取用这个角色").assertIsEnabled()
+                true
+            }.getOrDefault(false)
+        }
+        rule.onNodeWithText("取用这个角色").performClick()
+        rule.waitUntil(8_000) { opened == firstId }
+
+        val mine = vm.store.data.value.characters.filterNot { it.builtIn }
+        assertEquals(1, mine.size)
+        assertEquals(firstId, mine.single().id)
+        assertEquals("朱玉莹", mine.single().name)
+        // 复用不算新的取用，计数不重复增加
+        assertEquals(1, takeHits.get())
+    }
+
     /** 详情卡：普通用户看到的样子（内容拉到了，按钮是亮的）。 */
     @Test
     fun detailCardShot() {

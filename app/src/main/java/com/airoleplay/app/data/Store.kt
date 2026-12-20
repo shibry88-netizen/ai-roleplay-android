@@ -71,7 +71,10 @@ class Store(context: Context) {
         // 先拆模板/存档，再洗乱码：迁移要读 state 判断玩没玩过，乱码不影响判断，
         // 但反过来先洗乱码会让迁移把「洗过的旧数据」当成干净数据，顺序不能换。
         val migrated = Migration.toV2(data)
-        val fixed = repairLegacy(migrated)
+        val repaired = repairLegacy(migrated)
+        // 模板重复取用会在人物列表里堆出同名同设定的副本；加载时合并一次，
+        // 引用（群聊/存档/消息/记忆）一并改写，老数据升级后自动只剩一份。
+        val fixed = CharacterDedupe.dedupe(repaired)
         // 老存档只有「压到第几条」的下标，没有逐条标记：按旧下标把对应的记忆补上标记
         val flagged = migrateSummaryFlags(fixed)
         if (flagged != data) {
@@ -773,7 +776,9 @@ class Store(context: Context) {
      */
     fun importBackup(text: String, keepSecrets: Boolean): Result<BackupReport> = runCatching {
         val b = Backup.parse(text) ?: throw IllegalArgumentException("这不是「境」的备份文件")
-        val data = migrateSummaryFlags(repairLegacy(Migration.toV2(b.data)))
+        val data = migrateSummaryFlags(
+            CharacterDedupe.dedupe(repairLegacy(Migration.toV2(b.data)))
+        )
         // 头像先落盘，再把新路径写回角色；老路径在别的设备上不存在
         val paths = b.avatars.mapNotNull { (id, b64) ->
             val bytes = Backup.fromBase64(b64) ?: return@mapNotNull null

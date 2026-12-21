@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.airoleplay.app.data.AgendaItem
+import com.airoleplay.app.data.LifeConfig
 import com.airoleplay.app.data.StatDef
 import com.airoleplay.app.data.ApiConfig
 import com.airoleplay.app.data.AppData
@@ -38,6 +40,7 @@ import com.airoleplay.app.data.SummaryConfig
 import com.airoleplay.app.data.TtsConfig
 import com.airoleplay.app.data.World
 import com.airoleplay.app.data.newId
+import com.airoleplay.app.domain.AgendaBook
 import com.airoleplay.app.domain.ContextMeter
 import com.airoleplay.app.domain.ContextReport
 import com.airoleplay.app.domain.DaySkip
@@ -46,6 +49,8 @@ import com.airoleplay.app.domain.GroupSplit
 import com.airoleplay.app.domain.GameplayFlow
 import com.airoleplay.app.domain.ImagePrompt
 import com.airoleplay.app.domain.Impersonate
+import com.airoleplay.app.domain.Incident
+import com.airoleplay.app.domain.Intimacy
 import com.airoleplay.app.domain.ImageTranslate
 import com.airoleplay.app.domain.LocationPick
 import com.airoleplay.app.domain.MemoryPick
@@ -918,10 +923,12 @@ class AppViewModel @JvmOverloads constructor(
         val ownerIsGroup = save?.isGroup == true || store.group(chat.ownerId) != null
         // 用最近几条对话当检索关键词：替写要贴着当前的语气，隔太远的记忆反而干扰
         val query = chat.messages.takeLast(4).joinToString("\n") { it.text }
+        val dayNow = save?.day ?: 1
+        val saveNow = if (save != null) ensureAgendaForSave(save, character, group, dayNow) else null
         val pack = systemPack(
-            chat, save, character, group, state,
-            save?.day ?: 1,
-            StoryClock.minute(save?.minuteOfDay ?: StoryClock.UNKNOWN),
+            chat, saveNow, character, group, state,
+            dayNow,
+            StoryClock.minute(saveNow?.minuteOfDay ?: StoryClock.UNKNOWN),
             query, ownerIsGroup
         )
         val charName = character?.name ?: group?.name ?: "角色"
@@ -1076,6 +1083,13 @@ class AppViewModel @JvmOverloads constructor(
     ): SystemPack {
         val voice = groupVoice(save, group)
         val activeMembers = if (ownerIsGroup) voice.activeMembers else emptyList()
+        // 角色生活的主角：单聊就是本人，多人模式取当前在场的第一位（与日程主角同一口径）。
+        val lifeChar = if (ownerIsGroup) activeMembers.firstOrNull() else character
+        val lifeState = lifeChar?.let { save?.stateOf(it.id) ?: it.state } ?: state
+        val intimacyScore = lifeChar?.let { Intimacy.score(lifeState, it.stats) }
+        val lifeCfg = store.lifeConfig.value
+        val agendaToday = if (lifeCfg.agendaEnabled && save != null) AgendaBook.today(save.agenda, promptDay) else emptyList()
+        val agendaTomorrow = if (lifeCfg.agendaEnabled && save != null) AgendaBook.tomorrow(save.agenda, promptDay) else emptyList()
         val memberIds = activeMembers.map { it.id }
         val memberNames = activeMembers.map { it.name }
         // 群聊成员每人带整张卡：3.30.0 只给双人传了人设，三人以上一直只有名字，
@@ -1169,6 +1183,11 @@ class AppViewModel @JvmOverloads constructor(
             clockMinute = promptMinute,
             calendarStart = save?.calendarStart,
             plans = save?.plans.orEmpty(),
+            intimacy = intimacyScore,
+            agendaToday = agendaToday.map { AgendaBook.line(it) },
+            agendaStrong = agendaToday.isNotEmpty() && save?.agendaNoticedDay != promptDay,
+            agendaTomorrow = agendaTomorrow.map { AgendaBook.line(it) },
+            agendaOwner = lifeChar?.name.orEmpty(),
             event = event,
             gameplay = character?.gameplay ?: group?.gameplay,
             gameplayStage = save?.gameplayStage ?: 0,
@@ -1191,7 +1210,7 @@ class AppViewModel @JvmOverloads constructor(
             return
         }
 
-        val save = store.save(chat.saveId)
+        var save = store.save(chat.saveId)
         // 玩家自己把时间推到第二天时，这一轮的 prompt 就该按新的一天写。
         // 若等到 commit 里才 +1，「次日清晨」这一轮反而还在用昨天的日程。
         val promptClock = run {
@@ -1229,9 +1248,41 @@ class AppViewModel @JvmOverloads constructor(
         val group = save?.group ?: store.group(chat.ownerId)
         val state = save?.state ?: character?.state ?: group?.state ?: CharState()
 
+        // 角色自己的日程：按剧情日期确定性铺开，不额外调模型。
+        // 更新后的存档要带进这一轮 prompt，否则新铺的日程这一轮看不到。
+        if (save != null) {
+            save = ensureAgendaForSave(save, character, group, promptDay)
+        }
+
         // 概率事件：只有从云端模板取来的角色才掷骰，而且必须在拼 prompt 之前问完。
         // 失败、超时、没登录都返回 null，这轮就当没有事件。
-        val eventText = cloud.rollEvent(character?.tplId ?: 0L, chat.id)?.text
+        val cloudEvent = cloud.rollEvent(character?.tplId ?: 0L, chat.id)?.text
+
+        // 云端事件没来时，再按亲密度掷本地突发事件：
+        // 亲密阶段越高越容易发生，事件池只取与当前阶段和时段相符的条目，
+        // 同一轮重试按存档/会话/轮次得到同一结果，不会靠重试刷事件。
+        val lifeCfg = store.lifeConfig.value
+        var localEvent: String? = null
+        if (cloudEvent == null && lifeCfg.incidentsEnabled && save != null) {
+            val lifeChar = lifeCharacterFor(save, character, group)
+            if (lifeChar != null) {
+                val lifeState = save.stateOf(lifeChar.id)
+                val score = Intimacy.score(lifeState, lifeChar.stats)
+                val turnNo = base.messages.count { it.role == "user" }
+                val hit = Incident.maybeTrigger(
+                    save.incidents, score, promptDay, promptMinute, turnNo, save.id, chat.id
+                )
+                if (hit != null) {
+                    localEvent = hit.text
+                    val next = save.copy(
+                        incidents = Incident.triggered(save.incidents, hit, turnNo, promptDay)
+                    )
+                    store.upsertSave(next)
+                    save = next
+                }
+            }
+        }
+        val eventText = cloudEvent ?: localEvent
 
         val pack = systemPack(chat, save, character, group, state, promptDay, promptMinute, text, ownerIsGroup, eventText)
         // 群聊成员名单：生成完拿它体检输出（双人、群聊/渐进玩法都走这里），不合格重试一次。
@@ -2096,11 +2147,14 @@ class AppViewModel @JvmOverloads constructor(
 
         // 进度只写存档。模板的初始状态永远不变，所以模板随时能拿去发布。
         if (save != null) {
+            val noticeAgenda = AgendaBook.today(save.agenda, promptDay).isNotEmpty() &&
+                save.agendaNoticedDay != promptDay
             store.updateSaveProgress(
                 save.id, newState, day, plans, minuteOfDay,
                 gameplayStage = if (stageGp != null) nextStage else null,
                 gameplayStageRounds = if (stageGp != null) nextStageRounds else null,
-                gameplayStageUserId = if (stageGp != null) nextStageUserId else null
+                gameplayStageUserId = if (stageGp != null) nextStageUserId else null,
+                agendaNoticedDay = if (noticeAgenda) promptDay else null
             )
         }
         if (stageAdvancedTo != null && stageGp != null && chat.id == activeChatId) {
@@ -2365,12 +2419,15 @@ class AppViewModel @JvmOverloads constructor(
         if (save != null) {
             // 只把本轮在场的人写回；未解锁成员原有的记录要保留，不能被覆盖掉
             val mergedStates = save.memberStates + newStates
+            val noticeAgenda = AgendaBook.today(save.agenda, promptDay).isNotEmpty() &&
+                save.agendaNoticedDay != promptDay
             store.updateSaveProgress(
                 save.id, primary, day, plans, minuteOfDay,
                 memberStates = mergedStates,
                 gameplayStage = if (stageGp != null) nextStage else null,
                 gameplayStageRounds = if (stageGp != null) nextStageRounds else null,
-                gameplayStageUserId = if (stageGp != null) nextStageUserId else null
+                gameplayStageUserId = if (stageGp != null) nextStageUserId else null,
+                agendaNoticedDay = if (noticeAgenda) promptDay else null
             )
         }
         if (stageAdvancedTo != null && stageGp != null && chat.id == activeChatId) {
@@ -2892,6 +2949,84 @@ class AppViewModel @JvmOverloads constructor(
 
     fun saveWorld(w: World) = store.upsertWorld(w)
     fun deleteWorld(id: String) = store.deleteWorld(id)
+    // ---------- 角色生活：日程与设置 ----------
+
+    fun saveLifeConfig(cfg: LifeConfig) = store.saveLifeConfig(cfg)
+
+    /** 单聊/多人共用的「角色生活主角」：单聊本人，多人取当前在场第一位。 */
+    private fun lifeCharacterFor(save: SaveSlot?, character: Character?, group: GroupChat?): Character? {
+        if (group == null) return character
+        val voice = groupVoice(save, group)
+        return voice.activeMembers.firstOrNull() ?: character
+    }
+
+    /**
+     * 保证存档里有从 [day] 起两周的角色日程。
+     * 只在内容变化时写回；未启用日程开关时不动存档（仍保留用户手动加的条目）。
+     */
+    private fun ensureAgendaForSave(
+        save: SaveSlot,
+        character: Character?,
+        group: GroupChat?,
+        day: Int
+    ): SaveSlot {
+        if (!store.lifeConfig.value.agendaEnabled) return save
+        val lifeChar = lifeCharacterFor(save, character, group) ?: return save
+        val seed = save.id + ":" + lifeChar.id
+        val text = listOf(
+            lifeChar.name, lifeChar.tagline, lifeChar.desc, lifeChar.persona,
+            lifeChar.scenario, lifeChar.supplement
+        ).joinToString("\n")
+        val theme = AgendaBook.themeOf(text)
+        val ens = AgendaBook.ensure(
+            save.agenda, save.agendaFrom, save.agendaThrough,
+            seed, theme, day, save.calendarStart
+        )
+        if (ens.items == save.agenda && ens.from == save.agendaFrom && ens.through == save.agendaThrough) {
+            return save
+        }
+        val next = save.copy(agenda = ens.items, agendaFrom = ens.from, agendaThrough = ens.through)
+        store.upsertSave(next)
+        return next
+    }
+
+    /** 打开剧情日历前调用：还没铺过日程时顺手铺好，日历里立刻能看到。 */
+    fun ensureAgenda(chatId: String) {
+        val chat = store.chat(chatId) ?: return
+        val save = store.save(chat.saveId) ?: return
+        val ownerIsGroup = save.isGroup || store.group(chat.ownerId) != null
+        val character = save.character(chat.ownerId) ?: store.character(chat.ownerId)
+        val group = save.group ?: if (ownerIsGroup) store.group(chat.ownerId) else null
+        ensureAgendaForSave(save, character, group, save.day)
+    }
+
+    /** 手动给她加一件事（剧情日历里用）。空文本忽略，最长 40 字。 */
+    fun addAgendaItem(chatId: String, day: Int, period: String, text: String) {
+        val chat = store.chat(chatId) ?: return
+        val save = store.save(chat.saveId) ?: return
+        val t = text.trim().take(40)
+        if (t.isEmpty()) return
+        val p = period.trim().takeIf { it in AgendaBook.PERIODS } ?: AgendaBook.PERIOD_ALL
+        val item = AgendaItem(
+            id = newId("agm_"),
+            text = t,
+            day = day.coerceIn(1, 99999),
+            period = p,
+            manual = true,
+            createdAt = System.currentTimeMillis()
+        )
+        store.upsertSave(save.copy(agenda = AgendaBook.addManual(save.agenda, item)))
+    }
+
+    /** 删掉她的某件日程（自动生成和手动加的都能删）。 */
+    fun deleteAgendaItem(chatId: String, itemId: String) {
+        val chat = store.chat(chatId) ?: return
+        val save = store.save(chat.saveId) ?: return
+        val next = AgendaBook.remove(save.agenda, itemId)
+        if (next.size == save.agenda.size) return
+        store.upsertSave(save.copy(agenda = next))
+    }
+
     fun saveGroup(g: GroupChat) = store.upsertGroup(g)
     fun deleteGroup(id: String) = store.deleteGroup(id)
 

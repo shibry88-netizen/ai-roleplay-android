@@ -444,6 +444,47 @@ data class Plan(
 )
 
 /**
+ * 亲密驱动突发事件的状态。
+ *
+ * 只存「掷骰需要的记忆」：上次触发是第几轮/第几天、当天触发了几次、最近出现过哪些事件。
+ * 事件内容和随机数不落盘——同一轮重试会按存档 id 与轮次得到同一个结果，
+ * 不会因为重试就刷出新事件。
+ */
+@Serializable
+data class IncidentState(
+    /** 上一次触发时的玩家轮次（含本轮），用于冷却。 */
+    val lastTurn: Int = 0,
+    /** 上一次触发时的游戏日。 */
+    val lastDay: Int = 0,
+    /** 上一次触发当天已经发生了几次。 */
+    val dayCount: Int = 0,
+    /** 最近出现过的事件 id，新的在前，最多保留 6 条，避免短期重复。 */
+    val recent: List<String> = emptyList(),
+    /** 累计触发次数（只用于统计/展示）。 */
+    val total: Int = 0
+)
+
+/**
+ * 角色自己的一件日程。
+ *
+ * 和 [Plan] 的区别：约定是「我们」说好要一起做的事，日程是「她自己」本来就要做的事。
+ * 所以分开存，注入时也只作为她自己的生活背景，不要求玩家跟着去。
+ */
+@Serializable
+data class AgendaItem(
+    val id: String,
+    /** 一句短语，如「去图书馆还书」。 */
+    val text: String,
+    /** 发生在游戏内第几天。 */
+    val day: Int,
+    /** 时段：上午 / 下午 / 晚上 / 全天。 */
+    val period: String = "全天",
+    /** true = 用户手动添加的；自动生成的不会被重复补回已删除的日期。 */
+    val manual: Boolean = false,
+    val createdAt: Long = 0L
+)
+
+/**
  * 事件簿里的一条关键事件。
  *
  * 核心记忆是「越写越短的主线」，写到几千字以后，具体发生过什么会被压成一句概括。
@@ -519,6 +560,16 @@ data class SaveSlot(
     val calendarStart: Int? = null,
     /** 还没发生的约定。独立于记忆池，不参与淘汰，也不进摘要。 */
     val plans: List<Plan> = emptyList(),
+    /** 亲密驱动突发事件的状态：冷却、当天次数与最近出现过的事件。老存档默认空。 */
+    val incidents: IncidentState = IncidentState(),
+    /** 角色自己的日程（按游戏日）；当天会由她主动提起，也可在剧情日历里手动增删。 */
+    val agenda: List<AgendaItem> = emptyList(),
+    /** 自动日程窗口的起始游戏日（含）。跳到更早的日期时据此重新铺窗口。 */
+    val agendaFrom: Int = 0,
+    /** 自动日程已经生成到第几天（含）。防止删掉一条后又被自动补回来。 */
+    val agendaThrough: Int = 0,
+    /** 上一次把「她自己的事」当天强提示注入的游戏日，防止同一天每轮复读。 */
+    val agendaNoticedDay: Int = 0,
     /** 设定快照：单聊只有本人，群聊是全部成员。 */
     val characters: List<Character> = emptyList(),
     /** 群聊存档才有。 */
@@ -872,6 +923,18 @@ data class TtsConfig(
  * 默认关闭。每隔 [everyHours] 小时没有任何对话才考虑主动发一条；
  * 免打扰时段（默认 22:00–08:00）不发；每天最多 [dailyCap] 条。
  */
+/**
+ * 角色生活设置：亲密突发事件与角色自己的日程，默认都开。
+ *
+ * 两件事都不额外调用模型：突发事件只是按亲密度加权挑一个情境写进提示词，
+ * 日程按角色设定与日期确定性生成，不花 token 也不依赖网络。
+ */
+@Serializable
+data class LifeConfig(
+    val incidentsEnabled: Boolean = true,
+    val agendaEnabled: Boolean = true
+)
+
 @Serializable
 data class ProactiveConfig(
     val enabled: Boolean = false,

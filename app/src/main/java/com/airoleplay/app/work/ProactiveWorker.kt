@@ -5,6 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.airoleplay.app.data.PendingProactive
 import com.airoleplay.app.data.Store
+import com.airoleplay.app.domain.AgendaBook
 import com.airoleplay.app.domain.ProactivePlanner
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.TextRepair
@@ -55,7 +56,11 @@ class ProactiveWorker(
         val api = store.config.value
         if (api.key.isBlank() || api.base.isBlank() || api.model.isBlank()) return Result.success()
 
-        val system = ProactivePlanner.buildSystem(character, now, lastMs)
+        val day = save?.day ?: 1
+        val agendaToday = if (store.lifeConfig.value.agendaEnabled && save != null) {
+            AgendaBook.today(save.agenda, day).map { AgendaBook.line(it) }
+        } else emptyList()
+        val system = ProactivePlanner.buildSystem(character, now, lastMs, day, agendaToday)
         val history = chat.messages
             .filter { !it.hidden && it.image == null && it.text.isNotBlank() }
             .takeLast(8)
@@ -91,7 +96,7 @@ class ProactiveWorker(
             id = "m_" + UUID.randomUUID().toString().replace("-", "").take(12),
             text = text,
             ts = now,
-            day = save?.day ?: 1
+            day = day
         )
         ProactiveNotifier.putPending(app, pending)
         ProactiveNotifier.bumpCount(app, now)

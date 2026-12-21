@@ -112,6 +112,7 @@ import com.airoleplay.app.data.SkillItem
 import com.airoleplay.app.domain.GameplayFlow
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.SkillZip
+import com.airoleplay.app.domain.Intimacy
 import com.airoleplay.app.domain.StoryClock
 import com.airoleplay.app.domain.StoryCalendar
 import com.airoleplay.app.domain.TextRepair
@@ -138,6 +139,11 @@ fun ChatScreen(
     val save = chat?.saveId?.let { sid -> data.saves.find { it.id == sid } }
     val character = chat?.let { c -> save?.character(c.ownerId) ?: data.characters.find { it.id == c.ownerId } }
     val group = chat?.let { c -> save?.group ?: data.groups.find { it.id == c.ownerId } }
+    // 角色生活的主角：单聊本人，多人取当前存档里的第一位成员（与日程/突发事件同口径）。
+    val lifeChar = character
+        ?: group?.memberIds?.firstOrNull()?.let { id -> save?.character(id) ?: data.characters.find { it.id == id } }
+        ?: save?.characters?.firstOrNull()
+    val intimacyValue = lifeChar?.let { c -> Intimacy.score(save?.stateOf(c.id) ?: c.state, c.stats) }
     val stageLine = group?.gameplay
         ?.takeIf { it.stages.isNotEmpty() }
         ?.let { GameplayFlow.progressLabel(it, save?.gameplayStage ?: 0) }
@@ -240,7 +246,10 @@ fun ChatScreen(
                 onStats = { statsOpen = true },
                 onTrend = { trendOpen = true },
                 onEditClock = { clockOpen = true },
-                onCalendar = { calendarOpen = true },
+                onCalendar = {
+                    vm.ensureAgenda(chatId)
+                    calendarOpen = true
+                },
                 noteActive = vm.authorNoteActive(chat),
                 onBack = onBack,
                 onNote = {
@@ -613,12 +622,16 @@ fun ChatScreen(
             day = save.day,
             minuteOfDay = save.minuteOfDay,
             plans = save.plans,
+            agenda = save.agenda,
+            intimacy = intimacyValue,
             onDismiss = { calendarOpen = false },
             onSetStart = { epoch -> vm.setCalendarStart(chatId, epoch) },
             onJumpDay = { d ->
                 vm.setClock(chatId, d, save.minuteOfDay)
                 calendarOpen = false
-            }
+            },
+            onAddAgenda = { day, period, text -> vm.addAgendaItem(chatId, day, period, text) },
+            onDeleteAgenda = { itemId -> vm.deleteAgendaItem(chatId, itemId) }
         )
     }
 

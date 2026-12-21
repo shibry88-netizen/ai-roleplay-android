@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 15
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.49.1'
+      VERSION_NAME: '3.50.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -74,7 +74,13 @@ jobs:
             --tests "com.airoleplay.app.TemplateKindsTest" \
             --tests "com.airoleplay.app.TemplateTabsTest" \
             --tests "com.airoleplay.app.TemplateCreateTest" \
-            --tests "com.airoleplay.app.GameplayStageTest"
+            --tests "com.airoleplay.app.GameplayStageTest" \
+            --tests "com.airoleplay.app.IntimacyTest" \
+            --tests "com.airoleplay.app.IncidentTest" \
+            --tests "com.airoleplay.app.AgendaBookTest" \
+            --tests "com.airoleplay.app.LifePromptTest" \
+            --tests "com.airoleplay.app.LifeUiTest" \
+            --tests "com.airoleplay.app.LifeFlowTest"
 
       - name: Decode signing keystore
         env:
@@ -137,7 +143,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.49.1：修掉模板重复取用导致人物列表里出现同名同设定副本的问题。单聊、双人、玩法、群聊四类模板再点取用会直接复用已有角色和房间，不再新建；升级后首次启动会自动合并已有的重复角色，并把群聊、存档、对话、记忆里的引用一并改到保留的那一份。3.49.0 的多角色独立状态与状态卡不变。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.50.0：新增「角色生活」。①亲密程度：从现有状态值或角色卡自定义好感度推导五档关系阶段并注入提示词；按阶段本地掷骰触发 30 条突发事件（阶段越高越容易发生，冷却 6 轮、每日最多 2 次、同一轮重试结果不变）。②她自己的事：按角色人设确定性生成今天起两周的日程（工作日 1 件、周末 2 件），当天第一轮会主动提起一件，之后只作背景；剧情日历以青点显示，可查看和手动增删；主动消息也会参考当天安排。设置页新增「角色生活」可分别关闭两项；不额外消耗模型额度。同一把签名，可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

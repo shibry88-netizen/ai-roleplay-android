@@ -202,6 +202,19 @@ object Prompt {
         /** 还没发生的约定：日历块会把后天以后的约定连同日期与相隔天数算好列出。 */
         plans: List<Plan> = emptyList(),
         /**
+         * 当前亲密度（0..100）。null = 不显示，老调用点与旧行为保持一致。
+         * 由 [Intimacy.score] 从状态值派生，用来告诉模型关系阶段与此刻应有的分寸。
+         */
+        intimacy: Int? = null,
+        /** 她今天自己的安排（已格式化的条目，如「下午 去图书馆还书」）。 */
+        agendaToday: List<String> = emptyList(),
+        /** 今天第一轮：让她主动提起一件；之后降为背景。 */
+        agendaStrong: Boolean = false,
+        /** 她明天自己的安排。 */
+        agendaTomorrow: List<String> = emptyList(),
+        /** 日程属于谁；单聊填角色名，用于标题与避免歧义。 */
+        agendaOwner: String = "",
+        /**
          * 本轮触发的概率事件：一句话写「必须发生的事」，null 表示这轮没有。
          *
          * 由服务端掷骰决定（概率与事件池都不下发给客户端），这里只负责注入。
@@ -392,6 +405,31 @@ object Prompt {
         }
         appendLine()
 
+        // 她自己的事：与玩家的「约定」分开，是她本来就要去做的事。
+        // 放在时间之后：模型先知道今天几号、几点，才写得出「今天下午要去……」。
+        if (agendaToday.isNotEmpty() || agendaTomorrow.isNotEmpty()) {
+            val who = agendaOwner.trim()
+            if (who.isEmpty() || who == "她") {
+                appendLine("【她自己的事】（她自己的生活安排，不是和玩家的约定）")
+            } else {
+                appendLine("【她自己的事】（$who 自己的生活安排，不是和玩家的约定）")
+            }
+            if (agendaToday.isNotEmpty()) {
+                appendLine("今天：" + agendaToday.joinToString("；"))
+            }
+            if (agendaTomorrow.isNotEmpty()) {
+                appendLine("明天：" + agendaTomorrow.joinToString("；"))
+            }
+            if (agendaToday.isNotEmpty()) {
+                if (agendaStrong) {
+                    appendLine("今天第一轮还没提过自己的安排：请让她在回复里自然、主动地提起其中一件（用她自己的话，不要照念，也不要一次把列出来的事全说完）。她有自己要做的事，不必等玩家先问。")
+                } else {
+                    appendLine("今天已经提过自己的安排：除非话题相关，否则不要每轮重复提起。")
+                }
+            }
+            appendLine()
+        }
+
         if (cast.isNotEmpty()) {
             // 双人 / 群聊 / 玩法：在场每个人一组数值分开写，名字挂在每一行前面。
             // 只把数字并排列出来，模型分不清哪组是谁的，照样串；人数越多这里越长。
@@ -421,6 +459,13 @@ object Prompt {
             appendLine("[shame] 羞耻度 ${state.shame} —— ${StateText.shameLabel(state.shame)}")
             if (state.scene.isNotBlank()) appendLine("当前场景：${state.scene}")
             if (state.thought.isNotBlank()) appendLine("她上一轮没说完的心里话：${state.thought}")
+            appendLine()
+        }
+
+        // 亲密程度：从状态值派生出的关系阶段，决定分寸与突发事件的尺度。
+        if (intimacy != null) {
+            appendLine("【亲密程度】")
+            Intimacy.promptLines(intimacy).forEach { appendLine(it) }
             appendLine()
         }
 

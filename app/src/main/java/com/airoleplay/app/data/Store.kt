@@ -47,6 +47,9 @@ class Store(context: Context) {
     private val _proactiveConfig = MutableStateFlow(loadProactiveConfig())
     val proactiveConfig: StateFlow<ProactiveConfig> = _proactiveConfig.asStateFlow()
 
+    private val _lifeConfig = MutableStateFlow(loadLifeConfig())
+    val lifeConfig: StateFlow<LifeConfig> = _lifeConfig.asStateFlow()
+
     private val _profile = MutableStateFlow(loadProfile())
     val profile: StateFlow<PlayerProfile> = _profile.asStateFlow()
 
@@ -220,6 +223,22 @@ class Store(context: Context) {
     fun saveProactiveConfig(cfg: ProactiveConfig) {
         _proactiveConfig.value = cfg
         configPrefs.edit().putString("proactive_config", json.encodeToString(ProactiveConfig.serializer(), cfg)).apply()
+    }
+
+    // ---------- 角色生活（突发事件 / 角色日程） ----------
+
+    private fun loadLifeConfig(): LifeConfig {
+        val raw = configPrefs.getString("life_config", null) ?: return LifeConfig()
+        return try {
+            json.decodeFromString<LifeConfig>(raw)
+        } catch (t: Throwable) {
+            LifeConfig()
+        }
+    }
+
+    fun saveLifeConfig(cfg: LifeConfig) {
+        _lifeConfig.value = cfg
+        configPrefs.edit().putString("life_config", json.encodeToString(LifeConfig.serializer(), cfg)).apply()
     }
 
     // ---------- 前置文档 ----------
@@ -621,7 +640,8 @@ class Store(context: Context) {
         memberStates: Map<String, CharState> = emptyMap(),
         gameplayStage: Int? = null,
         gameplayStageRounds: Int? = null,
-        gameplayStageUserId: String? = null
+        gameplayStageUserId: String? = null,
+        agendaNoticedDay: Int? = null
     ) = update { d ->
         d.copy(saves = d.saves.map {
             if (it.id == saveId) it.copy(
@@ -630,6 +650,7 @@ class Store(context: Context) {
                 gameplayStage = gameplayStage ?: it.gameplayStage,
                 gameplayStageRounds = gameplayStageRounds ?: it.gameplayStageRounds,
                 gameplayStageUserId = gameplayStageUserId ?: it.gameplayStageUserId,
+                agendaNoticedDay = agendaNoticedDay ?: it.agendaNoticedDay,
                 updatedAt = System.currentTimeMillis()
             ) else it
         })

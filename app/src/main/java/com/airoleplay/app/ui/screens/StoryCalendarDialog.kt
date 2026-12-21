@@ -39,9 +39,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.airoleplay.app.data.AgendaItem
 import com.airoleplay.app.data.Plan
+import com.airoleplay.app.domain.AgendaBook
+import com.airoleplay.app.domain.Intimacy
 import com.airoleplay.app.domain.StoryCalendar
 import com.airoleplay.app.ui.components.GhostButton
+import com.airoleplay.app.ui.components.JingField
 import com.airoleplay.app.ui.components.PrimaryButton
 import com.airoleplay.app.ui.components.pressScale
 import com.airoleplay.app.ui.theme.Body
@@ -68,10 +72,16 @@ internal fun StoryCalendarDialog(
     day: Int,
     minuteOfDay: Int,
     plans: List<Plan>,
+    /** 角色自己的日程：月历上用第二种颜色的点标出，选中日期可查看、添加、删除。 */
+    agenda: List<AgendaItem> = emptyList(),
+    /** 当前亲密度（0..100）；null 不显示。 */
+    intimacy: Int? = null,
     startInSetup: Boolean = false,
     onDismiss: () -> Unit,
     onSetStart: (Int) -> Unit,
-    onJumpDay: (Int) -> Unit
+    onJumpDay: (Int) -> Unit,
+    onAddAgenda: ((Int, String, String) -> Unit)? = null,
+    onDeleteAgenda: ((String) -> Unit)? = null
 ) {
     val anchor = StoryCalendar.validAnchor(anchorEpochDay)
     val anchorDate = anchor?.let { StoryCalendar.dateOfEpochDay(it) }
@@ -88,7 +98,15 @@ internal fun StoryCalendarDialog(
     var selected by remember(anchorEpochDay, startInSetup) { mutableStateOf(initialDate) }
 
     val planMap = remember(plans, anchor) { StoryCalendar.planDates(plans, anchor) }
+    val agendaByDate = remember(agenda, anchor) {
+        agenda.filter { it.day >= 1 }.mapNotNull { item ->
+            StoryCalendar.dateOf(item.day, anchor)?.let { it to item }
+        }.groupBy({ it.first }, { it.second })
+    }
     val page = remember(cursorYear, cursorMonth) { StoryCalendar.monthPage(cursorYear, cursorMonth) }
+    var addingDay by remember { mutableStateOf<Int?>(null) }
+    var addText by remember { mutableStateOf("") }
+    var addPeriod by remember { mutableStateOf(AgendaBook.PERIOD_ALL) }
 
     fun moveMonth(delta: Int) {
         val (y, m) = StoryCalendar.shiftMonth(cursorYear, cursorMonth, delta)
@@ -161,7 +179,8 @@ internal fun StoryCalendarDialog(
                     } else {
                         val today = currentDate?.let { "${StoryCalendar.fullDateWithWeek(it)} · 第 $day 天" }
                             ?: "第 $day 天"
-                        "今天是 $today。有约定的日子带金点，点日期可查看并跳转。"
+                        val extra = intimacy?.let { "\n亲密度：${Intimacy.label(it)}" }.orEmpty()
+                        "今天是 $today。金点是你们的约定，青点是她自己的事；点日期可查看并跳转。$extra"
                     },
                     style = TextStyle(
                         fontFamily = Body,
@@ -223,12 +242,14 @@ internal fun StoryCalendarDialog(
                             val isSelected = cell.date == selected
                             val isCurrent = !setup && currentDate != null && cell.date == currentDate
                             val hasPlan = !setup && planMap.containsKey(cell.date)
+                            val hasAgenda = !setup && agendaByDate.containsKey(cell.date)
                             CalendarCell(
                                 dayOfMonth = cell.date.dayOfMonth,
                                 inMonth = cell.inMonth,
                                 selected = isSelected && !isCurrent,
                                 current = isCurrent,
                                 hasPlan = hasPlan,
+                                hasAgenda = hasAgenda,
                                 enabled = true,
                                 tag = "calendarDay_${StoryCalendar.epochDay(cell.date)}",
                                 modifier = Modifier.weight(1f),
@@ -301,6 +322,126 @@ internal fun StoryCalendarDialog(
                             )
                         )
                     }
+                    if (num != null) {
+                        val dayAgenda = AgendaBook.today(agenda, num)
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "她自己的事",
+                                style = TextStyle(
+                                    fontFamily = Body,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Ink.TextDim
+                                )
+                            )
+                            Spacer(Modifier.weight(1f))
+                            if (onAddAgenda != null) {
+                                Text(
+                                    "＋ 添加",
+                                    modifier = Modifier
+                                        .testTag("agendaAdd")
+                                        .clickable {
+                                            addingDay = num
+                                            addText = ""
+                                            addPeriod = AgendaBook.PERIOD_ALL
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold)
+                                )
+                            }
+                        }
+                        if (dayAgenda.isEmpty()) {
+                            Text(
+                                "这天她没有额外安排。",
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                            )
+                        }
+                        dayAgenda.forEach { item ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "· ${AgendaBook.line(item)}${if (item.manual) "（我加的）" else ""}",
+                                    modifier = Modifier.weight(1f),
+                                    style = TextStyle(
+                                        fontFamily = Body,
+                                        fontSize = 11.sp,
+                                        color = Ink.Text,
+                                        lineHeight = 16.sp
+                                    )
+                                )
+                                if (onDeleteAgenda != null) {
+                                    Text(
+                                        "删",
+                                        modifier = Modifier
+                                            .testTag("agendaDel_${item.id}")
+                                            .clickable { onDeleteAgenda(item.id) }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.Rose)
+                                    )
+                                }
+                            }
+                        }
+                        if (addingDay == num && onAddAgenda != null) {
+                            Spacer(Modifier.height(8.dp))
+                            JingField(
+                                label = "她的事",
+                                value = addText,
+                                onChange = { addText = it.take(40) },
+                                placeholder = "例：去图书馆还书",
+                                singleLine = true,
+                                minHeight = 46
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AgendaBook.PERIODS.forEach { p ->
+                                    val sel = addPeriod == p
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (sel) Ink.Gold.copy(alpha = 0.18f) else Ink.Surface)
+                                            .border(1.dp, if (sel) Ink.Gold else Ink.LineSoft, RoundedCornerShape(999.dp))
+                                            .clickable { addPeriod = p }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            p,
+                                            style = TextStyle(
+                                                fontFamily = Body,
+                                                fontSize = 10.5.sp,
+                                                color = if (sel) Ink.Gold else Ink.TextDim
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "取消",
+                                    modifier = Modifier
+                                        .clickable { addingDay = null }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim)
+                                )
+                                Text(
+                                    "保存",
+                                    modifier = Modifier
+                                        .testTag("agendaSave")
+                                        .clickable {
+                                            if (addText.isNotBlank()) {
+                                                onAddAgenda(num, addPeriod, addText)
+                                                addingDay = null
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Gold)
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GhostButton("改第 1 天", Modifier.weight(1f)) {
@@ -349,6 +490,7 @@ private fun CalendarCell(
     selected: Boolean,
     current: Boolean,
     hasPlan: Boolean,
+    hasAgenda: Boolean = false,
     enabled: Boolean,
     tag: String,
     modifier: Modifier = Modifier,
@@ -387,20 +529,32 @@ private fun CalendarCell(
                     }
                 )
             )
-            // 约定标记：一个小金点，不挤占数字位置
-            Box(
-                Modifier
-                    .padding(top = 1.dp)
-                    .size(3.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            !hasPlan -> Color.Transparent
-                            current -> Ink.OnGold
-                            else -> Ink.Gold
-                        }
+            // 约定标记：金点；她自己的事：青点。两个小点并排，不挤占数字位置
+            Row(
+                Modifier.padding(top = 1.dp),
+                horizontalArrangement = Arrangement.spacedBy(1.5.dp)
+            ) {
+                Box(
+                    Modifier
+                        .size(3.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                !hasPlan -> Color.Transparent
+                                current -> Ink.OnGold
+                                else -> Ink.Gold
+                            }
+                        )
+                )
+                if (hasAgenda) {
+                    Box(
+                        Modifier
+                            .size(3.dp)
+                            .clip(CircleShape)
+                            .background(if (current) Ink.OnGold else Color(0xFF6FB7C4))
                     )
-            )
+                }
+            }
         }
     }
 }

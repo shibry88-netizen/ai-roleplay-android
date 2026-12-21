@@ -71,8 +71,19 @@ object ProactivePlanner {
         else -> "还没睡吗？……我有点睡不着。"
     }
 
-    /** 轻量主动消息专用提示：带上角色设定、现在几点与隔了多久，只要 1–2 句。 */
-    fun buildSystem(c: Character, nowMs: Long, lastActivityMs: Long): String {
+    /**
+     * 轻量主动消息专用提示：带上角色设定、现在几点与隔了多久，只要 1–2 句。
+     *
+     * 如果这天她有自己的日程（[agendaToday]），也一并带上：
+     * 让主动消息更像「她忙完自己的事想起了你」，而不是凭空冒出一句问候。
+     */
+    fun buildSystem(
+        c: Character,
+        nowMs: Long,
+        lastActivityMs: Long,
+        day: Int = 1,
+        agendaToday: List<String> = emptyList()
+    ): String {
         val gapMin = ((nowMs - lastActivityMs) / 60_000L).coerceAtLeast(1)
         val sb = StringBuilder()
         sb.append("你正在扮演「${c.name}」，人物设定如下，口吻与性格必须一致：\n")
@@ -80,6 +91,10 @@ object ProactivePlanner {
         if (c.persona.isNotBlank()) sb.append("性格：${c.persona.trim().take(400)}\n")
         if (c.supplement.isNotBlank()) sb.append("补充设定：${c.supplement.trim().take(400)}\n")
         sb.append("\n现在是现实时间 ${timeLabel(nowMs)}，距离你们上次聊天已经过去 ${durationLabel(gapMin)}。\n")
+        if (agendaToday.isNotEmpty()) {
+            sb.append("剧情里今天是第 $day 天，她自己今天原本的安排：${agendaToday.joinToString("；")}。\n")
+            sb.append("如果合适，可以自然带一句她正在忙或刚忙完自己的事，但不要像汇报日程，也不要编造与安排冲突的内容。\n")
+        }
         sb.append("请以「${c.name}」的身份主动发来一条消息：1–2 句，像真的想起对方一样自然，可以带一点动作或神态描写，符合当前时间。\n")
         sb.append("只输出角色的话与动作，不要写 <state> 状态块，不要解释设定，不要提到系统或「主动消息」。")
         return sb.toString()

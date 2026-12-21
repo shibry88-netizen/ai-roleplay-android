@@ -143,6 +143,7 @@ fun SettingsScreen(
     var summaryCfg by remember { mutableStateOf(vm.summaryConfig()) }
     var ttsCfg by remember { mutableStateOf(vm.ttsConfig()) }
     var proactiveCfg by remember { mutableStateOf(vm.proactiveConfig()) }
+    var lifeCfg by remember { mutableStateOf(vm.store.lifeConfig.value) }
     // 核心记忆的模型列表：以前只能手敲模型名，网关一换名就写错。现在和对话模型一样能拉。
     var summaryModels by remember { mutableStateOf<List<ModelOption>>(emptyList()) }
     var summaryLoading by remember { mutableStateOf(false) }
@@ -550,6 +551,18 @@ fun SettingsScreen(
                             else "默认关闭 · 隔一阵没聊时她主动发消息并通知",
                             glyph = "✉",
                             onClick = { go(8) }
+                        )
+                        HLine(Modifier.padding(horizontal = 14.dp))
+                        SettingsGroupRow(
+                            "角色生活",
+                            if (lifeCfg.incidentsEnabled || lifeCfg.agendaEnabled) {
+                                listOfNotNull(
+                                    "突发事件".takeIf { lifeCfg.incidentsEnabled },
+                                    "她自己的日程".takeIf { lifeCfg.agendaEnabled }
+                                ).joinToString(" · ") + " · 按亲密程度与剧情日期运转"
+                            } else "已关闭 · 她只在和你说话时出现",
+                            glyph = "◷",
+                            onClick = { go(9) }
                         )
                     }
                     Spacer(Modifier.height(16.dp))
@@ -1849,6 +1862,47 @@ fun SettingsScreen(
                     Text(
                         "后台每小时检查一次：距上一条消息超过设定间隔、不在免打扰时段、且没超过每日上限，才会调用当前对话模型生成一条短消息。" +
                             "生成结果先落通知，打开 App 后补进最近一段对话；关掉开关或模型未配置时不会发送。",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
+                    )
+                    Spacer(Modifier.height(26.dp))
+                }
+            }
+
+            if (page == 9) {
+                item {
+                    SectionTitle("角色生活", "她有自己的事，也会按亲密程度遇到突发")
+                    Spacer(Modifier.height(12.dp))
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            ToggleRow(
+                                "亲密突发事件",
+                                "按你和她的亲密阶段触发小插曲：越亲近越容易出现、尺度也越贴合当前关系；每 6 轮最多一次、同一天最多两次、近期事件不重复。只注入提示词，不额外调用模型",
+                                lifeCfg.incidentsEnabled
+                            ) { on ->
+                                lifeCfg = lifeCfg.copy(incidentsEnabled = on)
+                                vm.saveLifeConfig(lifeCfg)
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            ToggleRow(
+                                "她自己的日程",
+                                "按角色设定（学生 / 职场 / 古风奇幻 / 创作者 / 医护教师 / 日常）与剧情日期生成她自己的安排；当天第一轮她会主动提起一件，剧情日历里可查看和手动增删",
+                                lifeCfg.agendaEnabled
+                            ) { on ->
+                                lifeCfg = lifeCfg.copy(agendaEnabled = on)
+                                vm.saveLifeConfig(lifeCfg)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "亲密程度由状态值自动推导：默认看「依赖度 d」与「开发度 de」的加权（依赖 60% + 开发 40%）；" +
+                            "如果角色卡自定义了「亲密度 / 好感度」数值，则优先用它。阶段分为疏离 0–19、初识 20–39、熟稔 40–59、亲密 60–79、挚爱 80–100。",
+                        style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "日程与突发事件都跟随剧情时间（第 N 天 / 剧情日历），不看现实时钟，也不会额外消耗模型额度。" +
+                            "你可以在聊天页点顶栏时间打开剧情日历，在任意一天给她添加或删除她自己的事。",
                         style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
                     )
                     Spacer(Modifier.height(26.dp))

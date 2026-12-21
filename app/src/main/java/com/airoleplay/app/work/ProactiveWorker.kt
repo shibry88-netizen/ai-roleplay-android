@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import com.airoleplay.app.data.PendingProactive
 import com.airoleplay.app.data.Store
 import com.airoleplay.app.domain.AgendaBook
+import com.airoleplay.app.domain.DateBook
 import com.airoleplay.app.domain.ProactivePlanner
 import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.TextRepair
@@ -57,10 +58,15 @@ class ProactiveWorker(
         if (api.key.isBlank() || api.base.isBlank() || api.model.isBlank()) return Result.success()
 
         val day = save?.day ?: 1
-        val agendaToday = if (store.lifeConfig.value.agendaEnabled && save != null) {
+        val life = store.lifeConfig.value
+        val agendaToday = if (life.agendaEnabled && save != null) {
             AgendaBook.today(save.agenda, day).map { AgendaBook.line(it) }
         } else emptyList()
-        val system = ProactivePlanner.buildSystem(character, now, lastMs, day, agendaToday)
+        val todayDates = if (save != null) {
+            DateBook.occForDay(save.dateEntries, day, save.calendarStart, life.dateBookEnabled)
+                .map { "${it.kind}·${it.text}" }
+        } else emptyList()
+        val system = ProactivePlanner.buildSystem(character, now, lastMs, day, agendaToday, todayDates)
         val history = chat.messages
             .filter { !it.hidden && it.image == null && it.text.isNotBlank() }
             .takeLast(8)

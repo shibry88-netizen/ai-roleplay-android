@@ -82,7 +82,8 @@ object ProactivePlanner {
         nowMs: Long,
         lastActivityMs: Long,
         day: Int = 1,
-        agendaToday: List<String> = emptyList()
+        agendaToday: List<String> = emptyList(),
+        todayDates: List<String> = emptyList()
     ): String {
         val gapMin = ((nowMs - lastActivityMs) / 60_000L).coerceAtLeast(1)
         val sb = StringBuilder()
@@ -94,6 +95,10 @@ object ProactivePlanner {
         if (agendaToday.isNotEmpty()) {
             sb.append("剧情里今天是第 $day 天，她自己今天原本的安排：${agendaToday.joinToString("；")}。\n")
             sb.append("如果合适，可以自然带一句她正在忙或刚忙完自己的事，但不要像汇报日程，也不要编造与安排冲突的内容。\n")
+        }
+        if (todayDates.isNotEmpty()) {
+            sb.append("今天还是：${todayDates.joinToString("、")}。\n")
+            sb.append("如果合适，可以自然带一句今天的节日或纪念日，但不要像播报日历，也不要把普通节气说成大事。\n")
         }
         sb.append("请以「${c.name}」的身份主动发来一条消息：1–2 句，像真的想起对方一样自然，可以带一点动作或神态描写，符合当前时间。\n")
         sb.append("只输出角色的话与动作，不要写 <state> 状态块，不要解释设定，不要提到系统或「主动消息」。")

@@ -140,6 +140,7 @@ fun ChatScreen(
     val character = chat?.let { c -> save?.character(c.ownerId) ?: data.characters.find { it.id == c.ownerId } }
     val group = chat?.let { c -> save?.group ?: data.groups.find { it.id == c.ownerId } }
     // 角色生活的主角：单聊本人，多人取当前存档里的第一位成员（与日程/突发事件同口径）。
+    val lifeCfg by vm.store.lifeConfig.collectAsStateWithLifecycle()
     val lifeChar = character
         ?: group?.memberIds?.firstOrNull()?.let { id -> save?.character(id) ?: data.characters.find { it.id == id } }
         ?: save?.characters?.firstOrNull()
@@ -624,6 +625,8 @@ fun ChatScreen(
             plans = save.plans,
             agenda = save.agenda,
             intimacy = intimacyValue,
+            dateEntries = save.dateEntries,
+            dateBookEnabled = lifeCfg.dateBookEnabled,
             onDismiss = { calendarOpen = false },
             onSetStart = { epoch -> vm.setCalendarStart(chatId, epoch) },
             onJumpDay = { d ->
@@ -631,7 +634,11 @@ fun ChatScreen(
                 calendarOpen = false
             },
             onAddAgenda = { day, period, text -> vm.addAgendaItem(chatId, day, period, text) },
-            onDeleteAgenda = { itemId -> vm.deleteAgendaItem(chatId, itemId) }
+            onDeleteAgenda = { itemId -> vm.deleteAgendaItem(chatId, itemId) },
+            onAddDateEntry = { text, kind, repeat, month, dayOfMonth, epochDay, gameDay ->
+                vm.addDateEntry(chatId, text, kind, repeat, month, dayOfMonth, epochDay, gameDay)
+            },
+            onDeleteDateEntry = { itemId -> vm.deleteDateEntry(chatId, itemId) }
         )
     }
 

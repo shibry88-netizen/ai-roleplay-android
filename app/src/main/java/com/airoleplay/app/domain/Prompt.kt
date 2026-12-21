@@ -214,6 +214,10 @@ object Prompt {
         agendaTomorrow: List<String> = emptyList(),
         /** 日程属于谁；单聊填角色名，用于标题与避免歧义。 */
         agendaOwner: String = "",
+        /** 用户添加的生日 / 纪念日 / 节日条目。空表示没有自定义日子。 */
+        dateEntries: List<com.airoleplay.app.data.DateEntry> = emptyList(),
+        /** 是否计算内置公历节日、农历节日与二十四节气。默认 false，老调用点输出不变。 */
+        dateBookBuiltins: Boolean = false,
         /**
          * 本轮触发的概率事件：一句话写「必须发生的事」，null 表示这轮没有。
          *
@@ -403,6 +407,15 @@ object Prompt {
                 appendLine("上面这些日期、星期和相隔天数都已经算好，直接照用，不要自己再加减或改写；提到某天时按这里的日期说。")
             }
         }
+        // 日子：生日、纪念日、节日与节气，提前 7 天提示，避免模型自己推算农历/节气出错。
+        if (dateEntries.isNotEmpty() || dateBookBuiltins) {
+            val dateLines = DateBook.upcomingLines(dateEntries, clockDay, calendarStart, dateBookBuiltins)
+            if (dateLines.isNotEmpty()) {
+                appendLine()
+                dateLines.forEach { appendLine(it) }
+            }
+        }
+
         appendLine()
 
         // 她自己的事：与玩家的「约定」分开，是她本来就要去做的事。

@@ -7,8 +7,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.airoleplay.app.data.AgendaItem
+import com.airoleplay.app.data.DateEntry
 import com.airoleplay.app.data.LifeConfig
 import com.airoleplay.app.domain.AgendaBook
+import com.airoleplay.app.domain.DateBook
 import com.airoleplay.app.domain.StoryCalendar
 import com.airoleplay.app.ui.screens.StoryCalendarDialog
 import com.airoleplay.app.ui.theme.JingTheme
@@ -89,6 +91,64 @@ class LifeUiTest {
     }
 
     @Test
+    fun dialogShowsDateEntriesLunarAndBuiltinFestivals() {
+        val birthday = DateEntry(
+            id = "b1", text = "她的生日", kind = DateBook.KIND_BIRTHDAY,
+            repeat = DateBook.REPEAT_YEARLY_SOLAR, month = 12, dayOfMonth = 25
+        )
+        rule.setContent {
+            JingTheme {
+                StoryCalendarDialog(
+                    anchorEpochDay = anchor,          // 2024-12-21 周六
+                    day = 5,                          // 2024-12-25 周三
+                    minuteOfDay = 12 * 60,
+                    plans = emptyList(),
+                    dateEntries = listOf(birthday),
+                    dateBookEnabled = true,
+                    onDismiss = {},
+                    onSetStart = {},
+                    onJumpDay = {},
+                    onAddDateEntry = { _, _, _, _, _, _, _ -> },
+                    onDeleteDateEntry = {}
+                )
+            }
+        }
+        rule.onNodeWithText("粉点是节日与纪念日", substring = true).assertExists()
+        rule.onNodeWithText("日子与纪念日").assertExists()
+        rule.onNodeWithText("农历甲辰年冬月廿五").assertExists()
+        rule.onNodeWithText("· [生日] 她的生日（每年 12月25日）").assertExists()
+        rule.onNodeWithText("· [节日] 圣诞节（内置）").assertExists()
+        rule.onNodeWithTag("dateAdd").assertExists()
+        rule.onNodeWithTag("dateDel_b1").assertExists()
+    }
+
+    @Test
+    fun dialogHidesBuiltinDatesWhenDisabledButKeepsCustom() {
+        val birthday = DateEntry(
+            id = "b1", text = "她的生日", kind = DateBook.KIND_BIRTHDAY,
+            repeat = DateBook.REPEAT_YEARLY_SOLAR, month = 12, dayOfMonth = 25
+        )
+        rule.setContent {
+            JingTheme {
+                StoryCalendarDialog(
+                    anchorEpochDay = anchor,
+                    day = 5,
+                    minuteOfDay = 12 * 60,
+                    plans = emptyList(),
+                    dateEntries = listOf(birthday),
+                    dateBookEnabled = false,
+                    onDismiss = {},
+                    onSetStart = {},
+                    onJumpDay = {}
+                )
+            }
+        }
+        rule.onNodeWithText("· [生日] 她的生日（每年 12月25日）").assertExists()
+        rule.onNodeWithText("圣诞节", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("· [节日] 圣诞节（内置）").assertDoesNotExist()
+    }
+
+    @Test
     fun viewModelEnsuresAgendaAndAllowsManualEdits() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val model = AppViewModel(app, quiet = true)
@@ -131,16 +191,72 @@ class LifeUiTest {
     }
 
     @Test
+    fun viewModelDateEntriesRefreshAgendaAndValidateInput() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val model = AppViewModel(app, quiet = true)
+        val chatId = model.startChat("c_livia", "莉薇娅")
+        val saveId = model.store.chat(chatId)!!.saveId!!
+
+        model.setCalendarStart(chatId, anchor)   // 第 1 天 = 2024-12-21
+        model.ensureAgenda(chatId)
+        // 手动项在刷新日程时应当保留
+        model.addAgendaItem(chatId, 1, "上午", "手动事项")
+        val before = model.store.save(saveId)!!
+        assertTrue(before.agenda.any { !it.manual && it.day == 1 })
+
+        // 把今天设成她的生日：自动日程应替换成节日安排，手动项还在
+        model.addDateEntry(
+            chatId, "她的生日", DateBook.KIND_BIRTHDAY,
+            DateBook.REPEAT_YEARLY_SOLAR, 12, 21, null, 0
+        )
+        val after = model.store.save(saveId)!!
+        assertEquals(1, after.dateEntries.size)
+        assertEquals("她的生日", after.dateEntries[0].text)
+        val todayAgenda = AgendaBook.today(after.agenda, 1)
+        assertTrue(todayAgenda.any { it.text.contains("今天是她的生日") && !it.manual })
+        assertTrue(todayAgenda.any { it.text == "手动事项" && it.manual })
+        assertTrue("普通自动项应被替换", todayAgenda.none { it.id == "ag_1_0" })
+
+        // 非法输入忽略
+        model.addDateEntry(chatId, "", DateBook.KIND_BIRTHDAY, DateBook.REPEAT_YEARLY_SOLAR, 1, 1, null, 0)
+        model.addDateEntry(chatId, "坏日期", DateBook.KIND_BIRTHDAY, DateBook.REPEAT_YEARLY_SOLAR, 13, 1, null, 0)
+        model.addDateEntry(chatId, "坏日期", DateBook.KIND_BIRTHDAY, DateBook.REPEAT_ONCE_DAY, 1, 1, null, 0)
+        assertEquals(1, model.store.save(saveId)!!.dateEntries.size)
+
+        // 一次性「第 N 天」条目也能存
+        model.addDateEntry(chatId, "她的比赛", DateBook.KIND_OTHER, DateBook.REPEAT_ONCE_DAY, 1, 1, null, 8)
+        val withDay = model.store.save(saveId)!!
+        assertEquals(2, withDay.dateEntries.size)
+        assertEquals(8, withDay.dateEntries.first { it.text == "她的比赛" }.gameDay)
+
+        // 删除生日后日程恢复普通项（手动项仍在）
+        val birthdayId = after.dateEntries[0].id
+        model.deleteDateEntry(chatId, birthdayId)
+        val restored = model.store.save(saveId)!!
+        assertEquals(1, restored.dateEntries.size)
+        val restoredToday = AgendaBook.today(restored.agenda, 1)
+        assertTrue(restoredToday.none { it.text.contains("今天是她的生日") })
+        assertTrue(restoredToday.any { it.text == "手动事项" && it.manual })
+        assertTrue(restoredToday.any { !it.manual })
+
+        // 删除不存在/内置 id 无副作用
+        model.deleteDateEntry(chatId, "nope")
+        assertEquals(1, model.store.save(saveId)!!.dateEntries.size)
+    }
+
+    @Test
     fun lifeConfigPersistsAcrossStoreInstances() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val model = AppViewModel(app, quiet = true)
         // 默认两个功能都开启
         assertEquals(LifeConfig(), model.store.lifeConfig.value)
 
-        model.saveLifeConfig(LifeConfig(incidentsEnabled = false, agendaEnabled = false))
+        assertTrue(model.store.lifeConfig.value.dateBookEnabled)
+        model.saveLifeConfig(LifeConfig(incidentsEnabled = false, agendaEnabled = false, dateBookEnabled = false))
         val fresh = AppViewModel(app, quiet = true)
         assertFalse(fresh.store.lifeConfig.value.incidentsEnabled)
         assertFalse(fresh.store.lifeConfig.value.agendaEnabled)
+        assertFalse(fresh.store.lifeConfig.value.dateBookEnabled)
 
         // 恢复默认，避免影响同一进程里的其他用例
         model.saveLifeConfig(LifeConfig())

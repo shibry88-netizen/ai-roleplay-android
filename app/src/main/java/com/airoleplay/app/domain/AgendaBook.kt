@@ -1,6 +1,7 @@
 package com.airoleplay.app.domain
 
 import com.airoleplay.app.data.AgendaItem
+import com.airoleplay.app.data.DateEntry
 
 /**
  * 角色自己的日程：她不是只在你发消息时才存在，也有自己的课、工作、差事和日常。
@@ -173,8 +174,35 @@ object AgendaBook {
         return h and 0x7fffffff
     }
 
-    /** 某一天自动生成的安排：工作日 1 件、周末 2 件；同一 seed + day 永远一致。 */
-    fun generatedFor(seed: String, theme: Theme, day: Int, anchorEpochDay: Int?): List<AgendaItem> {
+    /**
+     * 某一天自动生成的安排：工作日 1 件、周末 2 件；同一 seed + day 永远一致。
+     *
+     * 如果这一天是生日、纪念日或主要节日（[DateBook.specialAgenda]），
+     * 就用一条「今天是……，想留出时间好好过」的全天安排替换普通日程；
+     * 节气与普通科普日不替换。
+     */
+    fun generatedFor(
+        seed: String,
+        theme: Theme,
+        day: Int,
+        anchorEpochDay: Int?,
+        entries: List<DateEntry> = emptyList(),
+        builtins: Boolean = false
+    ): List<AgendaItem> {
+        if (entries.isNotEmpty() || builtins) {
+            val specials = DateBook.specialAgenda(entries, day, anchorEpochDay, builtins)
+            if (specials.isNotEmpty()) {
+                return specials.mapIndexed { i, occ ->
+                    AgendaItem(
+                        id = "ag_sp_${day}_$i",
+                        text = "今天是${occ.text}，想留出时间好好过",
+                        day = day,
+                        period = PERIOD_ALL,
+                        manual = false
+                    )
+                }
+            }
+        }
         val weekday = weekdayOf(day, anchorEpochDay)
         val weekend = weekday >= 6
         val pool = actsOf(theme, weekend)
@@ -224,7 +252,9 @@ object AgendaBook {
         seed: String,
         theme: Theme,
         day: Int,
-        anchorEpochDay: Int?
+        anchorEpochDay: Int?,
+        entries: List<DateEntry> = emptyList(),
+        builtins: Boolean = false
     ): Ensured {
         val d = day.coerceAtLeast(1)
         val targetEnd = d + WINDOW - 1
@@ -241,7 +271,7 @@ object AgendaBook {
             val newItems = mutableListOf<AgendaItem>()
             for (x in d..targetEnd) {
                 if (kept.none { it.day == x && !it.manual }) {
-                    newItems += generatedFor(seed, theme, x, anchorEpochDay)
+                    newItems += generatedFor(seed, theme, x, anchorEpochDay, entries, builtins)
                 }
             }
             kept += newItems
@@ -251,7 +281,7 @@ object AgendaBook {
         val newItems = mutableListOf<AgendaItem>()
         for (x in (through + 1)..targetEnd) {
             if (kept.none { it.day == x && !it.manual }) {
-                newItems += generatedFor(seed, theme, x, anchorEpochDay)
+                newItems += generatedFor(seed, theme, x, anchorEpochDay, entries, builtins)
             }
         }
         kept += newItems

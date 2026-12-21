@@ -485,6 +485,33 @@ data class AgendaItem(
 )
 
 /**
+ * 一个「日子」：生日、纪念日、节日或自定义的重要日期。
+ *
+ * 与 [Plan]（约定）和 [AgendaItem]（她自己要做的事）都不同：这是日历上的标记与提醒，
+ * 支持每年公历重复、每年农历重复（闰月按常规月处理，小月三十按廿九）、
+ * 只此一次的公历日期、只此一次的游戏内第 N 天。
+ */
+@Serializable
+data class DateEntry(
+    val id: String,
+    /** 显示文字，如「她的生日」「第一次见面」。 */
+    val text: String,
+    /** 生日 / 纪念日 / 节日 / 其他（内置节日与节气不落盘，由代码计算）。 */
+    val kind: String = "其他",
+    /** yearly_solar / yearly_lunar / once_solar / once_day */
+    val repeat: String = "yearly_solar",
+    /** 公历或农历月（1–12）；非 yearly 忽略。 */
+    val month: Int = 1,
+    /** 公历或农历日（1–31 / 1–30）；非 yearly 忽略。 */
+    val dayOfMonth: Int = 1,
+    /** once_solar 的公历日期（epochDay）；其他类型为 null。 */
+    val epochDay: Int? = null,
+    /** once_day 的游戏内第几天；其他类型为 0。 */
+    val gameDay: Int = 0,
+    val createdAt: Long = 0L
+)
+
+/**
  * 事件簿里的一条关键事件。
  *
  * 核心记忆是「越写越短的主线」，写到几千字以后，具体发生过什么会被压成一句概括。
@@ -570,6 +597,8 @@ data class SaveSlot(
     val agendaThrough: Int = 0,
     /** 上一次把「她自己的事」当天强提示注入的游戏日，防止同一天每轮复读。 */
     val agendaNoticedDay: Int = 0,
+    /** 用户添加的生日 / 纪念日 / 节日等日期条目（按存档存；内置节日与节气由代码计算）。 */
+    val dateEntries: List<DateEntry> = emptyList(),
     /** 设定快照：单聊只有本人，群聊是全部成员。 */
     val characters: List<Character> = emptyList(),
     /** 群聊存档才有。 */
@@ -932,7 +961,9 @@ data class TtsConfig(
 @Serializable
 data class LifeConfig(
     val incidentsEnabled: Boolean = true,
-    val agendaEnabled: Boolean = true
+    val agendaEnabled: Boolean = true,
+    /** 内置公历节日、农历节日与二十四节气；关掉后只保留用户自己添加的 [SaveSlot.dateEntries]。 */
+    val dateBookEnabled: Boolean = true
 )
 
 @Serializable

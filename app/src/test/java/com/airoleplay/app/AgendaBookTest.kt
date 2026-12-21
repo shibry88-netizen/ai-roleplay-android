@@ -1,7 +1,9 @@
 package com.airoleplay.app
 
 import com.airoleplay.app.data.AgendaItem
+import com.airoleplay.app.data.DateEntry
 import com.airoleplay.app.domain.AgendaBook
+import com.airoleplay.app.domain.DateBook
 import com.airoleplay.app.domain.StoryCalendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -206,6 +208,61 @@ class AgendaBookTest {
         assertTrue(weak.first().contains("她自己的生活安排"))
         assertTrue(weak.any { it.contains("不要每轮重复") })
         assertTrue(weak.none { it.contains("主动地提起") })
+    }
+
+    @Test
+    fun specialDaysReplaceGenericAgendaAndTermsDoNot() {
+        val birthday = DateEntry(
+            id = "b1", text = "她的生日", kind = DateBook.KIND_BIRTHDAY,
+            repeat = DateBook.REPEAT_YEARLY_SOLAR, month = 12, dayOfMonth = 21
+        )
+        // 2024-12-21 是周六（原本周末 2 件）：生日当天替换成 1 条全天安排
+        val withBirthday = AgendaBook.generatedFor(
+            "s1", AgendaBook.Theme.DAILY, day = 1, anchorEpochDay = anchor,
+            entries = listOf(birthday), builtins = true
+        )
+        assertEquals(1, withBirthday.size)
+        assertEquals("ag_sp_1_0", withBirthday[0].id)
+        assertEquals(AgendaBook.PERIOD_ALL, withBirthday[0].period)
+        assertTrue(withBirthday[0].text.contains("她的生日"))
+        assertFalse(withBirthday[0].manual)
+
+        // 同一天只有「冬至」节气（非主要节日）：不替换普通周末日程
+        val termOnly = AgendaBook.generatedFor(
+            "s1", AgendaBook.Theme.DAILY, day = 1, anchorEpochDay = anchor,
+            entries = emptyList(), builtins = true
+        )
+        assertEquals(2, termOnly.size)
+        assertTrue(termOnly.none { it.id.startsWith("ag_sp_") })
+
+        // 平安夜（day 4，2024-12-24 周二）是主要节日：替换工作日那 1 条
+        val xmasEve = AgendaBook.generatedFor(
+            "s1", AgendaBook.Theme.DAILY, day = 4, anchorEpochDay = anchor,
+            entries = emptyList(), builtins = true
+        )
+        assertEquals(1, xmasEve.size)
+        assertTrue(xmasEve[0].text.contains("平安夜"))
+        // 关闭内置节日后恢复普通日程
+        val noBuiltins = AgendaBook.generatedFor(
+            "s1", AgendaBook.Theme.DAILY, day = 4, anchorEpochDay = anchor,
+            entries = emptyList(), builtins = false
+        )
+        assertTrue(noBuiltins.none { it.text.contains("平安夜") })
+
+        // ensure 会把条目传进窗口里的每一天
+        val ens = AgendaBook.ensure(
+            emptyList(), 0, 0, "s1", AgendaBook.Theme.DAILY, day = 1, anchorEpochDay = anchor,
+            entries = listOf(birthday), builtins = true
+        )
+        val d1 = AgendaBook.today(ens.items, 1)
+        assertEquals(1, d1.size)
+        assertTrue(d1[0].text.contains("她的生日"))
+        // 没有日历起点时不替换（无法判断日期）
+        val noCal = AgendaBook.generatedFor(
+            "s1", AgendaBook.Theme.DAILY, day = 1, anchorEpochDay = null,
+            entries = listOf(birthday), builtins = true
+        )
+        assertTrue(noCal.none { it.id.startsWith("ag_sp_") })
     }
 
     @Test

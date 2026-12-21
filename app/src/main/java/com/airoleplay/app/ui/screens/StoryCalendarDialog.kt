@@ -34,14 +34,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.airoleplay.app.data.AgendaItem
+import com.airoleplay.app.data.DateEntry
 import com.airoleplay.app.data.Plan
 import com.airoleplay.app.domain.AgendaBook
+import com.airoleplay.app.domain.ChineseCalendar
+import com.airoleplay.app.domain.DateBook
 import com.airoleplay.app.domain.Intimacy
 import com.airoleplay.app.domain.StoryCalendar
 import com.airoleplay.app.ui.components.GhostButton
@@ -76,12 +80,18 @@ internal fun StoryCalendarDialog(
     agenda: List<AgendaItem> = emptyList(),
     /** 当前亲密度（0..100）；null 不显示。 */
     intimacy: Int? = null,
+    /** 用户添加的生日 / 纪念日 / 节日条目；内置节日与节气由 [DateBook] 计算。 */
+    dateEntries: List<DateEntry> = emptyList(),
+    /** 是否显示内置公历节日、农历节日与二十四节气。 */
+    dateBookEnabled: Boolean = true,
     startInSetup: Boolean = false,
     onDismiss: () -> Unit,
     onSetStart: (Int) -> Unit,
     onJumpDay: (Int) -> Unit,
     onAddAgenda: ((Int, String, String) -> Unit)? = null,
-    onDeleteAgenda: ((String) -> Unit)? = null
+    onDeleteAgenda: ((String) -> Unit)? = null,
+    onAddDateEntry: ((String, String, String, Int, Int, Int?, Int) -> Unit)? = null,
+    onDeleteDateEntry: ((String) -> Unit)? = null
 ) {
     val anchor = StoryCalendar.validAnchor(anchorEpochDay)
     val anchorDate = anchor?.let { StoryCalendar.dateOfEpochDay(it) }
@@ -104,9 +114,25 @@ internal fun StoryCalendarDialog(
         }.groupBy({ it.first }, { it.second })
     }
     val page = remember(cursorYear, cursorMonth) { StoryCalendar.monthPage(cursorYear, cursorMonth) }
+    val dateMap = remember(dateEntries, anchor, dateBookEnabled, cursorYear, cursorMonth, setup) {
+        if (setup) emptyMap()
+        else DateBook.marksInMonth(dateEntries, cursorYear, cursorMonth, anchor, dateBookEnabled)
+    }
     var addingDay by remember { mutableStateOf<Int?>(null) }
     var addText by remember { mutableStateOf("") }
     var addPeriod by remember { mutableStateOf(AgendaBook.PERIOD_ALL) }
+
+    // 「日子」添加表单：以选中日期为默认值，减少用户手填年月日与农历换算。
+    var addingDate by remember { mutableStateOf(false) }
+    var dateText by remember { mutableStateOf("") }
+    var dateKind by remember { mutableStateOf(DateBook.KIND_BIRTHDAY) }
+    var dateRepeat by remember { mutableStateOf(DateBook.REPEAT_YEARLY_SOLAR) }
+    var dateMonth by remember { mutableStateOf("1") }
+    var dateDay by remember { mutableStateOf("1") }
+    var lunarMonth by remember { mutableStateOf("1") }
+    var lunarDay by remember { mutableStateOf("1") }
+    var dateGameDay by remember { mutableStateOf("1") }
+    var dateError by remember { mutableStateOf("") }
 
     fun moveMonth(delta: Int) {
         val (y, m) = StoryCalendar.shiftMonth(cursorYear, cursorMonth, delta)
@@ -180,7 +206,7 @@ internal fun StoryCalendarDialog(
                         val today = currentDate?.let { "${StoryCalendar.fullDateWithWeek(it)} · 第 $day 天" }
                             ?: "第 $day 天"
                         val extra = intimacy?.let { "\n亲密度：${Intimacy.label(it)}" }.orEmpty()
-                        "今天是 $today。金点是你们的约定，青点是她自己的事；点日期可查看并跳转。$extra"
+                        "今天是 $today。金点是约定，青点是她自己的事，粉点是节日与纪念日；点日期可查看并跳转。$extra"
                     },
                     style = TextStyle(
                         fontFamily = Body,
@@ -243,6 +269,7 @@ internal fun StoryCalendarDialog(
                             val isCurrent = !setup && currentDate != null && cell.date == currentDate
                             val hasPlan = !setup && planMap.containsKey(cell.date)
                             val hasAgenda = !setup && agendaByDate.containsKey(cell.date)
+                            val hasDateEntry = !setup && dateMap.containsKey(cell.date)
                             CalendarCell(
                                 dayOfMonth = cell.date.dayOfMonth,
                                 inMonth = cell.inMonth,
@@ -250,11 +277,14 @@ internal fun StoryCalendarDialog(
                                 current = isCurrent,
                                 hasPlan = hasPlan,
                                 hasAgenda = hasAgenda,
+                                hasDateEntry = hasDateEntry,
                                 enabled = true,
                                 tag = "calendarDay_${StoryCalendar.epochDay(cell.date)}",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     selected = cell.date
+                                    addingDate = false
+                                    dateError = ""
                                     if (cell.date.year != page.year || cell.date.monthValue != page.month) {
                                         cursorYear = cell.date.year
                                         cursorMonth = cell.date.monthValue
@@ -321,6 +351,273 @@ internal fun StoryCalendarDialog(
                                 lineHeight = 16.sp
                             )
                         )
+                    }
+                    DateBook.lunarLabel(selected)?.let { lunar ->
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            lunar,
+                            style = TextStyle(
+                                fontFamily = Body,
+                                fontSize = 10.5.sp,
+                                color = Ink.TextFaint
+                            )
+                        )
+                    }
+
+                    // 日子与纪念日：生日、纪念日、内置节日与节气；点日期后可直接在此查看/增删。
+                    val dayDates = DateBook.occOn(
+                        dateEntries, selected, selDay?.takeIf { it >= 1 }, dateBookEnabled
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "日子与纪念日",
+                            style = TextStyle(
+                                fontFamily = Body,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Ink.TextDim
+                            )
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (onAddDateEntry != null) {
+                            Text(
+                                "＋ 添加",
+                                modifier = Modifier
+                                    .testTag("dateAdd")
+                                    .clickable {
+                                        addingDate = true
+                                        dateText = ""
+                                        dateError = ""
+                                        dateKind = DateBook.KIND_BIRTHDAY
+                                        dateRepeat = DateBook.REPEAT_YEARLY_SOLAR
+                                        val ld = ChineseCalendar.lunarOf(selected)
+                                        dateMonth = selected.monthValue.toString()
+                                        dateDay = selected.dayOfMonth.toString()
+                                        lunarMonth = (ld?.month ?: 1).toString()
+                                        lunarDay = (ld?.day ?: 1).toString()
+                                        dateGameDay = (num ?: 1).toString()
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.Gold)
+                            )
+                        }
+                    }
+                    if (dayDates.isEmpty()) {
+                        Text(
+                            "这天没有特别的纪念日。",
+                            style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint)
+                        )
+                    }
+                    dayDates.forEach { occ ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            val meta = if (occ.builtin) "内置" else occ.entry?.let { DateBook.metaLabel(it) }.orEmpty()
+                            Text(
+                                "· ${DateBook.kindTag(occ.kind)} ${occ.text}${if (meta.isNotEmpty()) "（$meta）" else ""}",
+                                modifier = Modifier.weight(1f),
+                                style = TextStyle(
+                                    fontFamily = Body,
+                                    fontSize = 11.sp,
+                                    color = Ink.Text,
+                                    lineHeight = 16.sp
+                                )
+                            )
+                            val entryId = occ.entry?.id
+                            if (entryId != null && onDeleteDateEntry != null) {
+                                Text(
+                                    "删",
+                                    modifier = Modifier
+                                        .testTag("dateDel_$entryId")
+                                        .clickable { onDeleteDateEntry(entryId) }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.Rose)
+                                )
+                            }
+                        }
+                    }
+                    if (addingDate && onAddDateEntry != null) {
+                        Spacer(Modifier.height(8.dp))
+                        JingField(
+                            label = "是什么日子",
+                            value = dateText,
+                            onChange = { dateText = it.take(30) },
+                            placeholder = "例：她的生日 / 第一次见面",
+                            singleLine = true,
+                            minHeight = 46
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            DateBook.KINDS.forEach { k ->
+                                MiniChip(text = k, selected = dateKind == k, tag = "dateKind_$k") {
+                                    dateKind = k
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            DateBook.REPEATS.forEach { r ->
+                                MiniChip(
+                                    text = DateBook.repeatLabel(r),
+                                    selected = dateRepeat == r,
+                                    tag = "dateRepeat_$r"
+                                ) { dateRepeat = r }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        when (dateRepeat) {
+                            DateBook.REPEAT_YEARLY_SOLAR -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    JingField(
+                                        label = "公历月",
+                                        value = dateMonth,
+                                        onChange = { dateMonth = it.filter { c -> c.isDigit() }.take(2) },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        minHeight = 46,
+                                        keyboardType = KeyboardType.Number,
+                                        hint = "1–12"
+                                    )
+                                    JingField(
+                                        label = "日",
+                                        value = dateDay,
+                                        onChange = { dateDay = it.filter { c -> c.isDigit() }.take(2) },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        minHeight = 46,
+                                        keyboardType = KeyboardType.Number,
+                                        hint = "1–31"
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "2 月 29 日在平年按 2 月 28 日过。",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                )
+                            }
+                            DateBook.REPEAT_YEARLY_LUNAR -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    JingField(
+                                        label = "农历月",
+                                        value = lunarMonth,
+                                        onChange = { lunarMonth = it.filter { c -> c.isDigit() }.take(2) },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        minHeight = 46,
+                                        keyboardType = KeyboardType.Number,
+                                        hint = "如八月填 8"
+                                    )
+                                    JingField(
+                                        label = "农历日",
+                                        value = lunarDay,
+                                        onChange = { lunarDay = it.filter { c -> c.isDigit() }.take(2) },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        minHeight = 46,
+                                        keyboardType = KeyboardType.Number,
+                                        hint = "如十五填 15"
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "按常规农历月计算，闰月不重复过；小月没有三十时按廿九算。",
+                                    style = TextStyle(fontFamily = Body, fontSize = 10.sp, color = Ink.TextFaint)
+                                )
+                            }
+                            DateBook.REPEAT_ONCE_SOLAR -> {
+                                Text(
+                                    "只记在 ${StoryCalendar.fullDateWithWeek(selected)} 这一天。",
+                                    style = TextStyle(fontFamily = Body, fontSize = 11.sp, color = Ink.TextDim)
+                                )
+                            }
+                            DateBook.REPEAT_ONCE_DAY -> {
+                                JingField(
+                                    label = "剧情第几天",
+                                    value = dateGameDay,
+                                    onChange = { dateGameDay = it.filter { c -> c.isDigit() }.take(5) },
+                                    singleLine = true,
+                                    minHeight = 46,
+                                    keyboardType = KeyboardType.Number,
+                                    hint = "跟随剧情天数，不受日历起点影响"
+                                )
+                            }
+                        }
+                        if (dateError.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                dateError,
+                                style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.Rose)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "取消",
+                                modifier = Modifier
+                                    .clickable { addingDate = false; dateError = "" }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.TextDim)
+                            )
+                            Text(
+                                "保存",
+                                modifier = Modifier
+                                    .testTag("dateSave")
+                                    .clickable {
+                                        val t = dateText.trim()
+                                        var err = ""
+                                        var m = 1
+                                        var d = 1
+                                        var e: Int? = null
+                                        var g = 0
+                                        if (t.isEmpty()) {
+                                            err = "先写一下是什么日子"
+                                        } else when (dateRepeat) {
+                                            DateBook.REPEAT_YEARLY_SOLAR -> {
+                                                val mm = dateMonth.toIntOrNull()
+                                                val dd = dateDay.toIntOrNull()
+                                                if (mm == null || mm !in 1..12) {
+                                                    err = "公历月份需要是 1–12"
+                                                } else if (dd == null || dd !in 1..DateBook.maxSolarDay(mm)) {
+                                                    err = "公历日期不正确（2 月最多 29 日）"
+                                                } else {
+                                                    m = mm; d = dd
+                                                }
+                                            }
+                                            DateBook.REPEAT_YEARLY_LUNAR -> {
+                                                val mm = lunarMonth.toIntOrNull()
+                                                val dd = lunarDay.toIntOrNull()
+                                                if (mm == null || mm !in 1..12) {
+                                                    err = "农历月份需要是 1–12"
+                                                } else if (dd == null || dd !in 1..30) {
+                                                    err = "农历日期需要是 1–30"
+                                                } else {
+                                                    m = mm; d = dd
+                                                }
+                                            }
+                                            DateBook.REPEAT_ONCE_SOLAR -> {
+                                                m = selected.monthValue
+                                                d = selected.dayOfMonth
+                                                e = StoryCalendar.epochDay(selected)
+                                            }
+                                            DateBook.REPEAT_ONCE_DAY -> {
+                                                val gg = dateGameDay.toIntOrNull()
+                                                if (gg == null || gg !in 1..99999) err = "第几天需要是 1–99999" else g = gg
+                                            }
+                                        }
+                                        if (err.isNotEmpty()) {
+                                            dateError = err
+                                        } else {
+                                            onAddDateEntry(t, dateKind, dateRepeat, m, d, e, g)
+                                            addingDate = false
+                                            dateError = ""
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                style = TextStyle(fontFamily = Body, fontSize = 11.5.sp, color = Ink.Gold)
+                            )
+                        }
                     }
                     if (num != null) {
                         val dayAgenda = AgendaBook.today(agenda, num)
@@ -491,6 +788,7 @@ private fun CalendarCell(
     current: Boolean,
     hasPlan: Boolean,
     hasAgenda: Boolean = false,
+    hasDateEntry: Boolean = false,
     enabled: Boolean,
     tag: String,
     modifier: Modifier = Modifier,
@@ -554,7 +852,37 @@ private fun CalendarCell(
                             .background(if (current) Ink.OnGold else Color(0xFF6FB7C4))
                     )
                 }
+                if (hasDateEntry) {
+                    Box(
+                        Modifier
+                            .size(3.dp)
+                            .clip(CircleShape)
+                            .background(if (current) Ink.OnGold else Ink.Rose)
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun MiniChip(text: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .testTag(tag)
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) Ink.Gold.copy(alpha = 0.18f) else Ink.Surface)
+            .border(1.dp, if (selected) Ink.Gold else Ink.LineSoft, RoundedCornerShape(999.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text,
+            style = TextStyle(
+                fontFamily = Body,
+                fontSize = 10.5.sp,
+                color = if (selected) Ink.Gold else Ink.TextDim
+            )
+        )
     }
 }

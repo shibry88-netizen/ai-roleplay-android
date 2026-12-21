@@ -16,6 +16,7 @@ import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.Character
 import com.airoleplay.app.data.ChatMessage
 import com.airoleplay.app.data.ChatSession
+import com.airoleplay.app.data.DateEntry
 import com.airoleplay.app.data.CtxSource
 import com.airoleplay.app.data.Fact
 import com.airoleplay.app.data.GroupChat
@@ -43,6 +44,7 @@ import com.airoleplay.app.data.newId
 import com.airoleplay.app.domain.AgendaBook
 import com.airoleplay.app.domain.ContextMeter
 import com.airoleplay.app.domain.ContextReport
+import com.airoleplay.app.domain.DateBook
 import com.airoleplay.app.domain.DaySkip
 import com.airoleplay.app.domain.GroupSegment
 import com.airoleplay.app.domain.GroupSplit
@@ -1188,6 +1190,8 @@ class AppViewModel @JvmOverloads constructor(
             agendaStrong = agendaToday.isNotEmpty() && save?.agendaNoticedDay != promptDay,
             agendaTomorrow = agendaTomorrow.map { AgendaBook.line(it) },
             agendaOwner = lifeChar?.name.orEmpty(),
+            dateEntries = save?.dateEntries.orEmpty(),
+            dateBookBuiltins = lifeCfg.dateBookEnabled,
             event = event,
             gameplay = character?.gameplay ?: group?.gameplay,
             gameplayStage = save?.gameplayStage ?: 0,
@@ -2980,7 +2984,8 @@ class AppViewModel @JvmOverloads constructor(
         val theme = AgendaBook.themeOf(text)
         val ens = AgendaBook.ensure(
             save.agenda, save.agendaFrom, save.agendaThrough,
-            seed, theme, day, save.calendarStart
+            seed, theme, day, save.calendarStart,
+            save.dateEntries, store.lifeConfig.value.dateBookEnabled
         )
         if (ens.items == save.agenda && ens.from == save.agendaFrom && ens.through == save.agendaThrough) {
             return save
@@ -3025,6 +3030,58 @@ class AppViewModel @JvmOverloads constructor(
         val next = AgendaBook.remove(save.agenda, itemId)
         if (next.size == save.agenda.size) return
         store.upsertSave(save.copy(agenda = next))
+    }
+
+    /** 手动加一个日子（生日 / 纪念日 / 节日等）。不合法输入忽略。 */
+    fun addDateEntry(
+        chatId: String,
+        text: String,
+        kind: String,
+        repeat: String,
+        month: Int,
+        dayOfMonth: Int,
+        epochDay: Int?,
+        gameDay: Int
+    ) {
+        val chat = store.chat(chatId) ?: return
+        val save = store.save(chat.saveId) ?: return
+        val entry = DateBook.sanitize(
+            id = newId("dte_"),
+            text = text,
+            kind = kind,
+            repeat = repeat,
+            month = month,
+            dayOfMonth = dayOfMonth,
+            epochDay = epochDay,
+            gameDay = gameDay,
+            createdAt = System.currentTimeMillis()
+        ) ?: return
+        upsertDateEntries(chatId, save, save.dateEntries + entry)
+    }
+
+    /** 删掉一个日子（内置节日与节气不落盘，不能删；可在设置里整体关闭）。 */
+    fun deleteDateEntry(chatId: String, entryId: String) {
+        val chat = store.chat(chatId) ?: return
+        val save = store.save(chat.saveId) ?: return
+        if (save.dateEntries.none { it.id == entryId }) return
+        upsertDateEntries(chatId, save, save.dateEntries.filterNot { it.id == entryId })
+    }
+
+    /**
+     * 写回日期条目并让今天的自动日程重新铺一遍：
+     * 已经生成的生日/节日日程不会因为新增条目自动更新，所以清掉今天起的自动项（保留手动项），
+     * 再走一次 [ensureAgenda] 用新条目重算；已经是过去的自动日程保持原样。
+     */
+    private fun upsertDateEntries(chatId: String, save: SaveSlot, entries: List<DateEntry>) {
+        val d = save.day.coerceAtLeast(1)
+        val next = save.copy(
+            dateEntries = entries,
+            agenda = save.agenda.filter { it.manual || it.day < d },
+            agendaFrom = 0,
+            agendaThrough = 0
+        )
+        store.upsertSave(next)
+        ensureAgenda(chatId)
     }
 
     fun saveGroup(g: GroupChat) = store.upsertGroup(g)

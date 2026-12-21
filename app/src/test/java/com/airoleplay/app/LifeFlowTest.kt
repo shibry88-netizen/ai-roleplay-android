@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.airoleplay.app.data.ApiConfig
 import com.airoleplay.app.data.SummaryConfig
 import com.airoleplay.app.domain.AgendaBook
+import com.airoleplay.app.domain.DateBook
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -20,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 /**
@@ -120,5 +122,35 @@ class LifeFlowTest {
         val save2 = vm.store.save(saveId)!!
         assertTrue(AgendaBook.today(save2.agenda, save2.day).isNotEmpty())
         assertEquals(save1.agenda.size, save2.agenda.size)
+    }
+
+    @Test
+    fun specialDateReplacesAgendaAndReachesPrompt() {
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sseOf("今天是我的生日，你居然还记得。")))
+        val chatId = vm.startChat("c_livia", "莉薇娅")
+        val saveId = vm.store.chat(chatId)!!.saveId!!
+        // 第 1 天 = 2024-12-21；生日 12 月 21 日，落到今天
+        val anchor = com.airoleplay.app.domain.StoryCalendar.epochDay(LocalDate.of(2024, 12, 21))
+        vm.setCalendarStart(chatId, anchor)
+        vm.addDateEntry(
+            chatId, "她的生日", DateBook.KIND_BIRTHDAY,
+            DateBook.REPEAT_YEARLY_SOLAR, 12, 21, null, 0
+        )
+
+        vm.sendMessage("今天过得怎么样？")
+        assertTrue("生成未结束", pumpUntil { !vm.generating })
+        val body = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+        assertTrue(body.contains("【日子】"))
+        assertTrue(body.contains("今天（12月21日 周六，农历冬月廿一）"))
+        assertTrue(body.contains("[生日] 她的生日"))
+        assertTrue(body.contains("[节气] 冬至"))
+        assertTrue(body.contains("【她自己的事】（莉薇娅 自己的生活安排，不是和玩家的约定）"))
+        assertTrue(body.contains("今天是她的生日，想留出时间好好过"))
+
+        val save = vm.store.save(saveId)!!
+        assertEquals(1, save.dateEntries.size)
+        val todayAgenda = AgendaBook.today(save.agenda, 1)
+        assertTrue(todayAgenda.any { it.text.contains("今天是她的生日") && !it.manual })
+        assertTrue(todayAgenda.none { it.id == "ag_1_0" })
     }
 }

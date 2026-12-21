@@ -1891,6 +1891,15 @@ fun SettingsScreen(
                                 lifeCfg = lifeCfg.copy(agendaEnabled = on)
                                 vm.saveLifeConfig(lifeCfg)
                             }
+                            Spacer(Modifier.height(16.dp))
+                            ToggleRow(
+                                "节日与节气",
+                                "内置公历节日、农历节日（春节 / 端午 / 中秋 / 除夕等）与二十四节气；在剧情日历用粉点标出、提前 7 天提示她，生日与主要节日当天会替换她的普通日程。关掉后只保留你手动添加的日子",
+                                lifeCfg.dateBookEnabled
+                            ) { on ->
+                                lifeCfg = lifeCfg.copy(dateBookEnabled = on)
+                                vm.saveLifeConfig(lifeCfg)
+                            }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -1901,8 +1910,9 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        "日程与突发事件都跟随剧情时间（第 N 天 / 剧情日历），不看现实时钟，也不会额外消耗模型额度。" +
-                            "你可以在聊天页点顶栏时间打开剧情日历，在任意一天给她添加或删除她自己的事。",
+                        "日程、节日与突发事件都跟随剧情时间（第 N 天 / 剧情日历），不看现实时钟，也不会额外消耗模型额度。" +
+                            "你可以在聊天页点顶栏时间打开剧情日历，在任意一天给她添加或删除她自己的事、生日、纪念日；" +
+                            "农历与节气支持 1900–2100 年，超出范围时自动只显示公历与手动添加的日子。",
                         style = TextStyle(fontFamily = Body, fontSize = 10.5.sp, color = Ink.TextFaint, lineHeight = 17.sp)
                     )
                     Spacer(Modifier.height(26.dp))

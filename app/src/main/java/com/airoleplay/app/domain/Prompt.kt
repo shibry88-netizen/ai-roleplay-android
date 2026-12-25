@@ -539,9 +539,13 @@ object Prompt {
         }
 
         if (memories.isNotEmpty()) {
-            appendLine("【对话记忆】（最近发生的事，比核心记忆更细；两者冲突时以对话记忆为准）")
+            appendLine("【对话记忆】（最近发生的事，比核心记忆更细；两者冲突时以对话记忆为准，每条前面的日期是它发生的游戏日）")
             // 调用方已经挑过一轮，这里的上限只是防止异常数据把 prompt 撑爆
-            memories.takeLast(20).forEach { appendLine("- ${it.text}") }
+            // 日期由 MemoryNode.day 现算（不写进正文，避免污染召回打分与摘要）
+            memories.takeLast(20).forEach { m ->
+                val stamp = StoryCalendar.stamp(m.day, calendarStart)
+                appendLine(if (stamp.isEmpty()) "- ${m.text}" else "- $stamp｜${m.text}")
+            }
             appendLine()
         }
 

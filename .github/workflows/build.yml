@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 15
     env:
       # 升版本只改这一处：产物名、release tag、标题都跟着走
-      VERSION_NAME: '3.51.0'
+      VERSION_NAME: '3.52.0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -82,7 +82,9 @@ jobs:
             --tests "com.airoleplay.app.LifeUiTest" \
             --tests "com.airoleplay.app.LifeFlowTest" \
             --tests "com.airoleplay.app.ChineseCalendarTest" \
-            --tests "com.airoleplay.app.DateBookTest"
+            --tests "com.airoleplay.app.DateBookTest" \
+            --tests "com.airoleplay.app.MemoryDateTest" \
+            --tests "com.airoleplay.app.MemoryDateFlowTest"
 
       - name: Decode signing keystore
         env:
@@ -145,7 +147,7 @@ jobs:
         run: |
           TAG="v${VERSION_NAME}-build${{ github.run_number }}"
           # 每次发版必须同步这里：写错了发布页就会挂着上一版的说明
-          NOTES='境 3.51.0：剧情日历新增「日子与纪念日」。内置公历节日、农历传统节日与二十四节气（数据表覆盖 1900–2100，含闰月、小月三十按廿九、平年 2 月 29 日按 28 日）；可手动添加生日、纪念日、节日，支持每年公历、每年农历、仅此一次公历日期、剧情第 N 天四种重复方式。日历用粉点标出并显示农历；提示词提前 7 天注入【日子】；生日与主要节日当天会替换她的普通日程；主动消息也会带上当天节日；设置页「角色生活」可关闭内置节日与节气（保留手动条目）。同一把签名，可直接覆盖安装。'
+          NOTES='境 3.52.0：对话记忆带日期，并按日期召回。每条【对话记忆】前现在标出它发生的游戏日（启用剧情日历时显示公历、星期与第 N 天，未启用时显示第 N 天，旧记忆不加前缀）；玩家提到「昨天 / 前天 / 大前天 / 三天前 / 第 N 天 / 12月25日」这类指向过去某一天的说法时，自动把那天的记忆带回提示词，即使它早已被挤出最近 6 条也没撞上关键词。日期命中优先于泛关键词、最多占 4 个补位名额，不挤掉最近记忆；未来日期与「还有三天」这类假设不会误召回。不额外调用模型，同一把签名可直接覆盖安装。'
           # GitHub 的 releases 端点偶发 5xx，直接失败会把后面的镜像步骤一起跳过。
           # 这里只是发布页的展示层：重试几次仍不行只告警，不让整条流水线变红。
           ok=0

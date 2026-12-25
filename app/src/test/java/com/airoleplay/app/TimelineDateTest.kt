@@ -3,7 +3,10 @@ package com.airoleplay.app
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.airoleplay.app.data.CharState
 import com.airoleplay.app.data.KeyEvent
+import com.airoleplay.app.data.MemoryNode
+import com.airoleplay.app.domain.Prompt
 import com.airoleplay.app.domain.StoryCalendar
 import com.airoleplay.app.domain.Summary
 import org.junit.Assert.assertEquals
@@ -75,5 +78,29 @@ class TimelineDateTest {
         val legacy = Summary.eventsBlock(listOf(KeyEvent(id = "a", text = "旧事件")), 400)
         assertTrue(legacy.contains("- 旧事件"))
         assertFalse(legacy.contains("["))
+    }
+
+    @Test
+    fun memoryLinesCarryDateStamp() {
+        val p = Prompt.build(
+            name = "莉薇娅", desc = "", persona = "", scenario = "", greeting = "", example = "",
+            state = CharState(), worlds = emptyList(),
+            memories = listOf(
+                MemoryNode(id = "a", ownerId = "o", chatId = "c", text = "你说「买过票」", day = 3, ts = 1),
+                MemoryNode(id = "b", ownerId = "o", chatId = "c", text = "旧记忆没有日期", day = 0, ts = 2)
+            ),
+            isGroup = false, clockDay = 10, calendarStart = anchor
+        )
+        assertTrue("启用日历时带完整日期戳", p.contains("- 2024-12-23 周一 · 第 3 天｜你说「买过票」"))
+        assertTrue("旧记忆 day=0 不加前缀", p.contains("- 旧记忆没有日期"))
+        assertFalse(p.contains("- 第 0 天｜"))
+
+        val plain = Prompt.build(
+            name = "莉薇娅", desc = "", persona = "", scenario = "", greeting = "", example = "",
+            state = CharState(), worlds = emptyList(),
+            memories = listOf(MemoryNode(id = "a", ownerId = "o", chatId = "c", text = "你说「买过票」", day = 3, ts = 1)),
+            isGroup = false, clockDay = 10, calendarStart = null
+        )
+        assertTrue("未启用日历时按第 N 天打标", plain.contains("- 第 3 天｜你说「买过票」"))
     }
 }

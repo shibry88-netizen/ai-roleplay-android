@@ -32,6 +32,13 @@ object MemoryPick {
     /** 至少要命中这么多个二元组才算相关，避免一个「我们」就召回一堆无关记忆。 */
     private const val MIN_HITS = 2
 
+    /**
+     * 日期命中最多占几个补位名额。
+     * 玩家说「昨天」时，那一轮可能连着聊了好几条，全带进来会挤光关键词补位；
+     * 留一半名额给相关度，既带回那天的上下文，也不至于丢掉别的线索。
+     */
+    const val DATE_HITS_MAX = 4
+
     /** 高频虚词组成的二元组，命中它们没有信息量。 */
     private val STOP = setOf(
         "我们", "你们", "他们", "她们", "什么", "这个", "那个", "不是", "就是", "还是",
@@ -47,38 +54,61 @@ object MemoryPick {
      * 剩下的名额按「最近必带 + 相关度补位」分配。
      *
      * @param all 这一局的全部记忆（顺序不限）
-     * @param query 本轮玩家说的话，用来算相关度
+     * @param query 本轮玩家说的话，用来算相关度与识别日期指代
+     * @param day 当前剧情第几天；> 0 时才会按「昨天 / 12月25日」等日期召回
+     * @param anchorEpochDay 剧情日历起点；给定后「具体日期」才能换算成游戏日
      */
-    fun pick(all: List<MemoryNode>, query: String, max: Int = MAX, recent: Int = RECENT): List<MemoryNode> {
+    fun pick(
+        all: List<MemoryNode>,
+        query: String,
+        max: Int = MAX,
+        recent: Int = RECENT,
+        day: Int = 0,
+        anchorEpochDay: Int? = null
+    ): List<MemoryNode> {
         if (all.isEmpty()) return emptyList()
         val sorted = all.sortedBy { it.ts }
+        val limit = max.coerceAtLeast(1)
         // 总数还没超上限就全带：钉住的那几条本来就在里面，不必特殊处理
-        if (sorted.size <= max) return sorted
+        if (sorted.size <= limit) return sorted
 
         val pinned = sorted.filter { it.pinned }.takeLast(MAX_PINNED)
         // 所有钉住的都排除在普通池外：超过 MAX_PINNED 的旧钉住项也不能借最近/相关度混回来
         val pool = sorted.filterNot { it.pinned }
 
-        val keepRecent = pool.takeLast(recent.coerceIn(0, max))
+        val keepRecent = pool.takeLast(recent.coerceIn(0, limit))
         val keepIds = keepRecent.map { it.id }.toHashSet()
-        val room = max - keepRecent.size
+        var room = limit - keepRecent.size
         if (room <= 0) return (pinned + keepRecent).sortedBy { it.ts }
 
+        // 日期指代优先于泛关键词：玩家点了「昨天」「12月25日」，就把那天的记忆直接带回。
+        // 只补位、不挤掉最近 6 条；去重后剩余名额再给关键词。
+        val fromDate = if (day > 0) {
+            val days = MemoryDate.referencedDays(query, day, anchorEpochDay)
+            if (days.isEmpty()) emptyList()
+            else pool.filterNot { it.id in keepIds }
+                .filter { it.day in days }
+                .sortedByDescending { it.ts }
+                .take(minOf(DATE_HITS_MAX, room))
+        } else emptyList()
+        keepIds.addAll(fromDate.map { it.id })
+        room -= fromDate.size
+
         val q = queryBigrams(query)
-        if (q.isEmpty()) return (pinned + keepRecent).sortedBy { it.ts }
+        val extra = if (q.isEmpty() || room <= 0) emptyList()
+        else {
+            // 很短的提问（比如只问「蛋糕呢」「医院」）本身只有一两个二元组，要求命中两个
+            // 等于永远召回不了；这种查询改成命中一个即可。长句仍要求两个，防止泛词误召回。
+            val need = if (q.size <= 1) 1 else MIN_HITS
+            pool.filterNot { it.id in keepIds }
+                .map { it to hits(it.text, q) }
+                .filter { it.second >= need }
+                .sortedWith(compareByDescending<Pair<MemoryNode, Int>> { it.second }.thenByDescending { it.first.ts })
+                .take(room)
+                .map { it.first }
+        }
 
-        // 很短的提问（比如只问「蛋糕呢」「医院」）本身只有一两个二元组，要求命中两个
-        // 等于永远召回不了；这种查询改成命中一个即可。长句仍要求两个，防止泛词误召回。
-        val need = if (q.size <= 1) 1 else MIN_HITS
-        val extra = pool
-            .filterNot { it.id in keepIds }
-            .map { it to hits(it.text, q) }
-            .filter { it.second >= need }
-            .sortedWith(compareByDescending<Pair<MemoryNode, Int>> { it.second }.thenByDescending { it.first.ts })
-            .take(room)
-            .map { it.first }
-
-        return (pinned + keepRecent + extra).sortedBy { it.ts }
+        return (pinned + keepRecent + fromDate + extra).sortedBy { it.ts }
     }
 
     /** 命中的二元组个数。 */

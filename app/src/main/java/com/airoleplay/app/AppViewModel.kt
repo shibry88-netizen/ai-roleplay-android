@@ -1138,7 +1138,11 @@ class AppViewModel @JvmOverloads constructor(
         }
         // 挑一次，两个地方用：拼 prompt 和给预算面板报「带了几条」。
         // 各挑一次的话，面板上的条数和实际注入的可能对不上（相关度打分不该跑两遍）。
-        val pickedMemories = MemoryPick.pick(memoriesAll, query)
+        val pickedMemories = MemoryPick.pick(
+            memoriesAll, query,
+            day = promptDay,
+            anchorEpochDay = save?.calendarStart
+        )
         val coreText = coreTextFor(save)
         // 世界书只看最近几轮可见对话和本轮输入：聊到的新地点、新人物能把对应条目拉进来。
         val loreScan = buildString {

@@ -2,6 +2,8 @@ package com.airoleplay.app
 
 import com.airoleplay.app.data.MemoryNode
 import com.airoleplay.app.domain.MemoryPick
+import com.airoleplay.app.domain.StoryCalendar
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,8 +17,8 @@ import org.junit.Test
  */
 class MemoryPickTest {
 
-    private fun mem(i: Int, text: String, pinned: Boolean = false) = MemoryNode(
-        id = "m$i", ownerId = "o", chatId = "c", text = text, ts = i.toLong(), pinned = pinned
+    private fun mem(i: Int, text: String, pinned: Boolean = false, day: Int = 0) = MemoryNode(
+        id = "m$i", ownerId = "o", chatId = "c", text = text, ts = i.toLong(), pinned = pinned, day = day
     )
 
     private fun filler(i: Int) = mem(i, "第 ${i * 6} 轮：你说「今天天气不错」；她回应「嗯，适合出门」。")
@@ -151,5 +153,60 @@ class MemoryPickTest {
 
         assertTrue(picked.none { it.id == "m1" })
         assertTrue(picked.size <= MemoryPick.MAX_PINNED + 4)
+    }
+
+    @Test
+    fun yesterdayRecallBringsBackOldDayEvenWithoutKeyword() {
+        // 30 条记忆：最近 6 条都在第 10 天，昨天的第 9 天记忆早已被挤出窗口
+        val all = (1..30).map { i ->
+            if (i == 4) mem(i, "第 9 天：你说「那家书店」；她回应「嗯，挺安静」。", day = 9)
+            else mem(i, filler(i).text, day = 10)
+        }
+        // 不传 day 时旧行为不变：不会召回
+        assertFalse(MemoryPick.pick(all, "昨天那家店叫什么").any { it.id == "m4" })
+        val picked = MemoryPick.pick(all, "昨天那家店叫什么", day = 10)
+        assertTrue("昨天那天的记忆应被带回", picked.any { it.id == "m4" })
+        assertEquals(picked.map { it.ts }.sorted(), picked.map { it.ts })
+    }
+
+    @Test
+    fun concreteDateRecallUsesCalendarAnchor() {
+        val anchor = StoryCalendar.epochDay(LocalDate.of(2024, 12, 21))
+        val all = (1..30).map { i ->
+            if (i == 3) mem(i, "第 3 天：你说「图书馆的旧书」；她回应「嗯，很安静」。", day = 3)
+            else mem(i, filler(i).text, day = 10)
+        }
+        val picked = MemoryPick.pick(all, "12月23日那件事", day = 10, anchorEpochDay = anchor)
+        assertTrue("具体日期对应的记忆应被带回", picked.any { it.id == "m3" })
+        // 没启用日历时具体日期无法映射（且查询不含关键词，不会靠相关度捞回来）
+        assertFalse(MemoryPick.pick(all, "12月23日那件事", day = 10, anchorEpochDay = null)
+            .any { it.id == "m3" })
+    }
+
+    @Test
+    fun dateRecallIsCappedAndNeverDropsRecent() {
+        // 第 9 天有 10 条记忆，最多带 DATE_HITS_MAX 条，且最近 6 条一个不少
+        val all = (1..10).map { i -> mem(i, "第 9 天的第 $i 件事", day = 9) } +
+            (11..30).map { i -> mem(i, filler(i).text, day = 10) }
+        val picked = MemoryPick.pick(all, "昨天发生了什么", day = 10)
+        assertTrue(picked.size <= MemoryPick.MAX)
+        (25..30).forEach { assertTrue("缺了 m$it", picked.any { m -> m.id == "m$it" }) }
+        val fromYesterday = picked.count { it.day == 9 }
+        assertTrue("昨天命中应受上限约束", fromYesterday in 1..MemoryPick.DATE_HITS_MAX)
+    }
+
+    @Test
+    fun dateHitsDoNotDuplicateRecentAndLeaveRoomForKeywords() {
+        val all = (1..30).map { i ->
+            when (i) {
+                2 -> mem(i, "第 5 天：你说「草莓蛋糕真好吃」；她回应「下次还买」。", day = 5)
+                4 -> mem(i, "第 9 天：你说「昨天买了蛋糕」；她回应「记得」。", day = 9)
+                else -> mem(i, filler(i).text, day = 9)
+            }
+        }
+        val picked = MemoryPick.pick(all, "昨天买的草莓蛋糕", day = 10)
+        assertTrue("昨天的记忆应带上", picked.any { it.id == "m4" })
+        assertTrue("关键词命中的老记忆也该保留", picked.any { it.id == "m2" })
+        assertEquals("同一条不能重复", picked.size, picked.map { it.id }.distinct().size)
     }
 }

@@ -186,7 +186,7 @@ object StoryClock {
         val byQuantityOnly = explicit == null
         val hit = explicit ?: durationQuantity.find(text) ?: return null
         if (blocked(text, hit.range.first)) return null
-        val n = number(hit.groupValues[1]) ?: return null
+        val n = parseNumber(hit.groupValues[1]) ?: return null
         val unit = hit.groupValues[2]
         // 模型的台词里不认「天」：一句「三天后」能把存档甩出去三天，
         // 而玩家根本没这个意图。日期推进权归玩家，模型最多推进 12 小时。
@@ -219,14 +219,14 @@ object StoryClock {
         for (m in clockRe.findAll(t)) {
             val phase = m.groupValues[1]
             if (!clockContextOk(t, m.range.first, phase.isNotEmpty())) continue
-            val hour = number(m.groupValues[2]) ?: continue
+            val hour = parseNumber(m.groupValues[2]) ?: continue
             if (hour !in 0..23) continue
             val minuteOfHour = when (val tail = m.groupValues[3].trim()) {
                 "" -> 0
                 "半" -> 30
                 "一刻" -> 15
                 "三刻" -> 45
-                else -> number(tail.removeSuffix("分").trim()) ?: 0
+                else -> parseNumber(tail.removeSuffix("分").trim()) ?: 0
             }
             if (minuteOfHour !in 0..59) continue
             val h = withPhase(phase, hour)
@@ -267,7 +267,8 @@ object StoryClock {
             .any { clause.contains(it) }
     }
 
-    private fun number(raw: String): Int? {
+    /** 阿拉伯数字与常见中文数字（十 / 二十 / 十二 / 二十一）→ 整数；「半」= 30。 */
+    fun parseNumber(raw: String): Int? {
         val s = raw.trim()
         if (s.isEmpty()) return null
         s.toIntOrNull()?.let { return it }
